@@ -104,6 +104,7 @@ class GameSessionConfigTest {
                 availableBackends = emptyList()
             ),
             virtualResolutionMode = VirtualResolutionMode.FULLSCREEN_FILL,
+            launchModIds = emptyList(),
             avoidDisplayCutout = false,
             cropScreenBottom = false,
             gameDisplayRegion = null,

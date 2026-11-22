@@ -55,7 +55,7 @@ game.pck  79820504 bytes
 
 选择小游戏且依赖已安装时，`StsGameActivity.launch()` 改走同一 `:game` 进程的 `GodotBootGameActivity` 竖屏入口。Manifest 单独声明竖屏并禁用主游戏启动预览，不改其它启动样式的横屏入口。`BootOverlayController.init()` 先取得并初始化会话，再同步调用 `GodotBootSession.start()` 打开小游戏；不再等 `decor.post` 后先绘制一帧主游戏加载页。目标可见流程为「启动器主页 → 竖屏小游戏」，主游戏仍在背后准备。
 
-准备期间 Android 窗口保持竖屏，但 `RenderSurfaceManager` 仍使用物理屏幕推导的固定**横屏逻辑画布/缓冲区**，不会拿小游戏的竖屏尺寸初始化游戏。JVM 启动门禁对此不再等待横屏旋转；窗口在保存并进入或故障恢复时才交还 `GameOrientationPolicy` 切到横屏。多窗口继续由宿主决定方向。Godot 用独立竖屏、WindowManager translucent Activity 覆盖主游戏，使底层 Surface 保持可用；Binder 传递进度、真实 ready 和保存确认。
+准备期间 Android 窗口保持竖屏，底层游戏按本次启动的模组列表决定画布方向：加载 STS1 Portrait（`sts1portrait`）时自动使用竖屏；禁用模组或启动原版时使用横屏。无需单独设置。启动小游戏不会改变游戏的逻辑方向；保存并进入或故障恢复时，由 `GameOrientationPolicy` 恢复该会话的窗口方向。多窗口继续由宿主决定窗口方向。Godot 用独立竖屏、WindowManager translucent Activity 覆盖主游戏，使底层 Surface 保持可用；Binder 传递进度、真实 ready 和保存确认。
 
 进度 UI 属于上游 PCK：棋盘左下方 46×46 圆环与右侧市场按钮镜像，使用同一底色；只在真实主游戏 ready 后显示「启动」。上游 `launcher.gd` 探测 Android Godot 4.7.2 插件时同时支持 `has_method()` 和 `has_java_method()`，因为 JNI 插件方法不在普通 ClassDB 方法表中。小游戏 Activity 不再创建原生状态文字、百分比、启动/保存返回按钮；Godot 从第一帧起独占正常界面。`launcher_ui_ready` 仍是协议和进入门禁，不能因为没有原生 UI 就省略握手。异常时只保留引擎故障、保存未确认的恢复对话框，不把异常当作已保存或主游戏就绪。
 

@@ -3,7 +3,7 @@ package io.stamethyst
 import android.app.Activity
 import android.content.pm.ActivityInfo
 
-/** Keeps gameplay landscape, with a portrait Godot boot window and freeform-host ownership. */
+/** Session orientation, with a portrait Godot boot window and freeform-host ownership. */
 internal object GameOrientationPolicy {
     private fun applyRequestedOrientation(activity: Activity, requestedOrientation: Int) {
         if (activity.requestedOrientation != requestedOrientation) {
@@ -13,29 +13,30 @@ internal object GameOrientationPolicy {
 
     internal fun resolveRequestedOrientation(
         isInMultiWindowMode: Boolean,
-        preparingGodotBoot: Boolean = false
+        preparingGodotBoot: Boolean = false,
+        portrait: Boolean = false,
     ): Int {
         return if (isInMultiWindowMode) {
             ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        } else if (preparingGodotBoot) {
+        } else if (preparingGodotBoot || portrait) {
             ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
         } else {
             ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }
     }
 
-    fun apply(activity: Activity, isInMultiWindowMode: Boolean, preparingGodotBoot: Boolean = false) {
-        applyRequestedOrientation(activity, resolveRequestedOrientation(isInMultiWindowMode, preparingGodotBoot))
+    fun apply(activity: Activity, isInMultiWindowMode: Boolean, preparingGodotBoot: Boolean = false, portrait: Boolean = false) {
+        applyRequestedOrientation(activity, resolveRequestedOrientation(isInMultiWindowMode, preparingGodotBoot, portrait))
     }
 
-    internal fun shouldWaitForLandscape(
+    internal fun shouldWaitForOrientation(
         width: Int,
         height: Int,
         isInMultiWindowMode: Boolean,
-        preparingGodotBoot: Boolean
+        preparingGodotBoot: Boolean,
+        portrait: Boolean = false,
     ): Boolean {
-        // Godot boots in portrait while the fixed logical game canvas is already landscape.
-        return width < height && !isInMultiWindowMode && !preparingGodotBoot
+        return !isInMultiWindowMode && !preparingGodotBoot && (if (portrait) width > height else width < height)
     }
 
     /**

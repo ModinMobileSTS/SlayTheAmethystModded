@@ -11,12 +11,13 @@ object VirtualResolutionPolicy {
         physicalWidth: Int,
         physicalHeight: Int,
         renderScale: Float,
-        mode: VirtualResolutionMode = VirtualResolutionMode.FULLSCREEN_FILL
+        mode: VirtualResolutionMode = VirtualResolutionMode.FULLSCREEN_FILL,
+        portrait: Boolean = false,
     ): VirtualResolution {
         val viewportSize = resolveViewportSize(physicalWidth, physicalHeight, mode)
         val baseWidth = mode.fixedBaseWidth ?: viewportSize.width
         val baseHeight = mode.fixedBaseHeight ?: viewportSize.height
-        val effectiveScale = renderScale.takeIf(Float::isFinite)?.coerceIn(minimumScale(baseWidth, baseHeight), 1f) ?: 1f
+        val effectiveScale = renderScale.takeIf(Float::isFinite)?.coerceIn(minimumScale(baseWidth, baseHeight, portrait), 1f) ?: 1f
         return VirtualResolution(
             width = (baseWidth * effectiveScale).toInt().coerceAtLeast(1),
             height = (baseHeight * effectiveScale).toInt().coerceAtLeast(1),
@@ -24,8 +25,9 @@ object VirtualResolutionPolicy {
         )
     }
 
-    internal fun minimumScale(width: Int, height: Int): Float =
-        maxOf(.1f, MIN_GAME_WIDTH.toFloat() / width, MIN_GAME_HEIGHT.toFloat() / height).coerceAtMost(1f)
+    internal fun minimumScale(width: Int, height: Int, portrait: Boolean = false): Float =
+        maxOf(.1f, MIN_GAME_WIDTH.toFloat() / (if (portrait) height else width),
+            MIN_GAME_HEIGHT.toFloat() / (if (portrait) width else height)).coerceAtMost(1f)
 
     @JvmStatic
     fun resolveViewportSize(

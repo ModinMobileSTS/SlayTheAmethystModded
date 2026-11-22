@@ -51,6 +51,7 @@ open class StsGameActivity : AppCompatActivity(), SensorEventListener {
     companion object {
         private const val GYROSCOPE_LOG_TAG = "STS-Gyroscope"
         const val EXTRA_LAUNCH_MODE = "io.stamethyst.launch_mode"
+        internal const val EXTRA_LAUNCH_MOD_IDS = "io.stamethyst.launch_mod_ids"
         const val EXTRA_BACK_BEHAVIOR = "io.stamethyst.back_behavior"
         const val EXTRA_BACK_IMMEDIATE_EXIT = "io.stamethyst.back_immediate_exit"
         const val EXTRA_MANUAL_DISMISS_BOOT_OVERLAY = "io.stamethyst.manual_dismiss_boot_overlay"
@@ -85,7 +86,8 @@ open class StsGameActivity : AppCompatActivity(), SensorEventListener {
             autoplaySingleRoomBenchMode: Boolean = false,
             performanceDeepDiagnostics: Boolean? = null,
             cardObtainEffectOwnershipCompatEnabled: Boolean = true,
-            debugMode: Boolean = false
+            debugMode: Boolean = false,
+            launchModIds: List<String>,
         ) {
             val entryActivity = if (GodotBootSession.enabled(context)) {
                 GodotBootGameActivity::class.java
@@ -97,6 +99,7 @@ open class StsGameActivity : AppCompatActivity(), SensorEventListener {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             intent.putExtra(EXTRA_LAUNCH_MODE, launchMode)
+            intent.putStringArrayListExtra(EXTRA_LAUNCH_MOD_IDS, ArrayList(launchModIds))
             intent.putExtra(EXTRA_BACK_BEHAVIOR, backBehavior.persistedValue)
             intent.putExtra(
                 EXTRA_BACK_IMMEDIATE_EXIT,
@@ -158,7 +161,7 @@ open class StsGameActivity : AppCompatActivity(), SensorEventListener {
     internal var isGodotBootPreparing = false
         private set
 
-    /** Called on both normal entry and recovery; never keep the main game in portrait. */
+    /** Called on both normal entry and recovery; restore the game's requested orientation. */
     internal fun completeGodotBootPreparation() {
         if (!isGodotBootPreparing) return
         isGodotBootPreparing = false
@@ -225,11 +228,10 @@ open class StsGameActivity : AppCompatActivity(), SensorEventListener {
         // Holds :easytier at this process's LMK priority so a low-memory device reclaims the game
         // before it silently kills the virtual network underneath a running session.
         EasyTierGameProcessPriorityBinding.attach(this)
+        sessionConfig = GameSessionConfig.fromActivityIntent(this, intent)
+        applyGameActivityOrientation()
         setContentView(R.layout.activity_game)
         setVolumeControlStream(AudioManager.STREAM_MUSIC)
-        applyGameActivityOrientation()
-
-        sessionConfig = GameSessionConfig.fromActivityIntent(this, intent)
         GamePresenceStateMarker.markGameActive(this, sessionConfig.launchMode)
         RuntimePaths.richPresenceFile(this).delete()
         MemoryDiagnosticsLogger.logEvent(
@@ -598,6 +600,7 @@ open class StsGameActivity : AppCompatActivity(), SensorEventListener {
             targetFpsLimit = sessionConfig.effectiveTargetFps,
             useTextureViewSurface = sessionConfig.useTextureViewSurface,
             virtualResolutionMode = sessionConfig.virtualResolutionMode,
+            portrait = sessionConfig.portrait,
             avoidDisplayCutout = sessionConfig.avoidDisplayCutout,
             cropScreenBottom = sessionConfig.cropScreenBottom,
             gameDisplayRegion = sessionConfig.gameDisplayRegion,
@@ -708,7 +711,7 @@ open class StsGameActivity : AppCompatActivity(), SensorEventListener {
     private fun applyGameActivityOrientation() {
         // The Android window stays portrait until entry; the game's logical Surface buffer
         // remains landscape (RenderSurfaceManager's display-derived startup canvas).
-        GameOrientationPolicy.apply(this, isInMultiWindowMode, isGodotBootPreparing)
+        if (::sessionConfig.isInitialized) GameOrientationPolicy.apply(this, isInMultiWindowMode, isGodotBootPreparing, sessionConfig.portrait)
     }
 
     fun setBootOverlayKeepScreenOn(enabled: Boolean) {

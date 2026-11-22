@@ -32,7 +32,6 @@ import io.stamethyst.config.TouchscreenInputMode
 import net.kdt.pojavlaunch.AWTCanvasView
 import org.lwjgl.glfw.CallbackBridge
 import java.io.File
-import java.util.Arrays
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.math.roundToInt
@@ -97,6 +96,9 @@ object StsLaunchSpec {
     fun isMtsLaunchMode(launchMode: String?): Boolean {
         return launchMode == LAUNCH_MODE_MTS || launchMode == LAUNCH_MODE_MTS_BASEMOD
     }
+
+    internal fun needsPortraitCanvas(launchMode: String, launchModIds: Collection<String>): Boolean =
+        isMtsLaunchMode(launchMode) && launchModIds.any { it.equals("sts1portrait", ignoreCase = true) }
 
     @JvmStatic
     fun buildArgs(context: Context, javaHome: File): List<String> {
@@ -475,25 +477,25 @@ object StsLaunchSpec {
         rendererDecision.fallbackSummary()?.let {
             args.add("-Damethyst.renderer.fallback_reason=$it")
         }
-        val renderScale = renderScaleOverride ?: LauncherConfig.readRenderScale(context)
-        val virtualResolutionMode = LauncherConfig.readVirtualResolutionMode(context)
         val physicalWidth = Math.max(1, CallbackBridge.physicalWidth)
         val physicalHeight = Math.max(1, CallbackBridge.physicalHeight)
-        val fullscreenCanvas = FullscreenCanvasResolution.resolve(context)
-        val displayRegion = LauncherConfig.readGameDisplayRegion(context)
-            ?.toPixels(fullscreenCanvas.width, fullscreenCanvas.height)
-        val virtualResolution = VirtualResolutionPolicy.resolve(
-            physicalWidth = displayRegion?.width ?: fullscreenCanvas.width,
-            physicalHeight = displayRegion?.height ?: fullscreenCanvas.height,
-            renderScale = renderScale,
-            mode = virtualResolutionMode
-        )
-        val launchVirtualSize = resolveLaunchVirtualSize(
-            bridgeWidth = CallbackBridge.windowWidth,
-            bridgeHeight = CallbackBridge.windowHeight,
-            fallbackWidth = virtualResolution.width,
-            fallbackHeight = virtualResolution.height
-        )
+        // Use the same IDs for display compatibility and MTS --mods, including isolated smoke runs.
+        val launchMods = if (!isMtsLaunchMode(launchMode)) emptyList() else mtsLaunchModIdsOverride ?: try {
+            ModManager.resolveLaunchModIds(context, performanceDeepDiagnostics)
+        } catch (_: Exception) {
+            listOf(ModManager.MOD_ID_BASEMOD, ModManager.MOD_ID_STSLIB)
+        }
+        val launchVirtualSize = resolveLaunchVirtualSize(CallbackBridge.windowWidth, CallbackBridge.windowHeight) {
+            // Headless/diagnostic entry without a published Surface. Normal games use the frozen size.
+            val portrait = needsPortraitCanvas(launchMode, launchMods)
+            val panel = FullscreenCanvasResolution.resolve(context, portrait)
+            val region = if (portrait) null else LauncherConfig.readGameDisplayRegion(context)?.toPixels(panel.width, panel.height)
+            val resolution = VirtualResolutionPolicy.resolve(region?.width ?: panel.width, region?.height ?: panel.height,
+                renderScaleOverride ?: LauncherConfig.readRenderScale(context),
+                if (portrait) io.stamethyst.backend.render.VirtualResolutionMode.FULLSCREEN_FILL else LauncherConfig.readVirtualResolutionMode(context),
+                portrait)
+            FullscreenCanvasSize(resolution.width, resolution.height)
+        }
         val virtualWidth = launchVirtualSize.width
         val virtualHeight = launchVirtualSize.height
         // The in-JVM LWJGL shim cannot read the real panel refresh rate, so publish the value the
@@ -526,9 +528,6 @@ object StsLaunchSpec {
         )
         println(
             "StsLaunchSpec: " +
-                "renderScale=$renderScale, " +
-                "virtualMode=${virtualResolutionMode.persistedValue}, " +
-                "effectiveScale=${virtualResolution.effectiveScale}, " +
                 "virtual=${virtualWidth}x${virtualHeight}, " +
                 "glfwstub=${physicalWidth}x${physicalHeight}, " +
                 "physical=${physicalWidth}x${physicalHeight}, " +
@@ -894,11 +893,6 @@ object StsLaunchSpec {
             // ModTheSpire treats these as required: every id here must resolve to a loaded mod.
             // The smoke test therefore has to pass its own set. Using the user's selection instead
             // makes MTS fail with MissingModIDException for mods the run deliberately did not load.
-            val launchMods: List<String> = mtsLaunchModIdsOverride ?: try {
-                ModManager.resolveLaunchModIds(context, performanceDeepDiagnostics)
-            } catch (_: Exception) {
-                Arrays.asList(ModManager.MOD_ID_BASEMOD, ModManager.MOD_ID_STSLIB)
-            }
             args.add("--mods")
             args.add(joinModIds(launchMods))
         } else {
@@ -939,16 +933,12 @@ object StsLaunchSpec {
     internal fun resolveLaunchVirtualSize(
         bridgeWidth: Int,
         bridgeHeight: Int,
-        fallbackWidth: Int,
-        fallbackHeight: Int
+        fallback: () -> FullscreenCanvasSize,
     ): FullscreenCanvasSize {
         return if (bridgeWidth > 0 && bridgeHeight > 0) {
             FullscreenCanvasSize(bridgeWidth, bridgeHeight)
         } else {
-            FullscreenCanvasSize(
-                fallbackWidth.coerceAtLeast(1),
-                fallbackHeight.coerceAtLeast(1)
-            )
+            fallback()
         }
     }
 

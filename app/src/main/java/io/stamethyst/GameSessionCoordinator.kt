@@ -231,6 +231,7 @@ internal class GameSessionCoordinator(
     private val jvmLaunchController: JvmLaunchController = JvmLaunchController(
         context = activity,
         launchMode = config.launchMode,
+        mtsLaunchModIdsOverride = config.launchModIds,
         debugMode = config.debugMode,
         rendererDecision = config.rendererDecision,
         renderScale = config.renderScale,
@@ -534,9 +535,9 @@ internal class GameSessionCoordinator(
         }
 
         // Freeform owns its geometry; Godot deliberately keeps the Android boot window portrait.
-        // Both use the fixed logical landscape canvas and must not stall waiting for a rotation.
-        if (GameOrientationPolicy.shouldWaitForLandscape(
-                rawWidth, rawHeight, isActivityInMultiWindowMode(), activity.isGodotBootPreparing
+        // Neither should stall waiting for a rotation of the physical window.
+        if (GameOrientationPolicy.shouldWaitForOrientation(
+                rawWidth, rawHeight, isActivityInMultiWindowMode(), activity.isGodotBootPreparing, config.portrait
             )) {
             val now = SystemClock.uptimeMillis()
             if (waitingLandscapeSinceMs < 0L) {
@@ -544,7 +545,7 @@ internal class GameSessionCoordinator(
             }
             val waitedMs = now - waitingLandscapeSinceMs
             if (waitedMs < LANDSCAPE_WAIT_TIMEOUT_MS) {
-                logJvmLaunchGate("waiting_for_landscape", rawWidth, rawHeight)
+                logJvmLaunchGate("waiting_for_orientation", rawWidth, rawHeight)
                 scheduleStartCheck()
                 return
             }

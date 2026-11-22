@@ -4,6 +4,20 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class VirtualResolutionPolicyTest {
+    @Test fun portraitKeepsThePanelShapeAndScalesAgainstItsShortEdge() {
+        val size = FullscreenCanvasResolution.portraitPanel(1560, 720)
+        assertEquals(FullscreenCanvasSize(720, 1560), size)
+        val resolution = VirtualResolutionPolicy.resolve(size.width, size.height, .5f, portrait = true)
+        assertEquals(450, resolution.width)
+        assertEquals(975, resolution.height)
+        assertEquals(FullscreenCanvasSize(900, 1600), FullscreenCanvasResolution.portraitPanel(1600, 1600))
+    }
+
+    @Test fun safePortraitCanvasIsIdenticalBeforeAndAfterManifestRotation() {
+        val expected = FullscreenCanvasSize(1080, 2319)
+        assertEquals(expected, FullscreenCanvasResolution.safePortraitPanel(2400, 1080, 81, 0))
+        assertEquals(expected, FullscreenCanvasResolution.safePortraitPanel(1080, 2400, 0, 81))
+    }
     @Test
     fun fullscreenCanvas_normalizesPortraitPanelForLandscapeGame() {
         assertEquals(

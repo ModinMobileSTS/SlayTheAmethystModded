@@ -50,6 +50,7 @@ internal data class GameSessionConfig(
     val requestedRenderSurfaceBackend: RenderSurfaceBackend,
     val rendererDecision: RendererDecision,
     val virtualResolutionMode: VirtualResolutionMode,
+    val launchModIds: List<String>,
     val avoidDisplayCutout: Boolean,
     val cropScreenBottom: Boolean,
     val gameDisplayRegion: io.stamethyst.backend.render.GameDisplayRegion?,
@@ -57,6 +58,8 @@ internal data class GameSessionConfig(
     val keepScreenOnTimeoutMs: Long?,
     val systemGameMode: AndroidGameModeSnapshot
 ) {
+    val portrait: Boolean = StsLaunchSpec.needsPortraitCanvas(launchMode, launchModIds)
+
     val renderSurfaceBackend: RenderSurfaceBackend
         get() = rendererDecision.effectiveSurfaceBackend
 
@@ -79,6 +82,8 @@ internal data class GameSessionConfig(
                 manualBackend = LauncherConfig.readManualRendererBackend(context)
             )
             val systemGameMode = AndroidGameModeSupport.readCurrentMode(context)
+            val launchModIds = intent.getStringArrayListExtra(StsGameActivity.EXTRA_LAUNCH_MOD_IDS).orEmpty()
+            val portrait = StsLaunchSpec.needsPortraitCanvas(launchMode, launchModIds)
             val requestedRenderScale = LauncherConfig.readRenderScale(context)
             val requestedTargetFps = intent.getFloatExtra(
                 StsGameActivity.EXTRA_TARGET_FPS,
@@ -148,10 +153,11 @@ internal data class GameSessionConfig(
                 autoSwitchLeftAfterRightClick = LauncherConfig.readAutoSwitchLeftAfterRightClick(context),
                 requestedRenderSurfaceBackend = requestedRenderSurfaceBackend,
                 rendererDecision = rendererDecision,
-                virtualResolutionMode = LauncherConfig.readVirtualResolutionMode(context),
-                avoidDisplayCutout = LauncherConfig.isDisplayCutoutAvoidanceEnabled(context),
-                cropScreenBottom = LauncherConfig.isScreenBottomCropEnabled(context),
-                gameDisplayRegion = LauncherConfig.readGameDisplayRegion(context),
+                launchModIds = launchModIds,
+                virtualResolutionMode = if (portrait) VirtualResolutionMode.FULLSCREEN_FILL else LauncherConfig.readVirtualResolutionMode(context),
+                avoidDisplayCutout = portrait || LauncherConfig.isDisplayCutoutAvoidanceEnabled(context),
+                cropScreenBottom = !portrait && LauncherConfig.isScreenBottomCropEnabled(context),
+                gameDisplayRegion = if (portrait) null else LauncherConfig.readGameDisplayRegion(context),
                 sustainedPerformanceModeEnabled =
                     LauncherConfig.isSustainedPerformanceModeEnabled(context),
                 keepScreenOnTimeoutMs = LauncherConfig.keepScreenOnTimeoutMs(

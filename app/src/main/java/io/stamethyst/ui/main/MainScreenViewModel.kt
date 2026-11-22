@@ -4111,7 +4111,7 @@ class MainScreenViewModel : ViewModel() {
         val progressPublisher = DelayedLaunchPreparationProgressPublisher(host)
         launchExecutor.execute {
             try {
-                MainProcessLaunchPreparationCoordinator.prepareBeforeLaunch(
+                val launchModIds = MainProcessLaunchPreparationCoordinator.prepareBeforeLaunch(
                     context = host.applicationContext,
                     launchMode = launchMode,
                     progressCallback = StartupProgressCallback { percent, message ->
@@ -4128,6 +4128,7 @@ class MainScreenViewModel : ViewModel() {
                     launchGameActivityInternal(
                         host = host,
                         launchMode = launchMode,
+                        launchModIds = launchModIds,
                         backBehavior = backBehavior,
                         manualDismissBootOverlay = manualDismissBootOverlay,
                         forceJvmCrash = forceJvmCrash,
@@ -4253,6 +4254,7 @@ class MainScreenViewModel : ViewModel() {
     private fun launchGameActivityInternal(
         host: Activity,
         launchMode: String,
+        launchModIds: List<String>,
         backBehavior: BackBehavior,
         manualDismissBootOverlay: Boolean,
         forceJvmCrash: Boolean,
@@ -4296,7 +4298,8 @@ class MainScreenViewModel : ViewModel() {
                 autoplayMode,
                 autoplaySingleRoomSpecPath,
                 autoplayChoiceDelayMs,
-                cardObtainEffectOwnershipCompatEnabled
+                cardObtainEffectOwnershipCompatEnabled,
+                launchModIds = launchModIds,
             )
             preparingCloudLaunch = null // pending_game_launch owns it until this game's return
         } catch (error: Throwable) {

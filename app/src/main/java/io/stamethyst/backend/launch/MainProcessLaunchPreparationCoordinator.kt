@@ -21,7 +21,7 @@ object MainProcessLaunchPreparationCoordinator {
         progressCallback: StartupProgressCallback? = null,
         launchSnapshotOverride: ModManager.LaunchModSnapshot? = null,
         performanceDeepDiagnosticsOverride: Boolean? = null
-    ) {
+    ): List<String> {
         val startedAtMs = SystemClock.elapsedRealtime()
         val appContext = context.applicationContext
         StartupTraceEvents.append(
@@ -73,7 +73,7 @@ object MainProcessLaunchPreparationCoordinator {
                         verifiedGameBodyPatch = gameBodyVerification
                     )
                 }
-                return
+                return checkNotNull(launchSnapshot).launchModIds
             }
 
             measureStep(appContext, "common_preparation") {
@@ -83,6 +83,7 @@ object MainProcessLaunchPreparationCoordinator {
                     progressCallback = progressCallback
                 )
             }
+            return emptyList()
         } finally {
             StartupTraceEvents.append(
                 appContext,

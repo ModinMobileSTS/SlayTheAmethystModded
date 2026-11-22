@@ -29,10 +29,17 @@ class GameOrientationPolicyTest {
 
     @Test
     fun portraitGodotBootDoesNotWaitForUnwantedLandscapeRotation() {
-        assertFalse(GameOrientationPolicy.shouldWaitForLandscape(1080, 2400, false, true))
-        assertTrue(GameOrientationPolicy.shouldWaitForLandscape(1080, 2400, false, false))
-        assertFalse(GameOrientationPolicy.shouldWaitForLandscape(1080, 2400, true, false))
-        assertFalse(GameOrientationPolicy.shouldWaitForLandscape(2400, 1080, false, false))
+        assertFalse(GameOrientationPolicy.shouldWaitForOrientation(1080, 2400, false, true))
+        assertTrue(GameOrientationPolicy.shouldWaitForOrientation(1080, 2400, false, false))
+        assertFalse(GameOrientationPolicy.shouldWaitForOrientation(1080, 2400, true, false))
+        assertFalse(GameOrientationPolicy.shouldWaitForOrientation(2400, 1080, false, false))
+    }
+
+    @Test fun portraitSessionWaitsForPortraitOnlyWhenItOwnsItsWindow() {
+        assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, GameOrientationPolicy.resolveRequestedOrientation(false, false, true))
+        assertTrue(GameOrientationPolicy.shouldWaitForOrientation(2400, 1080, false, false, true))
+        assertFalse(GameOrientationPolicy.shouldWaitForOrientation(1080, 2400, false, false, true))
+        assertFalse(GameOrientationPolicy.shouldWaitForOrientation(2400, 1080, true, false, true))
     }
 
     @Test

@@ -64,6 +64,7 @@ class RenderSurfaceManager(
     private val targetFpsLimit: Float,
     useTextureViewSurface: Boolean,
     private val virtualResolutionMode: VirtualResolutionMode,
+    private val portrait: Boolean,
     avoidDisplayCutout: Boolean,
     cropScreenBottom: Boolean,
     private val gameDisplayRegion: io.stamethyst.backend.render.GameDisplayRegion?,
@@ -389,7 +390,8 @@ class RenderSurfaceManager(
             cropInsets = cropInsets,
             lockResolution = true
         )
-        logicalWindowLockedForJvmStartup = startupVirtualResolution != null
+        startupVirtualResolution = resolution
+        logicalWindowLockedForJvmStartup = true
         println(
             "RenderSurfaceLogicalWindow: locked " +
                 "window=${resolution.width}x${resolution.height}, " +
@@ -805,13 +807,14 @@ class RenderSurfaceManager(
 
     private fun resolveFullscreenVirtualResolution(): io.stamethyst.backend.render.VirtualResolution {
         fullscreenVirtualResolution?.let { return it }
-        val fullscreenCanvas = FullscreenCanvasResolution.resolve(activity)
+        val fullscreenCanvas = FullscreenCanvasResolution.resolve(activity, portrait)
         val canvas = gameDisplayRegion?.toPixels(fullscreenCanvas.width, fullscreenCanvas.height)
         return VirtualResolutionPolicy.resolve(
             physicalWidth = canvas?.width ?: fullscreenCanvas.width,
             physicalHeight = canvas?.height ?: fullscreenCanvas.height,
             renderScale = renderScale,
-            mode = virtualResolutionMode
+            mode = virtualResolutionMode,
+            portrait = portrait,
         ).also { fullscreenVirtualResolution = it }
     }
 
@@ -826,13 +829,8 @@ class RenderSurfaceManager(
         lockResolution: Boolean = true
     ): io.stamethyst.backend.render.VirtualResolution {
         startupVirtualResolution?.let { return it }
-        if (shouldDeferToDisplayDerivedCanvas(rootWidth, rootHeight)) {
-            // The game always runs landscape. A portrait root only means the window has not
-            // rotated yet (manifest sensorLandscape) or a portrait boot overlay such as the
-            // SlingBreak minigame is up. Deriving the canvas from it would lock the game into a
-            // portrait canvas and leave the real landscape window showing a small centered patch.
-            // Before JVM launch, the display-derived landscape size is still the only stable
-            // logical size available, so lock it when the caller explicitly finalizes startup.
+        if (portrait || shouldDeferToDisplayDerivedCanvas(rootWidth, rootHeight)) {
+            // Use the target panel orientation through boot rotations and freeform resizing.
             val resolution = resolveFullscreenVirtualResolution()
             if (lockResolution) {
                 startupVirtualResolution = resolution
@@ -847,7 +845,8 @@ class RenderSurfaceManager(
             physicalWidth = canvasSize.width,
             physicalHeight = canvasSize.height,
             renderScale = renderScale,
-            mode = virtualResolutionMode
+            mode = virtualResolutionMode,
+            portrait = portrait,
         ).also {
             if (lockResolution) {
                 startupVirtualResolution = it
@@ -1151,7 +1150,7 @@ class RenderSurfaceManager(
     @Suppress("DEPRECATION")
     private fun resolveRealDisplayWidthPx(): Int {
         return try {
-            FullscreenCanvasResolution.resolve(activity).width
+            FullscreenCanvasResolution.resolve(activity, portrait).width
         } catch (_: Throwable) {
             activity.resources.displayMetrics.widthPixels
         }

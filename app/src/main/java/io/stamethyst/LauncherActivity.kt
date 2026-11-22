@@ -317,7 +317,7 @@ class LauncherActivity : AppCompatActivity() {
                     }
                     GameLaunchReturnTracker.clearPendingGameLaunch(this, previousLaunch)
                 }
-                MainProcessLaunchPreparationCoordinator.prepareBeforeLaunch(
+                val launchModIds = MainProcessLaunchPreparationCoordinator.prepareBeforeLaunch(
                     context = applicationContext,
                     launchMode = request.launchMode,
                     progressCallback = null,
@@ -347,6 +347,7 @@ class LauncherActivity : AppCompatActivity() {
                     StsGameActivity.launch(
                         context = this,
                         launchMode = request.launchMode,
+                        launchModIds = launchModIds,
                         backBehavior = backBehavior,
                         manualDismissBootOverlay = manualDismissBootOverlay,
                         forceJvmCrash = request.forceJvmCrash,

@@ -6,14 +6,21 @@ import org.junit.Test
 
 class StsLaunchSpecDisplaySizeTest {
     @Test
+    fun onlyLaunchingPortraitModRequestsPortrait() {
+        val selected = listOf("basemod", "sts1portrait")
+        assertEquals(true, StsLaunchSpec.needsPortraitCanvas(StsLaunchSpec.LAUNCH_MODE_MTS, selected))
+        assertEquals(false, StsLaunchSpec.needsPortraitCanvas(StsLaunchSpec.LAUNCH_MODE_VANILLA, selected))
+        assertEquals(false, StsLaunchSpec.needsPortraitCanvas(StsLaunchSpec.LAUNCH_MODE_MTS, listOf("sts1portrait-addon")))
+        assertEquals(false, StsLaunchSpec.needsPortraitCanvas(StsLaunchSpec.LAUNCH_MODE_MTS, emptyList()))
+    }
+    @Test
     fun resolveLaunchVirtualSize_prefersCroppedBridgeViewport() {
         assertEquals(
             FullscreenCanvasSize(width = 2304, height = 1080),
             StsLaunchSpec.resolveLaunchVirtualSize(
                 bridgeWidth = 2304,
                 bridgeHeight = 1080,
-                fallbackWidth = 2400,
-                fallbackHeight = 1080
+                fallback = { error("Must not recompute a ready surface") },
             )
         )
     }
@@ -25,8 +32,7 @@ class StsLaunchSpecDisplaySizeTest {
             StsLaunchSpec.resolveLaunchVirtualSize(
                 bridgeWidth = 0,
                 bridgeHeight = 0,
-                fallbackWidth = 2400,
-                fallbackHeight = 1080
+                fallback = { FullscreenCanvasSize(2400, 1080) },
             )
         )
     }
