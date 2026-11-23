@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="workshop_subscribe_queued">已订阅 %1$s，并加入下载队列。</string>
+    <string name="workshop_subscribe_preparation_failed">已订阅 %1$s，但下载准备失败。可稍后手动下载。</string>
+</resources>

@@ -26,7 +26,7 @@
     <string name="llm_tutorial_aihub_image_token_copy">權杖詳情中的金鑰複製按鈕</string>
     <string name="llm_tutorial_provider_deepseek_desc">服務快速穩定，按量計費，長期使用略貴</string>
     <string name="llm_tutorial_provider_siliconflow_desc">服務略慢於 DeepSeek，有 18 元免費額度，適合體驗或做一些小功能，比較耐用</string>
-    <string name="llm_tutorial_provider_agentrouter_desc">大模型第三方中轉站，穩定性無法保證，但可以用 GPT 等頂級模型，每天簽到送額度\n需要2025.11 前註冊的 github 帳號，不建議新手使用</string>
+    <string name="llm_tutorial_provider_agentrouter_desc">大模型第三方中轉站，穩定性無法保證，但可以用 GPT 等頂級模型，每天簽到送額度\n需要 2025.11 前註冊的 GitHub 帳號，不建議新手使用</string>
     <string name="llm_tutorial_tag_official">官方</string>
     <string name="llm_tutorial_tag_pay_as_you_go">按量計費</string>
     <string name="llm_tutorial_tag_no_verification">無須實名</string>

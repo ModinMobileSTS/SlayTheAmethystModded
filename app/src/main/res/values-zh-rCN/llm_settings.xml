@@ -26,7 +26,7 @@
     <string name="llm_tutorial_aihub_image_token_copy">令牌详情中的密钥复制按钮</string>
     <string name="llm_tutorial_provider_deepseek_desc">服务快速稳定，按量计费，长期使用略贵</string>
     <string name="llm_tutorial_provider_siliconflow_desc">服务略慢于 DeepSeek，有 18 元免费额度，适合体验或做一些小功能，比较耐用</string>
-    <string name="llm_tutorial_provider_agentrouter_desc">大模型第三方中转站，稳定性不能保证，但可以用 GPT 等顶级模型，每天签到送额度\n需要2025.11 前注册的 github 账号，不建议新手使用</string>
+    <string name="llm_tutorial_provider_agentrouter_desc">大模型第三方中转站，稳定性不能保证，但可以用 GPT 等顶级模型，每天签到送额度\n需要 2025.11 前注册的 GitHub 账号，不建议新手使用</string>
     <string name="llm_tutorial_tag_official">官方</string>
     <string name="llm_tutorial_tag_pay_as_you_go">按量计费</string>
     <string name="llm_tutorial_tag_no_verification">无须实名</string>

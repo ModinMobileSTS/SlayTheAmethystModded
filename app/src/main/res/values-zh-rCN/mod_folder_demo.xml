@@ -9,10 +9,10 @@
     <string name="mod_folder_updates_available">%1$d 个模组可更新</string>
     <string name="mod_check_updates_all">检查所有模组更新</string>
     <string name="mod_check_updates_selected">检查选中的模组更新</string>
-    <string name="mod_check_community_all">检查所有社区组件</string>
-    <string name="mod_check_community_selected">检查选中的社区组件</string>
+    <string name="mod_check_community_all">检查所有社区补丁</string>
+    <string name="mod_check_community_selected">检查选中的社区补丁</string>
     <string name="mod_check_updates_single">检查此模组更新</string>
-    <string name="mod_check_community_single">检查此模组社区组件</string>
+    <string name="mod_check_community_single">检查此模组社区补丁</string>
     <string name="mod_manager_tools">工具</string>
     <string name="mod_details_effective_priority">当前加载优先级：#%1$d</string>
     <string name="mod_drag_count">正在移动 %1$d 个模组</string>

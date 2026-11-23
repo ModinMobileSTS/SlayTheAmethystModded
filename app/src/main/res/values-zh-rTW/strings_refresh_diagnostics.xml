@@ -4,8 +4,8 @@
     <string name="refresh_diagnostics_description">執行約 35 秒的視窗、Surface、View 與 Compose 測試，檢視並匯出詳細報告</string>
     <string name="refresh_diagnostics_latest">檢視上次更新率報告</string>
     <string name="refresh_diagnostics_running_scope">請保持此頁面在前景。十階段動畫對比回呼時序、視窗請求、View/Compose High 投票及 SurfaceView/TextureView 正式請求。切到背景或取消會停止測試並保留部分報告，不修改系統設定。</string>
-    <string name="refresh_diagnostics_scope">測量範圍：這是啟動器程序中的獨立診斷 Activity，並非首頁視窗或遊戲 Activity；使用 Android View/Compose Canvas，不啟動遊戲 JVM、EGL 算繪器或 Swappy。雖然共用正式請求實作，繪製負載仍不同。應用程式讀取的 Hz、系統顯示模式 Hz 和回呼頻率是不同指標。回呼數、繪製數不是實際呈現 FPS 或實體面板更新率。設定介面返回或安裝 High modifier 均不代表系統接受。本應用程式無法讀取特權顯示策略轉儲，也無法得知確定的廠商拒絕原因。</string>
-    <string name="refresh_diagnostics_next_steps">判讀：逐階段比較。請求提交後，應用程式讀取值仍低於目標，可能涉及系統策略或請求路徑差異，本報告不能直接確定原因；讀取值達到目標而回呼偏慢，應繼續檢查排程及算繪負載，不能直接認定螢幕實體上只有 60 Hz。此處遊戲設定僅為持久化組態，並非執行時測量。無法定位時，需在首頁持續捲動和遊戲動畫場景分別擷取指定裝置的唯讀 display/window/SurfaceFlinger/game/power/thermal 轉儲及系統記錄。慢間隔指超過目標回呼週期 1.5 倍，不等於已證實掉格。溫控等級採用 Android 的 0–6 數值；電池溫度單位為 0.1℃。分享前請檢查韌體識別和組態資訊。測試後還原視窗偏好和保持亮屏旗標，不修改裝置設定或遊戲組態。</string>
+    <string name="refresh_diagnostics_scope">測量範圍：本測試在啟動器的獨立診斷頁面中執行（非主畫面或遊戲視窗），僅使用 Android View/Compose Canvas 繪製，不啟動遊戲 JVM、EGL 算繪器或 Swappy。應用程式讀取的更新率、系統顯示模式更新率與影格回呼頻率屬於不同指標；回呼次數與繪製次數也不等同於實際呈現 FPS 或螢幕實體更新率。系統介面呼叫成功僅代表請求已送出，不代表系統策略已採納（應用程式無權限讀取系統底層顯示策略及廠商限制原因）。</string>
+    <string name="refresh_diagnostics_next_steps">結果判讀：請依階段對比。若提交高刷請求後應用程式讀取值仍低於目標，通常受系統策略或請求路徑影響；若讀取值已達目標但影格回呼偏慢，則需排查排程與算繪負載，不能直接斷定螢幕實體更新率被鎖在 60 Hz。報告中的「慢間隔」指耗時超過目標週期 1.5 倍的回呼（不等同於實際掉格）；溫控等級為 Android 標準的 0–6 級，電池溫度單位為 0.1℃。測試結束後會自動還原視窗與常亮狀態，不會修改系統或遊戲設定。</string>
     <string name="refresh_diagnostics_phase_label">%1$d/%2$d · %3$s</string>
     <string name="refresh_diagnostics_phase_baseline">預設視窗與動畫</string>
     <string name="refresh_diagnostics_phase_mode">目前解析度下最高更新率模式</string>

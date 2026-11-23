@@ -7,5 +7,5 @@
     <string name="ai_compaction_interrupted">压缩已中断</string>
     <string name="ai_compaction_usage">输入 %1$s · 输出 %2$s</string>
     <string name="ai_compaction_action">压缩会话</string>
-    <string name="ai_compaction_hint">生成结构化检查点，并在旁边保留近期对话。较早的消息仍保存在会话中。</string>
+    <string name="ai_compaction_hint">生成结构化检查点，同时保留近期对话。较早的消息仍保存在会话中。</string>
 </resources>

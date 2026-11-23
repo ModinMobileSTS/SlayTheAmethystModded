@@ -2,8 +2,8 @@
     <string name="ai_patch_contribution_pending">查看全部 AI 补丁，上传自己制作的补丁来激活徽章</string>
     <string name="ai_patch_contribution_active">感谢徽章已激活，查看全部 AI 补丁</string>
     <string name="ai_patch_contribution_title">AI 补丁</string>
-    <string name="ai_patch_contribution_invite">上传您制作的 AI 补丁来激活这个徽章！</string>
-    <string name="ai_patch_contribution_thanks">感谢您分享自己制作的 AI 补丁！您仍可继续上传其他补丁，或升级已分享的版本。</string>
+    <string name="ai_patch_contribution_invite">上传你制作的 AI 补丁来激活这个徽章！</string>
+    <string name="ai_patch_contribution_thanks">感谢你分享自己制作的 AI 补丁！你仍可继续上传其他补丁，或升级已分享的版本。</string>
     <string name="ai_patch_contribution_local">本地 v%1$s</string>
     <string name="ai_patch_contribution_shared">已分享 v%1$s</string>
     <string name="ai_patch_contribution_unshared">尚未分享</string>

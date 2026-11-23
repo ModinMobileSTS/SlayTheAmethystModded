@@ -452,8 +452,8 @@
     <string name="whats_new_ai_title">Use AI to edit mods</string>
     <string name="whats_new_ai_description">Want to change a mod but not sure how to compile it? Let AI help. This release adds natural-language mod editing. After configuration, use natural language to make changes such as:</string>
     <string name="whats_new_ai_detail_inspect">Explore a mod’s content and gameplay to understand unfamiliar mechanics.</string>
-    <string name="whats_new_ai_detail_patch">Translate mods into any language.</string>
-    <string name="whats_new_ai_detail_translate">Add new mechanics to a mod or change its values.</string>
+    <string name="whats_new_ai_detail_patch">Add new mechanics to a mod or change its values.</string>
+    <string name="whats_new_ai_detail_translate">Translate mods into any language.</string>
     <string name="whats_new_ai_detail_more">And more—whatever you can imagine.</string>
     <string name="whats_new_ai_detail_entry">Find it at: Mod card → More → Edit with AI</string>
     <string name="whats_new_ai_action">Configure LLM support</string>
@@ -1384,7 +1384,7 @@ Patch rule: keep Ori full-resolution glow/bloom rendering, but replace the blur 
     <string name="settings_llm_image_input_hint">Send workspace screenshots and attached images to the model. Turn this off for text-only models; images are then described in text.</string>
     <string name="settings_llm_reasoning_off">Off</string>
     <string name="settings_llm_reasoning_low">low</string>
-    <string name="settings_llm_reasoning_medium">Medium</string>
+    <string name="settings_llm_reasoning_medium">medium</string>
     <string name="settings_llm_reasoning_high">high</string>
     <string name="ai_mod_editor_title">Mod editor</string>
     <string name="ai_mod_editor_history">History</string>

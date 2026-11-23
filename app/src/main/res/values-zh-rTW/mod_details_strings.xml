@@ -15,7 +15,7 @@
     <string name="mod_details_patch_description">檢視已套用的修復內容</string>
     <string name="mod_details_patch_applied">已套用</string>
     <string name="mod_details_patch_update">可更新</string>
-    <string name="mod_details_ai_relation_description">管理本機修補程式與社群修補程式</string>
+    <string name="mod_details_ai_relation_description">管理本機補丁與社群補丁</string>
     <string name="mod_details_market">模組市場</string>
     <string name="mod_details_market_description">檢視原模組的市場詳情</string>
     <string name="mod_details_actions">操作</string>
@@ -45,13 +45,13 @@
     <string name="mod_details_badge_priority">載入優先順序 · %1$d</string>
     <string name="mod_details_badge_contributed">已貢獻社群</string>
     <string name="mod_details_badge_contribute">貢獻社群</string>
-    <string name="mod_details_ai_title">AI 模組</string>
-    <string name="mod_details_ai_badge">AI 模組 · %1$d</string>
+    <string name="mod_details_ai_title">AI 補丁</string>
+    <string name="mod_details_ai_badge">AI 補丁 · %1$d</string>
     <string name="mod_details_ai_enabled_count">%1$d 個已啟用</string>
     <string name="mod_details_ai_new">＋ 新增</string>
     <string name="mod_details_ai_installed">已安裝 · %1$d</string>
-    <string name="mod_details_ai_community">社群模組</string>
-    <string name="mod_details_ai_community_count">社群模組 · %1$d</string>
+    <string name="mod_details_ai_community">社群補丁</string>
+    <string name="mod_details_ai_community_count">社群補丁 · %1$d</string>
     <string name="mod_details_ai_manage">管理</string>
     <string name="mod_details_ai_manage_description">管理 %1$s</string>
     <string name="mod_details_ai_on">已啟用</string>

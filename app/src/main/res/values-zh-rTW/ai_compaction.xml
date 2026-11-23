@@ -7,5 +7,5 @@
     <string name="ai_compaction_interrupted">壓縮已中斷</string>
     <string name="ai_compaction_usage">輸入 %1$s · 輸出 %2$s</string>
     <string name="ai_compaction_action">壓縮對話</string>
-    <string name="ai_compaction_hint">產生結構化檢查點，並在旁邊保留近期對話。較早的訊息仍保存在對話中。</string>
+    <string name="ai_compaction_hint">產生結構化檢查點，同時保留近期對話。較早的訊息仍保存在對話中。</string>
 </resources>
