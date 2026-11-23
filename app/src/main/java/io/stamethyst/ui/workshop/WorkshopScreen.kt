@@ -1406,16 +1406,6 @@ private fun WorkshopDownloadCountIndicator(
 }
 
 @Composable
-private fun formatWorkshopCount(value: Long): String {
-    if (value <= 0L) return stringResource(R.string.workshop_unknown_value)
-    return when {
-        value >= 100_000_000L -> stringResource(R.string.workshop_count_hundred_million, value / 100_000_000.0)
-        value >= 10_000L -> stringResource(R.string.workshop_count_ten_thousand, value / 10_000.0)
-        else -> value.toString()
-    }
-}
-
-@Composable
 private fun WorkshopRatingIndicator(
     rating: WorkshopItemRating?,
     modifier: Modifier = Modifier,

@@ -2528,14 +2528,7 @@ private fun formatCommentTime(comment: WorkshopComment): String =
         ?: comment.postedDisplayText.ifBlank { stringResource(R.string.workshop_unknown_time) }
 
 @Composable
-private fun formatCount(value: Long): String {
-    if (value <= 0L) return stringResource(R.string.workshop_unknown_value)
-    return when {
-        value >= 100_000_000L -> stringResource(R.string.workshop_count_hundred_million, value / 100_000_000.0)
-        value >= 10_000L -> stringResource(R.string.workshop_count_ten_thousand, value / 10_000.0)
-        else -> value.toString()
-    }
-}
+private fun formatCount(value: Long): String = formatWorkshopCount(value)
 
 @Composable
 private fun formatBytes(bytes: Long): String {
