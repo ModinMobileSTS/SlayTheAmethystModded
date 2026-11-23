@@ -9,10 +9,10 @@
     <string name="mod_folder_updates_available">Updates available: %1$d</string>
     <string name="mod_check_updates_all">Check all mods for updates</string>
     <string name="mod_check_updates_selected">Check selected mods for updates</string>
-    <string name="mod_check_community_all">Check all community components</string>
-    <string name="mod_check_community_selected">Check selected community components</string>
+    <string name="mod_check_community_all">Check all community patches</string>
+    <string name="mod_check_community_selected">Check selected community patches</string>
     <string name="mod_check_updates_single">Check mod for updates</string>
-    <string name="mod_check_community_single">Check community components</string>
+    <string name="mod_check_community_single">Check community patches</string>
     <string name="mod_manager_tools">Tools</string>
     <string name="mod_details_effective_priority">Effective load priority: #%1$d</string>
     <string name="mod_drag_count">Moving %1$d mods</string>

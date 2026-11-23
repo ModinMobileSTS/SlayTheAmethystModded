@@ -8,7 +8,7 @@
     <string name="community_patch_collapse">Show less</string>
     <string name="community_patch_description_expanded">Description expanded</string>
     <string name="community_patch_description_collapsed">Description collapsed</string>
-    <string name="community_patch_install_hint">Download the mod first, then install patches from “AI Patches” on its local mod card.</string>
+    <string name="community_patch_install_hint">Download the mod first, then install patches from “AI patches” on its local mod card.</string>
     <string name="community_patch_market_failed">Mod market information is unavailable. You can still browse the AI patches below.</string>
     <string name="community_patch_market_retry">Retry market information</string>
     <string name="community_patch_market_unlinked">This mod is not linked to the Workshop. Market details and downloads are unavailable.</string>

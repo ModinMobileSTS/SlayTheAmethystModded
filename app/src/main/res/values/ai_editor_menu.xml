@@ -7,7 +7,7 @@
     <string name="ai_editor_session_actions">Actions for %1$s</string>
     <string name="ai_editor_delete">Delete</string>
     <string name="ai_editor_delete_title">Delete conversation?</string>
-    <string name="ai_editor_delete_message">Delete “%1$s” and its messages? This cannot be undone. Generated patch mods will not be deleted.</string>
+    <string name="ai_editor_delete_message">Delete “%1$s” and its messages? This cannot be undone. Generated AI patches will not be deleted.</string>
     <string name="ai_editor_delete_running">This conversation has a running task. Stop it before deleting.</string>
     <string name="ai_editor_delete_failed">Unable to delete the conversation. Please try again.</string>
     <string name="ai_editor_current_session">Current session</string>

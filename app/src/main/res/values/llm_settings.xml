@@ -26,7 +26,7 @@
     <string name="llm_tutorial_aihub_image_token_copy">Copy key button in the token details</string>
     <string name="llm_tutorial_provider_deepseek_desc">Fast and reliable, billed per use, a little pricey for the long run</string>
     <string name="llm_tutorial_provider_siliconflow_desc">A bit slower than DeepSeek, with a ¥18 free quota. Good for trying things out or small features, and it lasts</string>
-    <string name="llm_tutorial_provider_agentrouter_desc">A third-party gateway for large models. Stability is not guaranteed, but it offers top models like GPT and gives quota for daily check-ins\nRequires a GitHub account registered before November 2025. Not recommended for beginners.</string>
+    <string name="llm_tutorial_provider_agentrouter_desc">A third-party gateway for large models. Stability is not guaranteed, but it offers top models like GPT and gives quota for daily check-ins.\nRequires a GitHub account registered before November 2025. Not recommended for beginners.</string>
     <string name="llm_tutorial_tag_official">Official</string>
     <string name="llm_tutorial_tag_pay_as_you_go">Pay as you go</string>
     <string name="llm_tutorial_tag_no_verification">No ID check</string>
@@ -49,7 +49,7 @@
     <string name="llm_tutorial_test_title">%1$d. Test the connection</string>
     <string name="llm_tutorial_test_step">Tap Test model. A response means it works. If it fails, check the URL, key, model ID, balance, and network.</string>
     <string name="llm_tutorial_edit_title">%1$d. Start editing</string>
-    <string name="llm_tutorial_edit_step">Click Edit mod on a mod card to use AI to edit the mod.</string>
+    <string name="llm_tutorial_edit_step">Tap Edit mod on a mod card to use AI to edit the mod.</string>
     <string name="llm_tutorial_sf_intro">SiliconFlow includes a free quota. Register, complete ID verification, then create an API key. The URL, key, and model ID all come from SiliconFlow.</string>
     <string name="llm_tutorial_sf_account_title">1. Register and verify</string>
     <string name="llm_tutorial_sf_account_step">Register through the invite link below (copyable).</string>

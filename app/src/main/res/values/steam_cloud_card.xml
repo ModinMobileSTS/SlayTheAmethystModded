@@ -26,8 +26,8 @@
     <string name="cloud_card_synced_warnings">Completed</string>
     <string name="cloud_card_conflict">Save conflict</string>
     <string name="cloud_card_failed">Connection failed</string>
-    <string name="cloud_card_cancelling">Cancelling…</string>
-    <string name="cloud_card_cancelled">Cancelled</string>
+    <string name="cloud_card_cancelling">Canceling…</string>
+    <string name="cloud_card_cancelled">Canceled</string>
     <string name="cloud_card_deferred">Waiting for game exit</string>
     <string name="cloud_card_recovery">Recovery needed</string>
     <string name="cloud_card_disabled">Disabled</string>

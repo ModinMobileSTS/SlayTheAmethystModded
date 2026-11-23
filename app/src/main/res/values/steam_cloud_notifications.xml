@@ -13,6 +13,6 @@
     <string name="cloud_sync_result_recovery_message">The cloud write could not be verified. Return to the launcher and recheck before resolving it.</string>
     <string name="cloud_sync_result_deferred_title">Cloud save sync waiting for game exit</string>
     <string name="cloud_sync_result_deferred_message">Sync has not completed because the game is using the saves. Saves will be rechecked after returning to the launcher.</string>
-    <string name="cloud_sync_result_cancelled_title">Cloud save sync cancelled</string>
+    <string name="cloud_sync_result_cancelled_title">Cloud save sync canceled</string>
     <string name="cloud_sync_result_cancelled_message">Synchronization stopped. Open the launcher to recheck when ready.</string>
 </resources>

@@ -6,7 +6,7 @@
     <string name="ai_history_duration">Elapsed</string>
     <string name="ai_history_tokens">Tokens used</string>
     <string name="ai_history_chart_description">Execution activity chart.</string>
-    <string name="ai_history_step_count">%1$d Steps</string>
+    <string name="ai_history_step_count">%1$d steps</string>
     <string name="ai_history_expanded">Expanded</string>
     <string name="ai_history_collapsed">Collapsed</string>
     <string name="ai_history_maintenance">Context maintenance</string>
@@ -28,8 +28,8 @@
     <string name="ai_history_completed">Done</string>
     <string name="ai_history_failed">Failed</string>
     <string name="ai_history_cancelled">Interrupted</string>
-    <string name="ai_history_waiting">Preparing the first Step…</string>
-    <string name="ai_history_no_steps">No recorded Steps in this Turn.</string>
+    <string name="ai_history_waiting">Preparing the first step…</string>
+    <string name="ai_history_no_steps">No recorded steps in this turn.</string>
     <string name="ai_history_unrecorded">Some timing or token usage was not recorded or reported.</string>
-    <string name="ai_history_no_model_tokens">No model request; token usage is counted on the model Step.</string>
+    <string name="ai_history_no_model_tokens">No model request; token usage is counted on the model step.</string>
 </resources>
