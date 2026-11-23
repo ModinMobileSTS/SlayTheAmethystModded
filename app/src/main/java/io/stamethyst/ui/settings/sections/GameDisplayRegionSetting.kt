@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.dp
 import io.stamethyst.R
 import io.stamethyst.backend.render.DisplayRegionCorner
 import io.stamethyst.backend.render.GameDisplayRegion
+import io.stamethyst.backend.render.DeviceDisplayGeometry
 import io.stamethyst.backend.render.GameResolutionDraft
 import io.stamethyst.backend.render.GameResolutionPreset
 import io.stamethyst.backend.render.VirtualResolutionPolicy

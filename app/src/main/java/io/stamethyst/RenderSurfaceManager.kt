@@ -807,15 +807,8 @@ class RenderSurfaceManager(
 
     private fun resolveFullscreenVirtualResolution(): io.stamethyst.backend.render.VirtualResolution {
         fullscreenVirtualResolution?.let { return it }
-        val fullscreenCanvas = FullscreenCanvasResolution.resolve(activity, portrait)
-        val canvas = gameDisplayRegion?.toPixels(fullscreenCanvas.width, fullscreenCanvas.height)
-        return VirtualResolutionPolicy.resolve(
-            physicalWidth = canvas?.width ?: fullscreenCanvas.width,
-            physicalHeight = canvas?.height ?: fullscreenCanvas.height,
-            renderScale = renderScale,
-            mode = virtualResolutionMode,
-            portrait = portrait,
-        ).also { fullscreenVirtualResolution = it }
+        return VirtualResolutionPolicy.resolvePanel(FullscreenCanvasResolution.resolve(activity),
+            gameDisplayRegion, renderScale, virtualResolutionMode, portrait).also { fullscreenVirtualResolution = it }
     }
 
     private fun resolveVirtualResolution(): io.stamethyst.backend.render.VirtualResolution {
@@ -1096,7 +1089,8 @@ class RenderSurfaceManager(
             val rotation = resolveDisplayRotation()
             val canonicalRotation = io.stamethyst.backend.render.DisplayGeometryRotation
                 .canonicalLandscapeRotation(metrics.widthPixels, metrics.heightPixels, rotation)
-            val region = if ((rotation - canonicalRotation + 4) % 4 == 2) {
+            val region = if (portrait) canonicalRegion.rotated(rotation - canonicalRotation)
+            else if ((rotation - canonicalRotation + 4) % 4 == 2) {
                 canonicalRegion.rotated180()
             } else canonicalRegion
             val rect = region.toPixels(root.width, root.height)
@@ -1150,7 +1144,7 @@ class RenderSurfaceManager(
     @Suppress("DEPRECATION")
     private fun resolveRealDisplayWidthPx(): Int {
         return try {
-            FullscreenCanvasResolution.resolve(activity, portrait).width
+            FullscreenCanvasResolution.resolve(activity).width
         } catch (_: Throwable) {
             activity.resources.displayMetrics.widthPixels
         }

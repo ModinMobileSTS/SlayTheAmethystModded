@@ -488,12 +488,12 @@ object StsLaunchSpec {
         val launchVirtualSize = resolveLaunchVirtualSize(CallbackBridge.windowWidth, CallbackBridge.windowHeight) {
             // Headless/diagnostic entry without a published Surface. Normal games use the frozen size.
             val portrait = needsPortraitCanvas(launchMode, launchMods)
-            val panel = FullscreenCanvasResolution.resolve(context, portrait)
-            val region = if (portrait) null else LauncherConfig.readGameDisplayRegion(context)?.toPixels(panel.width, panel.height)
-            val resolution = VirtualResolutionPolicy.resolve(region?.width ?: panel.width, region?.height ?: panel.height,
-                renderScaleOverride ?: LauncherConfig.readRenderScale(context),
-                if (portrait) io.stamethyst.backend.render.VirtualResolutionMode.FULLSCREEN_FILL else LauncherConfig.readVirtualResolutionMode(context),
-                portrait)
+            val saved = LauncherConfig.readGameDisplayRegion(context)
+            val region = if (portrait) io.stamethyst.backend.render.DeviceDisplayGeometry.portraitGameRegion(
+                context, saved, LauncherConfig.isDisplayCutoutAvoidanceEnabled(context), LauncherConfig.isScreenBottomCropEnabled(context)
+            ) else saved
+            val resolution = VirtualResolutionPolicy.resolvePanel(FullscreenCanvasResolution.resolve(context), region,
+                renderScaleOverride ?: LauncherConfig.readRenderScale(context), LauncherConfig.readVirtualResolutionMode(context), portrait)
             FullscreenCanvasSize(resolution.width, resolution.height)
         }
         val virtualWidth = launchVirtualSize.width

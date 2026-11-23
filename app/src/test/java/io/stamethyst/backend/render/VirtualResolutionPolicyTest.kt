@@ -5,18 +5,23 @@ import org.junit.Test
 
 class VirtualResolutionPolicyTest {
     @Test fun portraitKeepsThePanelShapeAndScalesAgainstItsShortEdge() {
-        val size = FullscreenCanvasResolution.portraitPanel(1560, 720)
-        assertEquals(FullscreenCanvasSize(720, 1560), size)
-        val resolution = VirtualResolutionPolicy.resolve(size.width, size.height, .5f, portrait = true)
+        val resolution = VirtualResolutionPolicy.resolvePanel(FullscreenCanvasSize(1560, 720), null, .5f,
+            VirtualResolutionMode.FULLSCREEN_FILL, portrait = true)
         assertEquals(450, resolution.width)
         assertEquals(975, resolution.height)
-        assertEquals(FullscreenCanvasSize(900, 1600), FullscreenCanvasResolution.portraitPanel(1600, 1600))
     }
 
-    @Test fun safePortraitCanvasIsIdenticalBeforeAndAfterManifestRotation() {
-        val expected = FullscreenCanvasSize(1080, 2319)
-        assertEquals(expected, FullscreenCanvasResolution.safePortraitPanel(2400, 1080, 81, 0))
-        assertEquals(expected, FullscreenCanvasResolution.safePortraitPanel(1080, 2400, 0, 81))
+    @Test fun portraitRespectsFullScreenAndCustomCameraCropOnTheSamePanel() {
+        val panel = FullscreenCanvasSize(2400, 1080)
+        fun resolution(region: GameDisplayRegion) = VirtualResolutionPolicy.resolvePanel(
+            panel, region, 1f, VirtualResolutionMode.FULLSCREEN_FILL, true)
+        assertEquals(VirtualResolution(1080, 2400, 1f), resolution(GameDisplayRegion.FULLSCREEN))
+        val trimmed = GameDisplayRegion(left = 81f / 2400)
+        assertEquals(VirtualResolution(1080, 2319, 1f), resolution(trimmed))
+        assertEquals(DisplayPixelRect(0, 81, 1080, 2400), trimmed.rotated(-1).toPixels(1080, 2400))
+        assertEquals(DisplayPixelRect(0, 0, 1080, 2319), trimmed.rotated(1).toPixels(1080, 2400))
+        assertEquals(VirtualResolution(720, 1280, 1f), VirtualResolutionPolicy.resolvePanel(
+            panel, null, 1f, VirtualResolutionMode.RESOLUTION_720P, true))
     }
     @Test
     fun fullscreenCanvas_normalizesPortraitPanelForLandscapeGame() {

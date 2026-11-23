@@ -25,6 +25,7 @@ import io.stamethyst.R
 import io.stamethyst.backend.render.DisplayPixelRect
 import io.stamethyst.backend.render.DisplayRegionCorner
 import io.stamethyst.backend.render.GameDisplayRegion
+import io.stamethyst.backend.render.DeviceDisplayGeometry
 import io.stamethyst.backend.render.GameResolutionDraft
 import io.stamethyst.backend.render.VirtualResolutionMode
 import io.stamethyst.config.LauncherConfig

@@ -3,6 +3,17 @@ package io.stamethyst.backend.render
 import kotlin.math.abs
 
 object VirtualResolutionPolicy {
+    /** Settings and the saved rectangle are authored in landscape panel coordinates. */
+    internal fun resolvePanel(panel: FullscreenCanvasSize, region: GameDisplayRegion?, scale: Float,
+                              mode: VirtualResolutionMode, portrait: Boolean): VirtualResolution {
+        val rect = (region ?: GameDisplayRegion.FULLSCREEN).toPixels(panel.width, panel.height)
+        val landscape = resolve(rect.width, rect.height, scale, mode)
+        if (!portrait) return landscape
+        val height = landscape.width.coerceAtLeast(2)
+        val width = if (landscape.height < height) landscape.height else (height * 9L / 16).toInt()
+        return landscape.copy(width = width, height = height)
+    }
+
     const val MIN_GAME_WIDTH = 800
     const val MIN_GAME_HEIGHT = 450
 

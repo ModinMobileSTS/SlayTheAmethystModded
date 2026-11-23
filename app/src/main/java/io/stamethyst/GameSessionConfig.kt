@@ -84,6 +84,9 @@ internal data class GameSessionConfig(
             val systemGameMode = AndroidGameModeSupport.readCurrentMode(context)
             val launchModIds = intent.getStringArrayListExtra(StsGameActivity.EXTRA_LAUNCH_MOD_IDS).orEmpty()
             val portrait = StsLaunchSpec.needsPortraitCanvas(launchMode, launchModIds)
+            val region = LauncherConfig.readGameDisplayRegion(context)
+            val avoidCutout = LauncherConfig.isDisplayCutoutAvoidanceEnabled(context)
+            val cropBottom = LauncherConfig.isScreenBottomCropEnabled(context)
             val requestedRenderScale = LauncherConfig.readRenderScale(context)
             val requestedTargetFps = intent.getFloatExtra(
                 StsGameActivity.EXTRA_TARGET_FPS,
@@ -154,10 +157,11 @@ internal data class GameSessionConfig(
                 requestedRenderSurfaceBackend = requestedRenderSurfaceBackend,
                 rendererDecision = rendererDecision,
                 launchModIds = launchModIds,
-                virtualResolutionMode = if (portrait) VirtualResolutionMode.FULLSCREEN_FILL else LauncherConfig.readVirtualResolutionMode(context),
-                avoidDisplayCutout = portrait || LauncherConfig.isDisplayCutoutAvoidanceEnabled(context),
-                cropScreenBottom = !portrait && LauncherConfig.isScreenBottomCropEnabled(context),
-                gameDisplayRegion = if (portrait) null else LauncherConfig.readGameDisplayRegion(context),
+                virtualResolutionMode = LauncherConfig.readVirtualResolutionMode(context),
+                avoidDisplayCutout = avoidCutout,
+                cropScreenBottom = cropBottom,
+                gameDisplayRegion = if (portrait) io.stamethyst.backend.render.DeviceDisplayGeometry.portraitGameRegion(
+                    context, region, avoidCutout, cropBottom) else region,
                 sustainedPerformanceModeEnabled =
                     LauncherConfig.isSustainedPerformanceModeEnabled(context),
                 keepScreenOnTimeoutMs = LauncherConfig.keepScreenOnTimeoutMs(

@@ -39,6 +39,13 @@ data class GameDisplayRegion(
         GameDisplayRegion(1f - it.right, 1f - it.bottom, 1f - it.left, 1f - it.top)
     }
 
+    fun rotated(quarterTurns: Int): GameDisplayRegion = when ((quarterTurns % 4 + 4) % 4) {
+        1 -> GameDisplayRegion(top, 1f - right, bottom, 1f - left)
+        2 -> rotated180()
+        3 -> GameDisplayRegion(1f - bottom, left, 1f - top, right)
+        else -> this
+    }
+
     fun toPixels(displayWidth: Int, displayHeight: Int): DisplayPixelRect {
         val w = displayWidth.coerceAtLeast(1)
         val h = displayHeight.coerceAtLeast(1)

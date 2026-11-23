@@ -1,4 +1,4 @@
-package io.stamethyst.ui.settings.sections
+package io.stamethyst.backend.render
 
 import android.app.Activity
 import android.graphics.Matrix
@@ -8,9 +8,6 @@ import android.util.DisplayMetrics
 import android.view.RoundedCorner
 import android.view.View
 import android.view.WindowInsets
-import io.stamethyst.backend.render.DisplayGeometryRotation
-import io.stamethyst.backend.render.DisplayPixelRect
-import io.stamethyst.backend.render.GameDisplayRegion
 
 /** Full display coordinates, never the dialog's or the launcher's inset content bounds. */
 internal data class DeviceDisplayGeometry(
@@ -42,6 +39,14 @@ internal data class DeviceDisplayGeometry(
     }
 
     companion object {
+        /** Use the same canonical region as the editor, even before the game window rotates. */
+        fun portraitGameRegion(context: android.content.Context, saved: GameDisplayRegion?,
+                               avoidCutout: Boolean, cropOppositeEdge: Boolean): GameDisplayRegion {
+            if (saved != null) return saved
+            if ((!avoidCutout && !cropOppositeEdge) || context !is Activity) return GameDisplayRegion.FULLSCREEN
+            return read(context, context.window.decorView).legacyRegion(avoidCutout, cropOppositeEdge)
+        }
+
         @Suppress("DEPRECATION")
         fun read(activity: Activity, hostView: View): DeviceDisplayGeometry {
             val display = if (Build.VERSION.SDK_INT >= 30) activity.display else activity.windowManager.defaultDisplay
