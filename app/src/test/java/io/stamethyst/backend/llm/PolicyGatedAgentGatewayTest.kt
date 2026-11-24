@@ -106,6 +106,29 @@ class PolicyGatedAgentGatewayTest {
     }
 
     @Test
+    fun respond_reportsABadWorkspaceImageWithoutSendingAnImagePart() {
+        server.enqueue(toolCallResponse("read_agent_workspace_file", path = "/source/relic.png"))
+        server.enqueue(finalResponse("The image needs replacing."))
+        val workspace = createTempDirectory("agent-bad-image").toFile().apply {
+            resolve("source/relic.png").apply { parentFile.mkdirs(); writeBytes(pngWithBadIdatCrc()) }
+        }
+
+        val reply = newGateway(workspace, tools = listOf(AgentWorkspaceFileTool(workspace)))
+            .respond(systemPrompt = "Inspect images.", userPrompt = "Read relic.png")
+
+        assertEquals("The image needs replacing.", reply.text)
+        server.takeRequest()
+        val body = requireNotNull(server.takeRequest().body).utf8()
+        assertFalse(body.contains("image_url"))
+        val messages = JSONObject(body).getJSONArray("messages")
+        val last = messages.getJSONObject(messages.length() - 1)
+        assertEquals("tool", last.getString("role"))
+        val result = JSONObject(last.getString("content"))
+        assertEquals("image_unreadable", result.getString("error"))
+        assertEquals("/source/relic.png", result.getString("path"))
+    }
+
+    @Test
     fun respond_waitsForNetworkBeforeRetryingAnAbortedConnection() {
         // A screen lock aborts the socket; the retry must not be spent while the radio is still down.
         server.enqueue(MockResponse.Builder().onRequestStart(mockwebserver3.SocketEffect.CloseSocket()).build())

@@ -2,8 +2,12 @@ package io.stamethyst.backend.llm
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.os.Build
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import java.util.Base64
+import java.util.zip.CRC32
 
 /**
  * Image handling for the agent workspace.
@@ -21,6 +25,10 @@ object AgentImages {
 
     /** Formats every supported OpenAI-compatible vision endpoint accepts. */
     private val SUPPORTED_MIME_TYPES = setOf("image/png", "image/jpeg", "image/webp", "image/gif")
+    private const val PNG_SIGNATURE = -8552249625308161526L // 89 50 4e 47 0d 0a 1a 0a
+    private const val PNG_IHDR = 0x49484452
+    private const val PNG_IDAT = 0x49444154
+    private const val PNG_IEND = 0x49454e44
 
     /** Detects the image MIME type from magic bytes, which is more reliable than the file extension. */
     fun sniffMime(bytes: ByteArray): String? {
@@ -62,20 +70,14 @@ object AgentImages {
      */
     fun prepare(name: String, bytes: ByteArray): AgentImagePayload? {
         val mime = detectMime(name, bytes) ?: return null
-        if (bytes.isEmpty()) return null
-        val bounds = runCatching {
-            BitmapFactory.Options().apply { inJustDecodeBounds = true }.also {
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, it)
-            }
-        }.getOrNull()
-        val width = bounds?.outWidth?.takeIf { it > 0 }
-        val height = bounds?.outHeight?.takeIf { it > 0 }
-        val oversized = bytes.size > MAX_IMAGE_BYTES ||
-            (width != null && height != null && maxOf(width, height) > MAX_IMAGE_DIMENSION)
-        if (!oversized) return payload(mime, bytes, width, height, downscaled = false)
+        val (width, height) = imageBounds(mime, bytes) ?: return null
+        val oversized = bytes.size > MAX_IMAGE_BYTES || maxOf(width, height) > MAX_IMAGE_DIMENSION
+        if (!oversized) {
+            if (!canDecodeImage(mime, bytes, width, height)) return null
+            return payload(mime, bytes, width, height, downscaled = false)
+        }
 
-        val bitmap = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
-            ?: return null
+        val bitmap = decodeBitmap(bytes, sampleSize(width, height, MAX_IMAGE_DIMENSION)) ?: return null
         val scale = minOf(
             1f,
             MAX_IMAGE_DIMENSION.toFloat() / maxOf(bitmap.width, bitmap.height).coerceAtLeast(1),
@@ -93,12 +95,91 @@ object AgentImages {
         // GIF frame selection and transparency are not preserved; WebP at high quality keeps text legible.
         val encoded = runCatching {
             ByteArrayOutputStream().use { output ->
-                scaled.compress(Bitmap.CompressFormat.WEBP, 88, output)
-                output.toByteArray()
+                if (scaled.compress(Bitmap.CompressFormat.WEBP, 88, output)) output.toByteArray() else null
             }
         }.getOrNull() ?: return null
         if (encoded.size > MAX_IMAGE_BYTES) return null
         return payload("image/webp", encoded, scaled.width, scaled.height, downscaled = true)
+    }
+
+    /** Saved attachments may predate validation; check them before they become image parts. */
+    internal fun isValidAttachment(mime: String, base64: String): Boolean {
+        if (base64.isEmpty() || base64.length > (MAX_IMAGE_BYTES + 2) / 3 * 4) return false
+        val bytes = try {
+            Base64.getDecoder().decode(base64)
+        } catch (_: IllegalArgumentException) {
+            return false
+        }
+        if (bytes.size > MAX_IMAGE_BYTES) return false
+        val (width, height) = imageBounds(mime, bytes) ?: return false
+        return canDecodeImage(mime, bytes, width, height)
+    }
+
+    private fun imageBounds(mime: String, bytes: ByteArray): Pair<Int, Int>? {
+        if (sniffMime(bytes) != mime) return null
+        if (mime == "image/png") return pngBounds(bytes)
+        return runCatching {
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+            if (options.outWidth > 0 && options.outHeight > 0) options.outWidth to options.outHeight else null
+        }.getOrNull()
+    }
+
+    private fun canDecodeImage(mime: String, bytes: ByteArray, width: Int, height: Int): Boolean {
+        // Local JVM tests can still exercise PNG structure and CRC without an Android decoder.
+        if (Build.VERSION.SDK_INT == 0) return mime == "image/png"
+        val bitmap = decodeBitmap(bytes, sampleSize(width, height, 256)) ?: return false
+        bitmap.recycle()
+        return true
+    }
+
+    private fun sampleSize(width: Int, height: Int, target: Int): Int =
+        Integer.highestOneBit((maxOf(width, height) / target).coerceAtLeast(1))
+
+    private fun decodeBitmap(bytes: ByteArray, sample: Int): Bitmap? = runCatching {
+        if (Build.VERSION.SDK_INT >= 28) {
+            // ImageDecoder rejects partial images unless an OnPartialImageListener accepts them.
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(bytes))) { decoder, _, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                decoder.setTargetSampleSize(sample)
+            }
+        } else {
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        }
+    }.getOrNull()
+
+    /** A dimensions-only decode can succeed even when IDAT is damaged or the file is truncated. */
+    private fun pngBounds(bytes: ByteArray): Pair<Int, Int>? {
+        val png = ByteBuffer.wrap(bytes)
+        if (png.remaining() < Long.SIZE_BYTES || png.long != PNG_SIGNATURE) return null
+        val crc = CRC32()
+        var dimensions: Pair<Int, Int>? = null
+        var hasImageData = false
+        while (png.remaining() >= 12) {
+            val length = png.int
+            val typeOffset = png.position()
+            val type = png.int
+            if (length < 0 || length > png.remaining() - Int.SIZE_BYTES) return null
+            val dataOffset = png.position()
+            crc.reset()
+            crc.update(bytes, typeOffset, Int.SIZE_BYTES + length)
+            png.position(dataOffset + length)
+            if (png.int != crc.value.toInt()) return null
+
+            if (dimensions == null) {
+                if (type != PNG_IHDR || length != 13) return null
+                val width = png.getInt(dataOffset)
+                val height = png.getInt(dataOffset + Int.SIZE_BYTES)
+                if (width <= 0 || height <= 0) return null
+                dimensions = width to height
+            } else when (type) {
+                PNG_IHDR -> return null
+                PNG_IDAT -> if (length > 0) hasImageData = true
+                PNG_IEND -> return if (length == 0 && hasImageData && !png.hasRemaining()) dimensions else null
+            }
+        }
+        return null
     }
 
     private fun payload(

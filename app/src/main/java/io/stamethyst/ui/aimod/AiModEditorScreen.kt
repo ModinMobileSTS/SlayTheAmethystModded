@@ -925,7 +925,12 @@ fun LauncherAiModEditorScreen(
         uri ?: return@rememberLauncherForActivityResult
         // Reading and downscaling a screenshot can take a second; keep the composer responsive.
         attachmentScope.launch {
-            readAttachment(context, uri)?.let { draftAttachments += it }
+            val attachment = readAttachment(context, uri)
+            if (attachment != null) {
+                draftAttachments += attachment
+            } else {
+                LauncherTransientNoticeBus.show(UiText.StringResource(R.string.ai_mod_editor_attachment_unreadable))
+            }
         }
     }
 

@@ -7,8 +7,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
 
+internal const val VALID_AGENT_PNG_BASE64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
+internal fun pngWithBadIdatCrc(): ByteArray = Base64.getDecoder().decode(VALID_AGENT_PNG_BASE64).apply {
+    // Flip a checksum byte; leave the dimensions and image data untouched.
+    this[54] = (this[54].toInt() xor 1).toByte()
+}
+
 class AgentImagesTest {
-    private val png = Base64.getDecoder().decode(ONE_PIXEL_PNG_BASE64)
+    private val png = Base64.getDecoder().decode(VALID_AGENT_PNG_BASE64)
 
     @Test
     fun sniffsSupportedImageFormats() {
@@ -45,8 +53,20 @@ class AgentImagesTest {
         assertNull(AgentImages.prepare("notes.txt", "hello".toByteArray()))
     }
 
-    private companion object {
-        const val ONE_PIXEL_PNG_BASE64 =
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    @Test
+    fun rejectsPngWithAnInvalidDataChecksum() {
+        assertNull(AgentImages.prepare("relic.png", pngWithBadIdatCrc()))
+    }
+
+    @Test
+    fun rejectsTruncatedPngAndNonImageWithImageExtension() {
+        assertNull(AgentImages.prepare("relic.png", png.copyOf(png.size - 12))) // Missing IEND.
+        assertNull(AgentImages.prepare("relic.png", "not a PNG".toByteArray()))
+    }
+
+    @Test
+    fun rejectsMalformedBase64AndMislabeledSavedImages() {
+        assertEquals(false, AgentImages.isValidAttachment("image/png", "%%%"))
+        assertEquals(false, AgentImages.isValidAttachment("image/jpeg", VALID_AGENT_PNG_BASE64))
     }
 }

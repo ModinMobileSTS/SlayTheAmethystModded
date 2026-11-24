@@ -47,12 +47,19 @@ data class AgentContextAttachment(
     val data: String = "",
 ) {
     val isImage: Boolean get() = mime.startsWith("image/")
+    internal val isValidImage by lazy { AgentImages.isValidAttachment(mime, data) }
 }
 
 /** Explains an image to a model that cannot view it, instead of failing the whole turn. */
 internal fun imageInputPlaceholder(attachment: AgentContextAttachment): String =
     "[Attached ${attachment.mime}: ${attachment.name}. This model cannot view images; " +
         "ask the user to describe it or enable image input in the LLM settings.]"
+
+private fun AgentContextAttachment.toImageContent(supportsImageInput: Boolean): Content = when {
+    !supportsImageInput -> TextContent.from(imageInputPlaceholder(this))
+    !isValidImage -> TextContent.from("[Image not sent: $name ($mime) is damaged or unreadable.]")
+    else -> ImageContent.from(data, mime)
+}
 
 /** One user turn that shows tool-read images to a vision model. */
 internal fun agentMediaUserMessage(
@@ -62,11 +69,7 @@ internal fun agentMediaUserMessage(
     *buildList<Content> {
         add(TextContent.from(SYNTHETIC_ATTACHMENT_PROMPT))
         media.forEach { image ->
-            if (supportsImageInput) {
-                add(ImageContent.from(image.data, image.mime))
-            } else {
-                add(TextContent.from(imageInputPlaceholder(image)))
-            }
+            add(image.toImageContent(supportsImageInput))
         }
     }.toTypedArray(),
 )
@@ -109,11 +112,7 @@ data class AgentContextMessage(
         val contents = buildList<Content> {
             if (prompt.isNotBlank()) add(TextContent.from(prompt))
             images.forEach { image ->
-                if (supportsImageInput) {
-                    add(ImageContent.from(image.data, image.mime))
-                } else {
-                    add(TextContent.from(imageInputPlaceholder(image)))
-                }
+                add(image.toImageContent(supportsImageInput))
             }
         }
         return UserMessage.from(*contents.toTypedArray())

@@ -20,7 +20,7 @@ import org.junit.Test
 import java.util.Base64
 
 class AgentVisionContextTest {
-    private val pngBase64 = Base64.getEncoder().encodeToString(byteArrayOf(1, 2, 3, 4))
+    private val pngBase64 = VALID_AGENT_PNG_BASE64
 
     private fun screenshot(name: String = "screen.png") =
         AgentContextAttachment(name = name, mime = "image/png", data = pngBase64)
@@ -84,6 +84,32 @@ class AgentVisionContextTest {
         assertTrue(text.contains("Attachment: log.txt"))
         assertTrue(text.contains("java.lang.IllegalStateException"))
         assertEquals("image/png", (message.contents()[1] as ImageContent).image().mimeType())
+    }
+
+    @Test
+    fun restoredBadImagesBecomeTextWithoutDroppingGoodImagesOrUserText() {
+        val damaged = screenshot("relic.png").copy(data = Base64.getEncoder().encodeToString(pngWithBadIdatCrc()))
+        val saved = AgentContextState(messages = listOf(
+            AgentContextMessage(1, "user", "Keep this request", attachments = listOf(damaged, screenshot())),
+            AgentContextMessage(2, "assistant", calls = listOf(
+                AgentContextToolCall("read", "read_agent_workspace_file", "{}"),
+            )),
+            AgentContextMessage(2, "tool", "{}", callId = "read", toolName = "read_agent_workspace_file",
+                attachments = listOf(screenshot(), damaged)),
+        ))
+        val restored = Json.decodeFromString<AgentContextState>(Json.encodeToString(saved))
+        val prepared = manager(restored).prepare()
+        val userTurns = prepared.filterIsInstance<UserMessage>()
+
+        assertEquals(2, userTurns.size)
+        assertEquals("Keep this request", (userTurns.first().contents().first() as TextContent).text())
+        for (turn in userTurns) {
+            val image = turn.contents().filterIsInstance<ImageContent>().single()
+            assertEquals(pngBase64, image.image().base64Data())
+            assertTrue(turn.contents().filterIsInstance<TextContent>().any {
+                it.text().contains("Image not sent: relic.png")
+            })
+        }
     }
 
     @Test

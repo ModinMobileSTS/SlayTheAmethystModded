@@ -1453,6 +1453,7 @@
     <string name="ai_mod_editor_jump_latest">回到最新消息</string>
     <string name="ai_mod_editor_load_earlier">加载更早的 %1$d 条消息</string>
     <string name="ai_mod_editor_remove_attachment">移除附件：%1$s</string>
+    <string name="ai_mod_editor_attachment_unreadable">无法添加此附件。文件可能已损坏或过大。</string>
     <string name="ai_mod_editor_read_file">读取文件</string>
     <string name="ai_mod_editor_tool_running">执行中</string>
     <string name="ai_mod_editor_tool_completed">已完成</string>

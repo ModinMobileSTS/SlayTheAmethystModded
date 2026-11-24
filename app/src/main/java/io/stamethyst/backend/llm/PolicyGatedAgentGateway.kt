@@ -68,6 +68,7 @@ private const val DEFAULT_MAX_READ_BYTES = 16L * 1024L
 
 /** Refuse to decode an enormous image before it is downscaled for the model. */
 private const val MAX_IMAGE_INPUT_BYTES = 24L * 1024L * 1024L
+private const val UNREADABLE_IMAGE_HINT = "This image was not attached. Replace it with a valid copy of the source image."
 
 /** Tool results are capped at this many lines and bytes before they become model context. */
 private const val MAX_TOOL_RESULT_LINES = 2000
@@ -576,8 +577,7 @@ class AgentWorkspaceFileTool(
         val header = ByteArray(12)
         val headerSize = runCatching { file.inputStream().use { it.read(header) } }
             .getOrElse { return failed("read_failed") }
-        if (headerSize <= 0) return null
-        AgentImages.detectMime(file.name, header.copyOf(headerSize)) ?: return null
+        AgentImages.detectMime(file.name, header.copyOf(headerSize.coerceAtLeast(0))) ?: return null
         if (file.length() > MAX_IMAGE_INPUT_BYTES) {
             return failed(
                 "image_too_large",
@@ -587,7 +587,10 @@ class AgentWorkspaceFileTool(
         val bytes = runCatching { file.readBytes() }.getOrElse { return failed("read_failed") }
         // The name or magic bytes said image, but decoding/normalising still failed; returning an
         // error is safer than dumping the binary payload into the text context.
-        val payload = AgentImages.prepare(file.name, bytes) ?: return failed("image_unreadable")
+        val payload = AgentImages.prepare(file.name, bytes) ?: return failed("image_unreadable", buildJsonObject {
+            put("path", JsonPrimitive(relativePath))
+            put("hint", JsonPrimitive(UNREADABLE_IMAGE_HINT))
+        })
         val text = buildJsonObject {
             put("path", JsonPrimitive(relativePath))
             put("type", JsonPrimitive("image"))
@@ -1608,7 +1611,12 @@ class AgentModResourceReadTool(
         val range = runCatching {
             AgentModJarReader.readEntryRange(jar, entry, 0L, MAX_IMAGE_INPUT_BYTES.toInt())
         }.getOrNull() ?: return failure("resource_read_failed")
-        val payload = AgentImages.prepare(name, range.bytes) ?: return failure("image_unreadable")
+        val payload = AgentImages.prepare(name, range.bytes) ?: return AgentToolOutput(buildJsonObject {
+            put("error", JsonPrimitive("image_unreadable"))
+            put("entry", JsonPrimitive(entry))
+            put("archive", JsonPrimitive(jar.name))
+            put("hint", JsonPrimitive(UNREADABLE_IMAGE_HINT))
+        }.toString())
         val text = buildJsonObject {
             put("entry", JsonPrimitive(entry))
             put("source", JsonPrimitive(target.source))
