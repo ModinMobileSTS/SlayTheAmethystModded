@@ -225,6 +225,43 @@ compatibility/crash fix, not a global null-draw workaround.
 `FileTextureCompatibilityTest` uses native image decoding and mock GL to cover both reproductions,
 context reload and disposal, regular PNG laziness, missing resources, and genuine decode failures.
 
+46. `optispire.patches.AsyncCardPortraits`, `CombatTexturePrewarm`, `PlayerCardTextureResidency`, and `optispire.TextureDecodeService`
+
+**Async card art with a placeholder** is an independent, default-OFF developer setting
+(`ramsaver.card_art.async`, effective next game launch). It addresses a cold portrait page being
+read/decompressed during a card draw or temporary-card animation. Only the ordinary small
+`AbstractCard.renderPortrait` / `renderJokePortrait` illustration is replaced: one shared
+250×190 gilded-spire painting respects the original position, rotation, tint and scale while
+the original card frame, cost, text and input remain active. The card and its atlas-region
+UVs are never mutated. Locked cards, large popups, custom renderers bypassing these hooks
+and non-PNG/custom suppliers retain their normal behavior. Type: opt-in rendering / frame-pacing
+workaround, not a guarantee against all slow frames.
+
+The first visible miss enqueues the original sampler/atlas-page key on the bounded PNG worker
+(even if general background prewarming is OFF). All cards using that page share the decode.
+A pending request or saturated queue keeps drawing the emblem. Only the game thread publishes
+ready pixels into the normal RamSaver cache, at most one page followed by two clear updates
+on the shared upload budget. A failed, oversized or unsupported PNG layout takes the existing
+compatibility load on an update, which may still stall. GL upload and staging copies are also
+not free. A card leaving the screen relinquishes its visible decode scope after two frames;
+existing dispose/context-loss cancellation and application shutdown release pending pixels.
+With the option on, startup skips the `cards/` atlas prewarm, run prewarming leaves identified
+portrait suppliers to demand, and drawing cards does not wait on the prewarm gate. Disable
+the option to restore the previous policies. Test: `./gradlew :mods:ram-saver:asyncCardPortraitTest`.
+
+The visible portrait worker also supports indexed, non-interlaced PNGs at 1/2/4/8 bits,
+including partial `tRNS` palettes, as used by Downfall's Hermit illustrations. It reconstructs
+packed scanlines before palette expansion; staging is charged for the expanded RGBA pixels.
+Visible ready pages get priority over speculative uploads, so holding a ready page cannot
+starve its upload while another job waits for staging memory.
+
+`AsyncCardPortraits` crossfades from the emblem to the ready illustration over 180 ms to
+avoid a visible pop. Only cards that showed the emblem take part; another card sharing a
+warm atlas page draws normally immediately. The blend affects only the portrait, follows
+the card tint, and needs no extra upload or framebuffer.
+
+![Gilded spire placeholder](src/main/resources/optispire/art/gilded-spire.png)
+
 ## Maintenance rule
 
 If you add another runtime/gameplay fix through this mod, update this README in the same change and describe:

@@ -54,6 +54,7 @@ tasks.test {
     exclude("**/ReleaseOverlayInputTest.class")
     exclude("**/ReleaseOverlayRenderTest.class")
     exclude("**/RamSaverOptimizationDefaultsTest.class")
+    exclude("**/AsyncCardPortraitTest.class")
     exclude("**/ResourceLifecycleTimingIntegrationTest.class")
 }
 
@@ -67,6 +68,18 @@ val optimizationDefaultsTest by tasks.registering(Test::class) {
         it != "ramsaver.release.shared_budget_enabled" && it != "ramsaver.decode.enabled"
     })
     include("**/RamSaverOptimizationDefaultsTest.class")
+}
+
+val asyncCardPortraitTest by tasks.registering(Test::class) {
+    description = "Verifies visible portrait streaming with general background prewarm disabled."
+    group = "verification"
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = tasks.test.get().classpath
+    workingDir = rootProject.file("agent-tmp")
+    systemProperties(tasks.test.get().systemProperties)
+    systemProperty("ramsaver.card_art.async", "true")
+    systemProperty("ramsaver.decode.enabled", "false")
+    include("**/AsyncCardPortraitTest.class")
 }
 
 val visualReleaseDebugTest by tasks.registering(Test::class) {
@@ -109,7 +122,7 @@ val resourceLifecycleTimingTest by tasks.registering(Test::class) {
     include("**/ResourceLifecycleTimingIntegrationTest.class")
 }
 
-tasks.check { dependsOn(visualReleaseDebugTest, optimizationDefaultsTest, handTextureResidencyTest, resourceLifecycleTimingTest) }
+tasks.check { dependsOn(visualReleaseDebugTest, optimizationDefaultsTest, handTextureResidencyTest, resourceLifecycleTimingTest, asyncCardPortraitTest) }
 
 tasks.jar {
     archiveFileName = "RamSaver.jar"

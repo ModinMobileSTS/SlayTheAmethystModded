@@ -22,8 +22,10 @@ public class RamSaverOptimizationDefaultsTest extends RamSaverTestSupport {
 
     @Test public void missingDecodePropertyDoesNotCreateBackgroundWork() throws Exception {
         assertNull(System.getProperty("ramsaver.decode.enabled"));
+        assertFalse(RamSaverFeatures.ASYNC_CARD_ART);
         MemoryFile file = new MemoryFile("default-off.png", PngFixtures.image(2, 2, 4, new byte[16], 0));
         RamSaver.FileTextureSupplier supplier = new RamSaver.FileTextureSupplier(file, null, false);
+        assertFalse(optispire.patches.AsyncCardPortraits.needsPlaceholder(new Texture(file), 0));
         assertEquals(BoundedTextureDecoder.State.FALLBACK,
                 TextureDecodeService.request("default-off", supplier, TextureDecodeService.FIRST_COMBAT));
         assertNull(field(TextureDecodeService.class, "decoder"));

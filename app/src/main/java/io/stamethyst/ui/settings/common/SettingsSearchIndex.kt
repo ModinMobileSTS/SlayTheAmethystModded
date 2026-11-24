@@ -438,6 +438,12 @@ internal val SettingsSearchEntries: List<SettingsSearchEntry> = listOf(
         route = Route.DeveloperSettings,
     ),
     entry(
+        titleResId = R.string.settings_ram_saver_async_card_art,
+        subtitleResId = R.string.settings_ram_saver_async_card_art_desc,
+        categoryTitleResId = R.string.settings_developer_title,
+        route = Route.DeveloperSettings,
+    ),
+    entry(
         titleResId = R.string.settings_ram_saver_background_decode,
         subtitleResId = R.string.settings_ram_saver_background_decode_desc,
         categoryTitleResId = R.string.settings_developer_title,

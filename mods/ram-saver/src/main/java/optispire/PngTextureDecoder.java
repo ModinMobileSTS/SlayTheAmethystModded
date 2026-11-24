@@ -11,10 +11,15 @@ import java.util.zip.InflaterInputStream;
 public final class PngTextureDecoder implements BoundedTextureDecoder.Source<PngTextureDecoder.Pixels> {
     private static final long SIGNATURE = 0x89504e470d0a1a0aL;
     private final FileHandle file;
-    private int width, height, channels;
+    private final boolean allowIndexed;
+    private int width, height, channels, indexDepth;
     private volatile boolean canceled;
 
-    public PngTextureDecoder(FileHandle file) { this.file = file; }
+    public PngTextureDecoder(FileHandle file) { this(file, false); }
+    public PngTextureDecoder(FileHandle file, boolean allowIndexed) {
+        this.file = file;
+        this.allowIndexed = allowIndexed;
+    }
     public void cancel() { canceled = true; }
 
     public static final class Pixels implements AutoCloseable {
@@ -32,8 +37,8 @@ public final class PngTextureDecoder implements BoundedTextureDecoder.Source<Png
 
     public long probe() throws IOException {
         try (Chunks png = new Chunks(file.read(), () -> canceled)) {
-            int[] header = png.header();
-            width = header[0]; height = header[1]; channels = header[2];
+            int[] header = png.header(allowIndexed);
+            width = header[0]; height = header[1]; channels = header[2]; indexDepth = header[3];
             long area = (long) width * height;
             // Heap output, two filter rows, native staging + format/mipmap/downscale temporaries.
             // Oversize/overflow never reaches decode. Native zlib workspace gets a fixed allowance.
@@ -45,11 +50,13 @@ public final class PngTextureDecoder implements BoundedTextureDecoder.Source<Png
 
     public Pixels decode() throws IOException {
         try (Chunks png = new Chunks(file.read(), () -> canceled)) {
-            if (!Arrays.equals(new int[] {width, height, channels}, png.header()))
+            if (!Arrays.equals(new int[] {width, height, channels, indexDepth}, png.header(allowIndexed)))
                 throw new IOException("PNG changed after reservation");
-            png.startData();
-            int stride = Math.multiplyExact(width, channels);
-            byte[] pixels = new byte[Math.multiplyExact(stride, height)];
+            png.startData(indexDepth);
+            int outStride = Math.multiplyExact(width, channels);
+            int stride = indexDepth == 0 ? outStride : (int)(((long) width * indexDepth + 7) / 8);
+            int bpp = indexDepth == 0 ? channels : 1;
+            byte[] pixels = new byte[Math.multiplyExact(outStride, height)];
             byte[] row = new byte[stride], previous = new byte[stride];
             Inflater inflater = new Inflater();
             try {
@@ -61,14 +68,24 @@ public final class PngTextureDecoder implements BoundedTextureDecoder.Source<Png
                     if (filter > 4) throw new IOException("Invalid PNG filter");
                     rows.readFully(row);
                     for (int x = 0; x < stride; x++) {
-                        int a = x >= channels ? row[x - channels] & 255 : 0;
+                        int a = x >= bpp ? row[x - bpp] & 255 : 0;
                         int b = previous[x] & 255;
-                        int c = x >= channels ? previous[x - channels] & 255 : 0;
+                        int c = x >= bpp ? previous[x - bpp] & 255 : 0;
                         int predictor = filter == 0 ? 0 : filter == 1 ? a : filter == 2 ? b
                                 : filter == 3 ? (a + b) / 2 : paeth(a, b, c);
                         row[x] = (byte) ((row[x] & 255) + predictor);
                     }
-                    System.arraycopy(row, 0, pixels, y * stride, stride);
+                    if (indexDepth == 0) System.arraycopy(row, 0, pixels, y * stride, stride);
+                    else {
+                        int dst = y * outStride, perByte = 8 / indexDepth;
+                        for (int x = 0; x < width; x++) {
+                            int shift = 8 - indexDepth * (x % perByte + 1);
+                            int index = (row[x / perByte] >>> shift) & ((1 << indexDepth) - 1);
+                            if (index >= png.paletteSize) throw new IOException("PNG palette index out of bounds");
+                            System.arraycopy(png.palette, index * 4, pixels, dst, 4);
+                            dst += 4;
+                        }
+                    }
                     byte[] swap = previous; previous = row; row = swap;
                 }
                 if (rows.read() != -1 || !inflater.finished()) throw new IOException("Invalid PNG data length");
@@ -92,11 +109,13 @@ public final class PngTextureDecoder implements BoundedTextureDecoder.Source<Png
         int remaining, type;
         long consumed;
         boolean dataEnded;
+        byte[] palette;
+        int paletteSize;
         Chunks(InputStream input, java.util.function.BooleanSupplier canceled) {
             in = new DataInputStream(new BufferedInputStream(input, 8192));
             this.canceled = canceled;
         }
-        int[] header() throws IOException {
+        int[] header(boolean allowIndexed) throws IOException {
             if (in.readLong() != SIGNATURE) throw new IOException("Not PNG");
             next();
             if (type != 0x49484452 || remaining != 13) throw new IOException("Invalid IHDR");
@@ -104,11 +123,12 @@ public final class PngTextureDecoder implements BoundedTextureDecoder.Source<Png
             raw(header, 0, 13);
             DataInputStream h = new DataInputStream(new ByteArrayInputStream(header));
             int w = h.readInt(), height = h.readInt(), depth = h.readUnsignedByte(), color = h.readUnsignedByte();
-            if (w <= 0 || height <= 0 || depth != 8 || (color != 2 && color != 6)
+            boolean indexed = allowIndexed && color == 3 && (depth == 1 || depth == 2 || depth == 4 || depth == 8);
+            if (w <= 0 || height <= 0 || (!indexed && (depth != 8 || (color != 2 && color != 6)))
                     || h.readUnsignedByte() != 0 || h.readUnsignedByte() != 0 || h.readUnsignedByte() != 0)
                 throw new IOException("Unsupported PNG layout");
             end();
-            return new int[] {w, height, color == 2 ? 3 : 4};
+            return new int[] {w, height, color == 2 ? 3 : 4, indexed ? depth : 0};
         }
         void next() throws IOException {
             if (canceled.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new IOException("Canceled PNG read");
@@ -129,9 +149,30 @@ public final class PngTextureDecoder implements BoundedTextureDecoder.Source<Png
             while (remaining > 0) raw(scratch, 0, Math.min(remaining, scratch.length));
             end();
         }
-        void startData() throws IOException {
+        void startData(int indexDepth) throws IOException {
+            boolean hasAlpha = false;
             next();
-            while (type != 0x49444154) { skipChunk(); next(); }
+            while (type != 0x49444154) {
+                if (indexDepth != 0 && type == 0x504c5445) { // PLTE
+                    if (palette != null || remaining == 0 || remaining % 3 != 0
+                            || remaining / 3 > (1 << indexDepth)) throw new IOException("Invalid PNG palette");
+                    paletteSize = remaining / 3;
+                    palette = new byte[paletteSize * 4];
+                    for (int i = 0; i < paletteSize; i++) {
+                        raw(palette, i * 4, 3); palette[i * 4 + 3] = (byte)255;
+                    }
+                    end();
+                } else if (indexDepth != 0 && type == 0x74524e53) { // tRNS
+                    if (hasAlpha || palette == null || remaining == 0 || remaining > paletteSize)
+                        throw new IOException("Invalid PNG palette alpha");
+                    int count = remaining;
+                    for (int i = 0; i < count; i++) raw(palette, i * 4 + 3, 1);
+                    hasAlpha = true;
+                    end();
+                } else skipChunk();
+                next();
+            }
+            if (indexDepth != 0 && palette == null) throw new IOException("Missing PNG palette");
         }
         int raw(byte[] bytes, int off, int len) throws IOException {
             if (canceled.getAsBoolean() || Thread.currentThread().isInterrupted()) throw new IOException("Canceled PNG read");

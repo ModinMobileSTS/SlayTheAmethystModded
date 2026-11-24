@@ -29,6 +29,45 @@ public class PngTextureDecoderTest {
         assertEquals(Long.MAX_VALUE,
                 new PngTextureDecoder(file(PngFixtures.header(Integer.MAX_VALUE, Integer.MAX_VALUE, 8, 6, 0))).probe());
     }
+
+    @Test public void indexedPortraitsExpandPackedRowsWithPartialPaletteAlpha() throws Exception {
+        for (int depth : new int[]{1, 2, 4, 8}) {
+            int perByte = 8 / depth;
+            byte[] row = new byte[(9 + perByte - 1) / perByte];
+            byte[] expected = new byte[9 * 4];
+            for (int i = 0; i < 9; i++) {
+                row[i / perByte] |= (i % 2) << (8 - depth * (i % perByte + 1));
+                byte[] color = i % 2 == 0 ? new byte[]{1, 2, 3, 42} : new byte[]{4, 5, 6, -1};
+                System.arraycopy(color, 0, expected, i * 4, 4);
+            }
+            PngTextureDecoder decoder = new PngTextureDecoder(file(indexed(depth, row)), true);
+            decoder.probe();
+            try (PngTextureDecoder.Pixels pixels = decoder.decode()) {
+                assertArrayEquals(expected, pixels.bytes());
+            }
+        }
+    }
+
+    @Test public void invalidIndexDoesNotReadPastPalette() throws Exception {
+        PngTextureDecoder decoder = new PngTextureDecoder(file(indexed(8, new byte[]{2,0,0,0,0,0,0,0,0})), true);
+        decoder.probe();
+        try { decoder.decode(); fail("Index 2 in a two-colour palette"); }
+        catch (IOException expected) { assertTrue(expected.getMessage().contains("palette")); }
+    }
+
+    private static byte[] indexed(int depth, byte[] row) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(), compressed = new ByteArrayOutputStream();
+        out.write(PngFixtures.header(9, 1, depth, 3, 0));
+        PngFixtures.chunk(out, "PLTE", new byte[]{1, 2, 3, 4, 5, 6});
+        PngFixtures.chunk(out, "tRNS", new byte[]{42});
+        try (java.util.zip.DeflaterOutputStream z = new java.util.zip.DeflaterOutputStream(compressed)) {
+            z.write(1); // Sub filter operates on packed bytes, not expanded pixel channels.
+            for (int i = 0; i < row.length; i++) z.write(row[i] - (i == 0 ? 0 : row[i-1]));
+        }
+        PngFixtures.chunk(out, "IDAT", compressed.toByteArray());
+        PngFixtures.chunk(out, "IEND", new byte[0]);
+        return out.toByteArray();
+    }
     @Test public void changedDimensionsCrcTruncationAndTransparencyAreRejected() throws Exception {
         byte[] valid = PngFixtures.image(1, 1, 3, new byte[] {1, 2, 3}, 0);
         for (byte[] bytes : new byte[][] {java.util.Arrays.copyOf(valid, valid.length - 4), corrupt(valid), transparent(valid)}) {

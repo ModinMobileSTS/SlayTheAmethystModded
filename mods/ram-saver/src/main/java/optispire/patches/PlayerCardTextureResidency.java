@@ -16,6 +16,7 @@ import com.megacrit.cardcrawl.rooms.AbstractRoom;
 import optispire.HandTextureResidency;
 import optispire.RamSaver;
 import optispire.RamSaverDiag;
+import optispire.RamSaverFeatures;
 import optispire.RunTextureResidency;
 
 import java.lang.reflect.Field;
@@ -106,6 +107,7 @@ public final class PlayerCardTextureResidency {
     }
 
     static boolean deferDraw(DrawCardAction action, AbstractPlayer player) {
+        if (RamSaverFeatures.ASYNC_CARD_ART) return false;
         if (waitingDraw != action) {
             waitingDraw = action;
             drawWaitStarted = System.nanoTime();
@@ -280,8 +282,12 @@ public final class PlayerCardTextureResidency {
         for (Field field : fields) {
             try {
                 Object value = field.get(card);
-                collector.accept(value instanceof TextureRegion ? ((TextureRegion) value).getTexture()
-                        : (Texture) value);
+                Texture texture = value instanceof TextureRegion ? ((TextureRegion) value).getTexture()
+                        : (Texture) value;
+                if (RamSaverFeatures.ASYNC_CARD_ART && field.getDeclaringClass() == AbstractCard.class
+                        && ("portrait".equals(field.getName()) || "jokePortrait".equals(field.getName())
+                        || "portraitImg".equals(field.getName()))) RamSaver.markPortraitTexture(texture);
+                collector.accept(texture);
             } catch (IllegalAccessException | RuntimeException error) {
                 RamSaverDiag.logRepeat("run_card_field_failed", field.getName(), error.toString());
             }

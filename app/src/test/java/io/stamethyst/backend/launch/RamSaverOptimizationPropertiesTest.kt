@@ -10,22 +10,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RamSaverOptimizationPropertiesTest {
-    @Test fun defaultsKeepBothOptimizationsAndVisualDebugDisabled() {
+    @Test fun defaultsKeepAllRamSaverOptionsDisabled() {
         assertEquals(
-            listOf("-Dramsaver.release.shared_budget_enabled=false", "-Dramsaver.decode.enabled=false", "-Dramsaver.debug.visual=false"),
+            listOf("-Dramsaver.release.shared_budget_enabled=false", "-Dramsaver.decode.enabled=false", "-Dramsaver.debug.visual=false", "-Dramsaver.card_art.async=false"),
             StsLaunchSpec.ramSaverOptimizationArgs(emptyMap()),
         )
         assertEquals(
-            setOf("ram_saver_optimization_shared_release_budget", "ram_saver_optimization_background_decode", "ram_saver_optimization_visual_release_debug"),
+            setOf("ram_saver_optimization_shared_release_budget", "ram_saver_optimization_background_decode", "ram_saver_optimization_visual_release_debug", "ram_saver_optimization_async_card_art"),
             RamSaverOptimization.entries.map { it.preferenceKey }.toSet(),
         )
     }
 
     @Test fun everyCombinationProducesIndependentExplicitProperties() {
-        for (mask in 0..7) {
+        for (mask in 0 until (1 shl RamSaverOptimization.entries.size)) {
             val selections = RamSaverOptimization.entries.mapIndexed { i, option -> option to (mask and (1 shl i) != 0) }.toMap()
             val args = StsLaunchSpec.ramSaverOptimizationArgs(selections)
-            assertEquals(3, args.size)
+            assertEquals(RamSaverOptimization.entries.size, args.size)
             selections.forEach { (option, enabled) -> assertTrue(args.contains("-D${option.propertyName}=$enabled")) }
         }
     }
@@ -68,7 +68,7 @@ class RamSaverOptimizationPropertiesTest {
         // A leftover preference from the removed experiment must not affect either retained switch.
         stores.values.single()["ram_saver_optimization_unified_pressure"] = false
         assertEquals(
-            listOf("-Dramsaver.release.shared_budget_enabled=false", "-Dramsaver.decode.enabled=false", "-Dramsaver.debug.visual=false"),
+            listOf("-Dramsaver.release.shared_budget_enabled=false", "-Dramsaver.decode.enabled=false", "-Dramsaver.debug.visual=false", "-Dramsaver.card_art.async=false"),
             StsLaunchSpec.ramSaverOptimizationArgs(LauncherConfig.readRamSaverOptimizations(context())),
         )
         val expected = RamSaverOptimization.entries.associateWith { it.defaultEnabled }.toMutableMap()

@@ -9,7 +9,7 @@ import java.util.concurrent.Executors;
 
 /** Render-thread facade. Only immutable file requests and decoded bytes cross the worker boundary. */
 public final class TextureDecodeService {
-    public static final int RUN = 1, FIRST_COMBAT = 2;
+    public static final int RUN = 1, FIRST_COMBAT = 2, VISIBLE_PORTRAIT = 4;
     private static ExecutorService executor;
     private static BoundedTextureDecoder<PngTextureDecoder.Pixels> decoder;
     private static boolean stopped;
@@ -32,11 +32,20 @@ public final class TextureDecodeService {
 
     public static BoundedTextureDecoder.State request(String key, RamSaver.FileTextureSupplier supplier, int scope) {
         // Overridden suppliers may have different semantics. Never call their code off-thread.
-        if (stopped || !Boolean.parseBoolean(System.getProperty("ramsaver.decode.enabled", "false"))
-                || supplier.getClass() != RamSaver.FileTextureSupplier.class
-                || !supplier.file.extension().equalsIgnoreCase("png") || Gdx.gl20 == null)
+        boolean enabled = scope == VISIBLE_PORTRAIT ? RamSaverFeatures.ASYNC_CARD_ART
+                : Boolean.parseBoolean(System.getProperty("ramsaver.decode.enabled", "false"));
+        if (stopped || !enabled || !supports(supplier) || Gdx.gl20 == null)
             return BoundedTextureDecoder.State.FALLBACK;
-        return decoder().request(key, new PngTextureDecoder(supplier.file), scope);
+        return decoder().request(key, new PngTextureDecoder(supplier.file, scope == VISIBLE_PORTRAIT), scope);
+    }
+
+    public static boolean supports(RamSaver.FileTextureSupplier supplier) {
+        return supplier != null && supplier.getClass() == RamSaver.FileTextureSupplier.class
+                && supplier.file.extension().equalsIgnoreCase("png");
+    }
+
+    public static BoundedTextureDecoder.State state(String key) {
+        return decoder == null ? BoundedTextureDecoder.State.MISSING : decoder.state(key);
     }
 
     /** Demand never waits: take an already-published result, or invalidate it before synchronous fallback. */

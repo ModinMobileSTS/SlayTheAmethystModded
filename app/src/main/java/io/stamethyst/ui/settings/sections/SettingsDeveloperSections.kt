@@ -448,6 +448,7 @@ internal fun SettingsRamSaverOptimizationSetting(
         RamSaverOptimization.SHARED_RELEASE_BUDGET -> R.string.settings_ram_saver_shared_release to R.string.settings_ram_saver_shared_release_desc
         RamSaverOptimization.BACKGROUND_DECODE -> R.string.settings_ram_saver_background_decode to R.string.settings_ram_saver_background_decode_desc
         RamSaverOptimization.VISUAL_RELEASE_DEBUG -> R.string.settings_ram_saver_visual_debug to R.string.settings_ram_saver_visual_debug_desc
+        RamSaverOptimization.ASYNC_CARD_ART -> R.string.settings_ram_saver_async_card_art to R.string.settings_ram_saver_async_card_art_desc
     }
     SettingsSwitchItem(
         SettingsSwitchSpec(

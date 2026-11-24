@@ -357,6 +357,12 @@ private fun renderingSection(
                 zh,
             ),
             boolField(
+                "ramSaverAsyncCardArt",
+                R.string.settings_ram_saver_async_card_art,
+                LauncherConfig.readRamSaverOptimizations(context)[io.stamethyst.config.RamSaverOptimization.ASYNC_CARD_ART] ?: false,
+                zh,
+            ),
+            boolField(
                 "ramSaverVisualReleaseDebugEnabled",
                 R.string.settings_ram_saver_visual_debug,
                 LauncherConfig.readRamSaverOptimizations(context)[io.stamethyst.config.RamSaverOptimization.VISUAL_RELEASE_DEBUG] ?: false,

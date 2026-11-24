@@ -5,6 +5,7 @@ import com.evacipated.cardcrawl.modthespire.lib.SpirePatch2;
 import com.megacrit.cardcrawl.core.CardCrawlGame;
 import com.megacrit.cardcrawl.dungeons.AbstractDungeon;
 import com.megacrit.cardcrawl.rooms.AbstractRoom;
+import optispire.RamSaverFeatures;
 
 public final class CombatTexturePrewarm {
     private static final String[] COMBAT_TEXTURES = {
@@ -46,6 +47,9 @@ public final class CombatTexturePrewarm {
             attemptedPass = pass;
             nextTextureIndex = 0;
         }
+        // Portrait pages are requested by visible cards instead of decoding the whole library on splash.
+        while (RamSaverFeatures.ASYNC_CARD_ART && nextTextureIndex < COMBAT_TEXTURES.length
+                && COMBAT_TEXTURES[nextTextureIndex].startsWith("cards/")) nextTextureIndex++;
         if (nextTextureIndex >= COMBAT_TEXTURES.length || !FirstCombatPrewarmBudget.tryStep()) return;
         String path = COMBAT_TEXTURES[nextTextureIndex];
         if (PrewarmTextureRegistry.prewarm(path, atlasPath(path), "combat_texture_prewarm_step")) nextTextureIndex++;

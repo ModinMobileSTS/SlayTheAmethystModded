@@ -36,6 +36,10 @@ final class FirstCombatPrewarmBudget {
                 claimed = false;
                 texturePass = -1;
             }
+            // Give visible READY pages first claim. A speculative job can be waiting for
+            // the staging bytes they hold, so giving prewarm first claim could starve both.
+            if (optispire.RamSaverFeatures.ASYNC_CARD_ART && com.badlogic.gdx.Gdx.gl20 != null)
+                AsyncCardPortraits.finishVisible(com.badlogic.gdx.Gdx.graphics.getFrameId());
         }
     }
 

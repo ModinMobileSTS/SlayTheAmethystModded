@@ -267,6 +267,7 @@ private val ramSaverOptimizationTitles = mapOf(
     R.string.settings_ram_saver_shared_release to RamSaverOptimization.SHARED_RELEASE_BUDGET,
     R.string.settings_ram_saver_background_decode to RamSaverOptimization.BACKGROUND_DECODE,
     R.string.settings_ram_saver_visual_debug to RamSaverOptimization.VISUAL_RELEASE_DEBUG,
+    R.string.settings_ram_saver_async_card_art to RamSaverOptimization.ASYNC_CARD_ART,
 )
 
 private val resourceDialogTitles = setOf(
