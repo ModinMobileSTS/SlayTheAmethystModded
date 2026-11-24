@@ -151,6 +151,53 @@ public class AsyncCardPortraitTest extends RamSaverTestSupport {
         }
     }
 
+    @Test public void selectedPlaceholderLoadsOnceAndInvalidCustomArtFallsBack() throws Exception {
+        final String mode = "ramsaver.card_art.placeholder", path = "ramsaver.card_art.placeholder_file";
+        String oldMode = System.getProperty(mode), oldPath = System.getProperty(path);
+        com.badlogic.gdx.Files oldFiles = Gdx.files;
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("placeholder");
+        try {
+            java.io.File custom = dir.resolve("import.png").toFile();
+            java.nio.file.Files.write(custom.toPath(), PngFixtures.image(5, 3, 4, new byte[60], 0));
+            java.io.File assets = new java.io.File(AsyncCardPortraitTest.class.getClassLoader()
+                    .getResource("optispire/art/black.png").toURI()).getParentFile();
+            Gdx.files = proxy(com.badlogic.gdx.Files.class, (name, args) -> {
+                String arg = (String) args[0];
+                if ("absolute".equals(name)) return new com.badlogic.gdx.files.FileHandle(arg);
+                if ("classpath".equals(name)) return new com.badlogic.gdx.files.FileHandle(
+                        new java.io.File(assets, new java.io.File(arg).getName()));
+                return null;
+            });
+            System.setProperty(path, custom.getAbsolutePath());
+            for (String style : new String[]{null, "black", "custom", "builtin", "damaged"}) {
+                if ("damaged".equals(style)) java.nio.file.Files.write(custom.toPath(), new byte[]{0});
+                if (style == null) System.clearProperty(mode);
+                else System.setProperty(mode, "damaged".equals(style) ? "custom" : style);
+                AsyncCardPortraits.Update.Postfix();
+                TextureRegion page = (TextureRegion)field(AsyncCardPortraits.class, "emblem");
+                Texture t = page.getTexture();
+                assertFalse(t.isFake);
+                if ("custom".equals(style)) assertEquals(5, t.getWidth());
+                else if (!"builtin".equals(style)) {
+                    assertEquals(1, t.getWidth());
+                    Pixmap pixel = new Pixmap(((com.badlogic.gdx.graphics.glutils.FileTextureData)t.getTextureData()).getFileHandle());
+                    try { assertEquals(0x000000ff, pixel.getPixel(0, 0)); } finally { pixel.dispose(); }
+                } else assertEquals("gilded-spire.png", ((com.badlogic.gdx.graphics.glutils.FileTextureData)t.getTextureData()).getFileHandle().name());
+                int uploads = generated;
+                AsyncCardPortraits.Update.Postfix();
+                assertEquals(uploads, generated);
+                AsyncCardPortraits.Dispose.Prefix();
+                assertTrue(live.isEmpty());
+            }
+        } finally {
+            if (oldMode == null) System.clearProperty(mode); else System.setProperty(mode, oldMode);
+            if (oldPath == null) System.clearProperty(path); else System.setProperty(path, oldPath);
+            Gdx.files = oldFiles;
+            java.nio.file.Files.deleteIfExists(dir.resolve("import.png"));
+            java.nio.file.Files.deleteIfExists(dir);
+        }
+    }
+
     @Test public void onlyCardThatShowedEmblemBlendsAndThenReturnsToNativeDraw() throws Exception {
         Field f = Unsafe.class.getDeclaredField("theUnsafe"); f.setAccessible(true);
         Unsafe unsafe = (Unsafe) f.get(null);

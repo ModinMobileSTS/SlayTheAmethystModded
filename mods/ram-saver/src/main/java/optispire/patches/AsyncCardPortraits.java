@@ -1,6 +1,7 @@
 package optispire.patches;
 
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.files.FileHandle;
 import com.badlogic.gdx.graphics.Color;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
@@ -137,11 +138,30 @@ public final class AsyncCardPortraits {
             if (!RamSaverFeatures.ASYNC_CARD_ART || Gdx.gl20 == null) return;
             if (emblem == null) {
                 // Eager, managed, small and shared: the placeholder itself can never be a lazy miss.
-                Texture t = new Texture(new FileTextureData(Gdx.files.classpath(EMBLEM), null, null, false));
+                Texture t = loadPlaceholder();
                 t.setFilter(Texture.TextureFilter.Linear, Texture.TextureFilter.Linear);
                 emblem = new TextureRegion(t);
             }
         }
+    }
+
+    private static Texture loadPlaceholder() {
+        String style = System.getProperty("ramsaver.card_art.placeholder", "black");
+        if ("custom".equals(style)) {
+            String path = System.getProperty("ramsaver.card_art.placeholder_file", "");
+            if (!path.isEmpty()) {
+                try {
+                    return loadPage(Gdx.files.absolute(path));
+                } catch (RuntimeException ignored) {
+                    // An unavailable or damaged imported image must not prevent gameplay.
+                }
+            }
+        }
+        return loadPage(Gdx.files.classpath("builtin".equals(style) ? EMBLEM : "optispire/art/black.png"));
+    }
+
+    private static Texture loadPage(FileHandle file) {
+        return new Texture(new FileTextureData(file, null, null, false));
     }
 
     public static void finishVisible(long frame) {

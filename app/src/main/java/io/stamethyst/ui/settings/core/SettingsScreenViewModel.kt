@@ -148,6 +148,7 @@ import io.stamethyst.config.GpuResourceGuardianMode
 import io.stamethyst.config.LauncherIconController
 import io.stamethyst.config.LauncherIconMode
 import io.stamethyst.config.LauncherConfig
+import io.stamethyst.config.CardArtPlaceholder
 import io.stamethyst.config.ModPageLayout
 import io.stamethyst.config.LauncherThemeColor
 import io.stamethyst.config.LauncherThemeController
@@ -253,6 +254,7 @@ class SettingsScreenViewModel : ViewModel() {
         data class OpenExportPerformanceLogsPicker(val fileName: String) : Effect
         data class OpenExportAgentWorkspacePicker(val fileName: String) : Effect
         data class OpenBootOverlayImagePicker(val slot: BootOverlayImageSlot) : Effect
+        data object PickCardArtImage : Effect
         data class ShareJvmLogsBundle(val payload: JvmLogsSharePayload) : Effect
         data class SharePerformanceLogsBundle(val payload: JvmLogsSharePayload) : Effect
         data object OpenCompatibility : Effect
@@ -462,6 +464,8 @@ class SettingsScreenViewModel : ViewModel() {
         val cropScreenBottom: Boolean = LauncherPreferences.DEFAULT_CROP_SCREEN_BOTTOM,
         val gameDisplayRegion: io.stamethyst.backend.render.GameDisplayRegion? = null,
         val ramSaverEnabled: Boolean = LauncherPreferences.DEFAULT_RAM_SAVER_ENABLED,
+        val cardArtPlaceholder: CardArtPlaceholder = CardArtPlaceholder.DEFAULT,
+        val importingCardArt: Boolean = false,
         val ramSaverOptimizations: Map<io.stamethyst.config.RamSaverOptimization, Boolean> =
             io.stamethyst.config.RamSaverOptimization.entries.associateWith { it.defaultEnabled },
         val mtsPatchCacheEnabled: Boolean = LauncherPreferences.DEFAULT_MTS_PATCH_CACHE_ENABLED,
@@ -4020,6 +4024,37 @@ class SettingsScreenViewModel : ViewModel() {
         refreshConfiguration(host)
     }
 
+    fun pickCardArtImage() {
+        if (!uiState.busy && !uiState.importingCardArt) _effects.tryEmit(Effect.PickCardArtImage)
+    }
+
+    fun onCardArtStyle(host: Activity, style: CardArtPlaceholder) {
+        if (uiState.busy || uiState.importingCardArt) return
+        if (style == CardArtPlaceholder.CUSTOM && !RuntimePaths.cardArtPlaceholder(host).isFile) {
+            pickCardArtImage()
+            return
+        }
+        LauncherConfig.setCardArtPlaceholder(host, style)
+        uiState = uiState.copy(cardArtPlaceholder = style)
+    }
+
+    fun onCardArtImagePicked(host: Activity, uri: Uri?) {
+        if (uri == null || uiState.busy || uiState.importingCardArt) return
+        val context = host.applicationContext
+        uiState = uiState.copy(importingCardArt = true)
+        executor.execute {
+            val success = try {
+                CardArtImageService.import(context, uri)
+                LauncherConfig.setCardArtPlaceholder(context, CardArtPlaceholder.CUSTOM)
+                true
+            } catch (_: Exception) { false }
+            host.runOnUiThread {
+                uiState = uiState.copy(importingCardArt = false, cardArtPlaceholder = LauncherConfig.readCardArtPlaceholder(context))
+                showToast(host, UiText.StringResource(if (success) R.string.card_art_imported else R.string.card_art_import_failed), Toast.LENGTH_SHORT)
+            }
+        }
+    }
+
     fun onTogetherInSpireEasyTierAutofillEnabledChanged(host: Activity, enabled: Boolean) {
         if (uiState.busy) {
             return
@@ -4749,6 +4784,7 @@ class SettingsScreenViewModel : ViewModel() {
             gameDisplayRegion = input.gameDisplayRegion,
             ramSaverEnabled = input.ramSaverEnabled,
             ramSaverOptimizations = input.ramSaverOptimizations,
+            cardArtPlaceholder = input.cardArtPlaceholder,
             mtsPatchCacheEnabled = input.mtsPatchCacheEnabled,
             mtsCacheStartupOptimizations = input.mtsCacheStartupOptimizations,
             keepScreenOnTimeoutMinutes = input.keepScreenOnTimeoutMinutes,

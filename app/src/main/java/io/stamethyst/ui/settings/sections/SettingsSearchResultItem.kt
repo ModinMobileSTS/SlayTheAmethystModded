@@ -38,6 +38,8 @@ internal data class SettingsSearchActions(
     val togetherInSpire: TogetherInSpireSettingsActions,
     val status: StatusSettingsActions,
     val onRamSaverOptimizationChanged: (RamSaverOptimization, Boolean) -> Unit,
+    val onCardArtStyle: (io.stamethyst.config.CardArtPlaceholder) -> Unit,
+    val onPickCardArt: () -> Unit,
     val onLocalTestCloudControlEnabledChanged: (Boolean) -> Unit,
     val onOpenBasicTutorial: () -> Unit,
     val onPlayerNameChanged: (String) -> Boolean,
@@ -147,6 +149,7 @@ private fun SettingsSearchResultControl(
         title in ramSaverOptimizationTitles -> SettingsRamSaverOptimizationSetting(
             uiState, ramSaverOptimizationTitles.getValue(title), actions.onRamSaverOptimizationChanged,
         )
+        title == R.string.card_art_placeholder -> SettingsCardArtStyle(uiState, actions.onCardArtStyle, actions.onPickCardArt)
         title == R.string.settings_developer_acceleration_strategy_title ->
             SettingsAccelerationSection(uiState, actions.acceleration)
         title in advancedRenderTitles -> SettingsAdvancedRenderSection(uiState, actions.advancedRender, title)

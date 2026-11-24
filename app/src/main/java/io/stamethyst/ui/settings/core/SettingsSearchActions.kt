@@ -169,6 +169,8 @@ internal fun settingsSearchActions(
     onRamSaverOptimizationChanged = { optimization, enabled ->
         viewModel.onRamSaverOptimizationChanged(activity, optimization, enabled)
     },
+    onCardArtStyle = { viewModel.onCardArtStyle(activity, it) },
+    onPickCardArt = viewModel::pickCardArtImage,
     onLocalTestCloudControlEnabledChanged = { viewModel.onLocalTestCloudControlEnabledChanged(activity, it) },
     onOpenBasicTutorial = { openBasicTutorial(activity) },
     onPlayerNameChanged = { viewModel.onPlayerNameChanged(activity, it) },

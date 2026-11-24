@@ -738,6 +738,7 @@ object StsLaunchSpec {
         }
         if (ramSaverEnabled) {
             args.addAll(ramSaverOptimizationArgs(LauncherConfig.readRamSaverOptimizations(context)))
+            args.addAll(LauncherConfig.readCardArtPlaceholder(context).launchArgs(RuntimePaths.cardArtPlaceholder(context)))
             // Scale ram-saver's hot-pin texture budget with the heap size.
             // The default 384 MB was calibrated for a 512 MB heap (75%).
             // At 1024 MB the same ratio gives ~768 MB, keeping the proportion

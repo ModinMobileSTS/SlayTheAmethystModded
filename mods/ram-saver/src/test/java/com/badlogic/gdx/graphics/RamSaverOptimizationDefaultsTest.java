@@ -20,15 +20,24 @@ public class RamSaverOptimizationDefaultsTest extends RamSaverTestSupport {
         assertTrue(live.isEmpty());
     }
 
-    @Test public void missingDecodePropertyDoesNotCreateBackgroundWork() throws Exception {
+    @Test public void absentDecodeAndPortraitPropertiesQueueWorkByDefault() throws Exception {
+        com.badlogic.gdx.utils.GdxNativesLoader.load();
         assertNull(System.getProperty("ramsaver.decode.enabled"));
-        assertFalse(RamSaverFeatures.ASYNC_CARD_ART);
-        MemoryFile file = new MemoryFile("default-off.png", PngFixtures.image(2, 2, 4, new byte[16], 0));
+        assertNull(System.getProperty("ramsaver.card_art.async"));
+        assertTrue(RamSaverFeatures.ASYNC_CARD_ART);
+        MemoryFile file = new MemoryFile("default-on.png", PngFixtures.image(2, 2, 4, new byte[16], 0));
         RamSaver.FileTextureSupplier supplier = new RamSaver.FileTextureSupplier(file, null, false);
-        assertFalse(optispire.patches.AsyncCardPortraits.needsPlaceholder(new Texture(file), 0));
-        assertEquals(BoundedTextureDecoder.State.FALLBACK,
-                TextureDecodeService.request("default-off", supplier, TextureDecodeService.FIRST_COMBAT));
-        assertNull(field(TextureDecodeService.class, "decoder"));
-        assertEquals(0, TextureDecodeService.reservedBytes());
+        optispire.BoundedTextureDecoderTest.ManualExecutor worker = new optispire.BoundedTextureDecoderTest.ManualExecutor();
+        BoundedTextureDecoder<optispire.PngTextureDecoder.Pixels> queue = new BoundedTextureDecoder<>(worker, 4096, 2);
+        set(TextureDecodeService.class, "decoder", queue);
+        try {
+            assertEquals(BoundedTextureDecoder.State.PENDING,
+                    TextureDecodeService.request("default-on", supplier, TextureDecodeService.FIRST_COMBAT));
+            assertEquals(1, queue.pendingCount());
+        } finally {
+            queue.shutdown();
+            worker.drainWorker();
+            set(TextureDecodeService.class, "decoder", null);
+        }
     }
 }

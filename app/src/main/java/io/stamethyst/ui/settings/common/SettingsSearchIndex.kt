@@ -450,6 +450,12 @@ internal val SettingsSearchEntries: List<SettingsSearchEntry> = listOf(
         route = Route.DeveloperSettings,
     ),
     entry(
+        titleResId = R.string.card_art_placeholder,
+        subtitleResId = R.string.card_art_import_desc,
+        categoryTitleResId = R.string.settings_developer_title,
+        route = Route.DeveloperSettings,
+    ),
+    entry(
         titleResId = R.string.settings_renderer_backend_title,
         categoryTitleResId = R.string.settings_developer_title,
         route = Route.DeveloperSettings,

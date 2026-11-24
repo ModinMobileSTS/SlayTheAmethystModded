@@ -1,10 +1,18 @@
 <resources>
     <string name="settings_ram_saver_experiments_title">RamSaver optimization and debugging</string>
-    <string name="settings_ram_saver_experiments_desc">These options require RamSaver and are off by default. Restart the game after changing them. To compare performance, use the same save, character and mods.</string>
+    <string name="settings_ram_saver_experiments_desc">Background PNG decoding and async card art are on by default. These options require RamSaver. Restart the game to apply changes.</string>
     <string name="settings_ram_saver_shared_release">Shared automatic-release budget</string>
     <string name="settings_ram_saver_shared_release_desc">ON shares operation, byte and time limits across automatic cleanup. OFF restores separate reference cleanup and immediate aging-bucket disposal, which may release many textures in one frame.</string>
     <string name="settings_ram_saver_background_decode">Bounded background PNG decoding</string>
     <string name="settings_ram_saver_background_decode_desc">Decode supported PNGs on a worker during prewarming. Uploads stay on the game thread. The card art placeholder has its own switch.</string>
     <string name="settings_ram_saver_async_card_art">Async card art with a placeholder</string>
-    <string name="settings_ram_saver_async_card_art_desc">Show a gilded spire while a card illustration loads. You can read and play the card immediately. Applies to supported PNG portraits in the standard card renderer; other formats keep their normal loading path.</string>
+    <string name="settings_ram_saver_async_card_art_desc">Show a placeholder while a supported card illustration loads. You can read and play the card immediately.</string>
+    <string name="card_art_placeholder">Card art placeholder</string>
+    <string name="card_art_builtin">Gilded spire (built-in)</string>
+    <string name="card_art_black">Solid black</string>
+    <string name="card_art_custom">Custom image</string>
+    <string name="card_art_import">Choose a custom image</string>
+    <string name="card_art_import_desc">Choose a local image up to 16 MiB. It will be center-cropped to fit the card and selected for the next game launch.</string>
+    <string name="card_art_imported">Custom placeholder saved. Restart the game to apply.</string>
+    <string name="card_art_import_failed">Could not import this image. Try a smaller PNG or JPEG.</string>
 </resources>

@@ -821,6 +821,8 @@ object RuntimePaths {
     @JvmStatic
     fun runtimeRoot(context: Context): File = File(File(context.filesDir, "runtimes"), "Internal")
 
+    fun cardArtPlaceholder(context: Context): File = File(context.filesDir, "card_art/placeholder.png")
+
     @JvmStatic
     fun runtimeStagingDir(context: Context): File = File(storageRoot(context), "runtime-staging")
 

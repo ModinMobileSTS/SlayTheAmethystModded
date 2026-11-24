@@ -169,11 +169,11 @@ Validation: `BackgroundTextureDecodeTest` establishes the original synchronous-d
 Checks that the current map node exists before asking `AbstractDungeon.getCurrRoom()` for its room in both residency refresh and non-combat prewarm updates. This addresses `NullPointerException at AbstractDungeon.getCurrRoom(AbstractDungeon.java:809)` after selecting a character, when the game has entered `GAMEPLAY` but has not installed its first map node. A missing node/room is treated as the non-combat initialization interval; normal combat protection and upload restrictions resume when the room appears. Type: startup crash fix implemented by `PlayerCardTextureResidency.currentRoomIfReady`. The regression invokes the actual update and battle-preparation hooks against the game's original room-access methods with only unrelated static screen initialization omitted, covering missing player/node/room and subsequent combat readiness.
 
 40. `optispire.RamSaverFeatures`, `optispire.RamSaver`, and `optispire.TextureDecodeService`
-Expose two independent launcher developer switches for manually isolating card-dealing stutter: shared automatic-release budgets (`ramsaver.release.shared_budget_enabled`) and background PNG decode (`ramsaver.decode.enabled`). Both default to **false** in the launcher and when runtime properties are absent, so experimental optimization paths are opt-in rather than silently changing ordinary cleanup/decode behavior. Existing saved selections are preserved, not forcibly reset. Settings persist under their existing preference keys and become explicit JVM properties on the next RamSaver-enabled launch; fully exit and relaunch the game after changing them. No patch-cache rebuild is required. Selected values appear in launcher performance properties and exported launcher settings. Type: diagnostic A/B control implemented by the listed classes and launcher's `RamSaverOptimization` settings.
+Two independent launcher developer switches control shared automatic-release budgets (`ramsaver.release.shared_budget_enabled`, default **false**) and background PNG decode (`ramsaver.decode.enabled`, default **true**). Existing explicit selections are preserved and become JVM properties on the next RamSaver-enabled launch. Fully exit and relaunch the game after changing them. No patch-cache rebuild is required.
 
 Disabling shared release restores count-limited reference/retired cleanup followed by immediate aging-bucket disposal without the new byte/time limits; it does not disable reclamation. Disabling background decode preserves prewarm but runs file read/decode/upload synchronously, without creating decoder jobs. The switches do not revert ordinary run protection, crash fixes, generation safety, upload cleanup, or GC/JVM policy. Both OFF is the previous policy combination, not unmodified vanilla or a rollback of every historical RamSaver patch. Test one variable at a time using the same save/mod set; disabling optimizations can increase stalls or memory pressure. `RamSaverFeatureSwitchTest`, `BackgroundTextureDecodeTest` and launcher `RamSaverOptimizationPropertiesTest` verify the off paths, stable preference keys, preference round-trip, and all four JVM-property combinations.
 
-The regular runtime suite explicitly enables both optimizations to retain opt-in regression coverage. `./gradlew :mods:ram-saver:optimizationDefaultsTest` runs `RamSaverOptimizationDefaultsTest` in a separate JVM without either property, verifying default legacy aging and decode fallback with no background job creation.
+`./gradlew :mods:ram-saver:optimizationDefaultsTest` verifies default legacy aging and background job admission in a JVM with no optimization properties.
 
 41. `optispire.patches.VisualReleaseDebugPatches`, `optispire.debug.ReleaseDebugOverlay`, `optispire.debug.ReleaseNoticeFeed`, `com.badlogic.gdx.graphics.RamSaverReleaseEvents`, `optispire.RamSaver`, `com.badlogic.gdx.graphics.Texture`, and `io.stamethyst.frameprobe.FrameHud`
 Adds a default-OFF **RamSaver visual release debug** developer switch (`ramsaver.debug.visual`). This addresses the inability to see which resources were released while playing or correlate their release frames with the existing deep-diagnostics timing chart. `RamSaver` emits successful real-texture releases and region unlink events with resource/configuration identity, actual game frame ID, reason (idle, GC-region, retired parent, replacement, explicit or caller disposal), previous GL name and conservative texture-byte estimate. `Texture.dispose` reports an externally disposed managed texture once; fake wrapper disposal, already-zero handles, null sentinels and stale reference notifications do not claim GPU release. Regions always report zero GPU bytes. The bridge stores strings/numbers only and never previews or retains released textures. Type: opt-in visual diagnostic implemented by the listed classes; `VisualReleaseDebugPatches.Render` / `.Dispose` are the independent game rendering/shutdown hooks.
@@ -227,14 +227,14 @@ context reload and disposal, regular PNG laziness, missing resources, and genuin
 
 46. `optispire.patches.AsyncCardPortraits`, `CombatTexturePrewarm`, `PlayerCardTextureResidency`, and `optispire.TextureDecodeService`
 
-**Async card art with a placeholder** is an independent, default-OFF developer setting
+**Async card art with a placeholder** is an independent, default-ON developer setting
 (`ramsaver.card_art.async`, effective next game launch). It addresses a cold portrait page being
 read/decompressed during a card draw or temporary-card animation. Only the ordinary small
 `AbstractCard.renderPortrait` / `renderJokePortrait` illustration is replaced: one shared
-250×190 gilded-spire painting respects the original position, rotation, tint and scale while
+placeholder drawn at 250×190 respects the original position, rotation, tint and scale while
 the original card frame, cost, text and input remain active. The card and its atlas-region
 UVs are never mutated. Locked cards, large popups, custom renderers bypassing these hooks
-and non-PNG/custom suppliers retain their normal behavior. Type: opt-in rendering / frame-pacing
+and non-PNG/custom suppliers retain their normal behavior. Type: rendering / frame-pacing
 workaround, not a guarantee against all slow frames.
 
 The first visible miss enqueues the original sampler/atlas-page key on the bounded PNG worker
@@ -305,6 +305,13 @@ release unpublished native pages through the same single-owner queue/lease lifec
 `texture_stage/allocate_pixmap` and `copy_pixels` now appear on `RamSaver-PNG-decode`;
 `gl_upload` remains on the render thread. Include both allocation and first-touch copy when
 comparing staging costs, and do not add worker time to the publishing frame.
+
+50. **Configurable placeholder art** (`AsyncCardPortraits.Update` and `CardArtImageService`).
+Choose solid black (default), the built-in gilded spire, or a local image in Developer Settings →
+RamSaver. Imported images are center-cropped and saved privately as opaque 250×190 PNGs. The
+launcher retains the last successful import even when another style is selected. On the next
+game launch the renderer loads one shared, managed texture; unavailable custom files fall back
+to solid black. All styles use the existing 180 ms fade and leave card text and input intact.
 
 ## Maintenance rule
 

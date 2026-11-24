@@ -46,7 +46,8 @@ tasks.test {
     systemProperty("ramsaver.run.budget_mb", "1")
     systemProperty("ramsaver.run.pressure_mb", "64")
     systemProperty("ramsaver.release.max_per_frame", "4")
-    // Keep exercising the opt-in implementations even though production defaults are OFF.
+    // Exercise the release budget and legacy portrait residency in this suite.
+    systemProperty("ramsaver.card_art.async", "false")
     systemProperty("ramsaver.release.shared_budget_enabled", "true")
     systemProperty("ramsaver.decode.enabled", "true")
     systemProperty("ramsaver.debug.visual", "false")
@@ -59,13 +60,13 @@ tasks.test {
 }
 
 val optimizationDefaultsTest by tasks.registering(Test::class) {
-    description = "Checks default-OFF runtime behavior without optimization JVM properties."
+    description = "Checks runtime defaults without optimization JVM properties."
     group = "verification"
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = tasks.test.get().classpath
     workingDir = rootProject.file("agent-tmp")
     systemProperties(tasks.test.get().systemProperties.filterKeys {
-        it != "ramsaver.release.shared_budget_enabled" && it != "ramsaver.decode.enabled"
+        it != "ramsaver.release.shared_budget_enabled" && it != "ramsaver.decode.enabled" && it != "ramsaver.card_art.async"
     })
     include("**/RamSaverOptimizationDefaultsTest.class")
 }

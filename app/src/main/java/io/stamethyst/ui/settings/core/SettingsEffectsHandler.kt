@@ -89,6 +89,9 @@ fun SettingsEffectsHandler(
         viewModel.onAgentWorkspaceExportPicked(activity, uri)
     }
     var pendingBootOverlayImageSlot by remember { mutableStateOf<BootOverlayImageSlot?>(null) }
+    val cardArtPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        viewModel.onCardArtImagePicked(activity, uri)
+    }
     @Suppress("DEPRECATION")
     val bootOverlayImageCropLauncher = rememberLauncherForActivityResult(com.canhub.cropper.CropImageContract()) { result ->
         val slot = pendingBootOverlayImageSlot ?: return@rememberLauncherForActivityResult
@@ -130,6 +133,8 @@ fun SettingsEffectsHandler(
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
             when (effect) {
+                SettingsScreenViewModel.Effect.PickCardArtImage ->
+                    cardArtPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                 SettingsScreenViewModel.Effect.OpenImportJarPicker -> {
                     importJarLauncher.launch(
                         arrayOf("application/java-archive", "application/octet-stream", "*/*")

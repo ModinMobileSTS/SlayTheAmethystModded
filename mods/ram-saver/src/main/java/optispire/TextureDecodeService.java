@@ -34,7 +34,7 @@ public final class TextureDecodeService {
     public static BoundedTextureDecoder.State request(String key, RamSaver.FileTextureSupplier supplier, int scope) {
         // Overridden suppliers may have different semantics. Never call their code off-thread.
         boolean enabled = scope == VISIBLE_PORTRAIT ? RamSaverFeatures.ASYNC_CARD_ART
-                : Boolean.parseBoolean(System.getProperty("ramsaver.decode.enabled", "false"));
+                : Boolean.parseBoolean(System.getProperty("ramsaver.decode.enabled", "true"));
         if (stopped || !enabled || !supports(supplier) || Gdx.gl20 == null)
             return BoundedTextureDecoder.State.FALLBACK;
         // A merged job keeps its original source. Capability must not depend on who asked first.

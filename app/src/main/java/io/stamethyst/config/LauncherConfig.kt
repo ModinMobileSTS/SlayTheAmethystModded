@@ -1359,6 +1359,17 @@ object LauncherConfig {
         prefs(context).edit { putBoolean(optimization.preferenceKey, enabled) }
     }
 
+    private const val CARD_ART_PLACEHOLDER = "ram_saver_card_art_placeholder"
+
+    fun readCardArtPlaceholder(context: Context): CardArtPlaceholder {
+        val value = prefs(context).getString(CARD_ART_PLACEHOLDER, null)
+        return CardArtPlaceholder.entries.firstOrNull { it.value == value } ?: CardArtPlaceholder.DEFAULT
+    }
+
+    fun setCardArtPlaceholder(context: Context, style: CardArtPlaceholder) {
+        prefs(context).edit { putString(CARD_ART_PLACEHOLDER, style.value) }
+    }
+
     fun isMtsPatchCacheEnabled(context: Context): Boolean {
         return prefs(context).getBoolean(
             PREF_KEY_MTS_PATCH_CACHE_ENABLED,

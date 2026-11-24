@@ -425,6 +425,8 @@ fun LauncherDeveloperSettingsScreen(
         onRamSaverOptimizationChanged = { optimization, enabled ->
             viewModel.onRamSaverOptimizationChanged(activity, optimization, enabled)
         },
+        onCardArtStyle = { viewModel.onCardArtStyle(activity, it) },
+        onPickCardArt = viewModel::pickCardArtImage,
         onTogetherInSpireRouteLockEnabledChanged = { enabled ->
             viewModel.onTogetherInSpireRouteLockEnabledChanged(activity, enabled)
         },

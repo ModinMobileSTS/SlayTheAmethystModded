@@ -52,6 +52,7 @@ import io.stamethyst.backend.render.RendererSelectionMode
 import io.stamethyst.config.GpuResourceGuardianMode
 import io.stamethyst.config.RenderSurfaceBackend
 import io.stamethyst.config.RamSaverOptimization
+import io.stamethyst.config.CardArtPlaceholder
 import io.stamethyst.ui.preferences.LauncherPreferences
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -117,6 +118,8 @@ internal fun LauncherDeveloperSettingsScreenContent(
     onSustainedPerformanceModeChanged: (Boolean) -> Unit = {},
     onCompendiumUpgradeTouchFixEnabledChanged: (Boolean) -> Unit = {},
     onRamSaverOptimizationChanged: (RamSaverOptimization, Boolean) -> Unit = { _, _ -> },
+    onCardArtStyle: (CardArtPlaceholder) -> Unit = {},
+    onPickCardArt: () -> Unit = {},
     onTogetherInSpireRouteLockEnabledChanged: (Boolean) -> Unit = {},
     onTogetherInSpireEasyTierAutofillEnabledChanged: (Boolean) -> Unit = {},
     onAccelerationStrategyChanged: (AccelerationStrategy) -> Unit = {},
@@ -224,6 +227,7 @@ internal fun LauncherDeveloperSettingsScreenContent(
                 RamSaverOptimization.entries.forEach { optimization ->
                     SettingsRamSaverOptimizationSetting(uiState, optimization, onRamSaverOptimizationChanged)
                 }
+                SettingsCardArtStyle(uiState, onCardArtStyle, onPickCardArt)
             }
         }
 
@@ -459,6 +463,32 @@ internal fun SettingsRamSaverOptimizationSetting(
             onCheckedChange = { onChanged(optimization, it) },
         )
     )
+}
+
+@Composable
+internal fun SettingsCardArtStyle(
+    uiState: SettingsScreenViewModel.UiState,
+    onStyle: (CardArtPlaceholder) -> Unit,
+    onPick: () -> Unit,
+) {
+    val enabled = !uiState.busy && !uiState.importingCardArt && uiState.ramSaverEnabled &&
+        (uiState.ramSaverOptimizations[RamSaverOptimization.ASYNC_CARD_ART] ?: RamSaverOptimization.ASYNC_CARD_ART.defaultEnabled)
+    fun label(style: CardArtPlaceholder) = when (style) {
+        CardArtPlaceholder.BUILTIN -> R.string.card_art_builtin
+        CardArtPlaceholder.BLACK -> R.string.card_art_black
+        CardArtPlaceholder.CUSTOM -> R.string.card_art_custom
+    }
+    SettingsChoiceDialogItem(SettingsChoiceSpec(
+        title = stringResource(R.string.card_art_placeholder),
+        valueText = stringResource(label(uiState.cardArtPlaceholder)),
+        enabled = enabled,
+        selectedValue = uiState.cardArtPlaceholder,
+        options = CardArtPlaceholder.entries,
+        optionLabel = { stringResource(label(it)) },
+        onOptionSelected = onStyle,
+    ))
+    SettingsActionListItem(title = stringResource(R.string.card_art_import),
+        supportingText = stringResource(R.string.card_art_import_desc), enabled = enabled, onClick = onPick)
 }
 
 @Composable

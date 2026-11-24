@@ -10,9 +10,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RamSaverOptimizationPropertiesTest {
-    @Test fun defaultsKeepAllRamSaverOptionsDisabled() {
+    @Test fun launchOnlyPassesAPrivateImagePathForAnAvailableCustomPlaceholder() {
+        val image = java.io.File.createTempFile("custom portrait", ".png")
+        try {
+            fun args(style: io.stamethyst.config.CardArtPlaceholder) = style.launchArgs(image)
+            assertEquals(listOf("-Dramsaver.card_art.placeholder=builtin"), args(io.stamethyst.config.CardArtPlaceholder.BUILTIN))
+            assertEquals(listOf("-Dramsaver.card_art.placeholder=black"), args(io.stamethyst.config.CardArtPlaceholder.BLACK))
+            assertEquals(listOf("-Dramsaver.card_art.placeholder=custom", "-Dramsaver.card_art.placeholder_file=${image.absolutePath}"),
+                args(io.stamethyst.config.CardArtPlaceholder.CUSTOM))
+            assertTrue(image.delete())
+            assertEquals(args(io.stamethyst.config.CardArtPlaceholder.BLACK), args(io.stamethyst.config.CardArtPlaceholder.CUSTOM))
+        } finally { image.delete() }
+    }
+    @Test fun defaultsEnableOnlyBackgroundDecodeAndAsyncCardArt() {
         assertEquals(
-            listOf("-Dramsaver.release.shared_budget_enabled=false", "-Dramsaver.decode.enabled=false", "-Dramsaver.debug.visual=false", "-Dramsaver.card_art.async=false"),
+            listOf("-Dramsaver.release.shared_budget_enabled=false", "-Dramsaver.decode.enabled=true", "-Dramsaver.debug.visual=false", "-Dramsaver.card_art.async=true"),
             StsLaunchSpec.ramSaverOptimizationArgs(emptyMap()),
         )
         assertEquals(
@@ -68,7 +80,7 @@ class RamSaverOptimizationPropertiesTest {
         // A leftover preference from the removed experiment must not affect either retained switch.
         stores.values.single()["ram_saver_optimization_unified_pressure"] = false
         assertEquals(
-            listOf("-Dramsaver.release.shared_budget_enabled=false", "-Dramsaver.decode.enabled=false", "-Dramsaver.debug.visual=false", "-Dramsaver.card_art.async=false"),
+            listOf("-Dramsaver.release.shared_budget_enabled=false", "-Dramsaver.decode.enabled=true", "-Dramsaver.debug.visual=false", "-Dramsaver.card_art.async=true"),
             StsLaunchSpec.ramSaverOptimizationArgs(LauncherConfig.readRamSaverOptimizations(context())),
         )
         val expected = RamSaverOptimization.entries.associateWith { it.defaultEnabled }.toMutableMap()
