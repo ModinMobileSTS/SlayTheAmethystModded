@@ -145,6 +145,38 @@ public class BoundedTextureDecoderTest {
         assertEquals(0, queue.pendingCount());
     }
 
+    @Test public void visiblePageCanReclaimSpeculativeBytesButNotAnUploadLease() {
+        ManualExecutor executor = new ManualExecutor();
+        BoundedTextureDecoder<Pixels> queue = new BoundedTextureDecoder<>(executor, 100, 3);
+        Source leased = new Source(20), unused = new Source(65), visible = new Source(70);
+        queue.request("lease", leased); queue.request("old", unused); executor.drain();
+        try (BoundedTextureDecoder<Pixels>.Lease lease = queue.take("lease")) {
+            queue.request("visible", visible, BoundedTextureDecoder.VISIBLE);
+            executor.drain();
+            assertEquals(BoundedTextureDecoder.State.READY, queue.state("visible"));
+            assertEquals(1, unused.pixels.closes);
+            assertEquals(0, lease.pixels.closes);
+            assertEquals(90, queue.reservedBytes());
+        }
+        queue.cancelAll();
+        assertEquals(0, queue.pendingCount());
+    }
+
+    @Test public void visibleAdmissionCanReclaimSlotButPreservesSharedVisibleJob() {
+        ManualExecutor executor = new ManualExecutor();
+        BoundedTextureDecoder<Pixels> queue = new BoundedTextureDecoder<>(executor, 100, 2);
+        Source shared = new Source(45), disposable = new Source(45), incoming = new Source(50);
+        queue.request("shared", shared); queue.request("discard", disposable); executor.drain();
+        queue.request("shared", new Source(45), BoundedTextureDecoder.VISIBLE);
+        queue.request("new", incoming, BoundedTextureDecoder.VISIBLE); executor.drain();
+        assertEquals(1, disposable.pixels.closes); assertEquals(1, shared.decodes);
+        assertEquals(BoundedTextureDecoder.State.READY, queue.state("new"));
+        assertEquals(BoundedTextureDecoder.State.READY, queue.state("shared"));
+        assertEquals(BoundedTextureDecoder.State.MISSING, queue.request("another", new Source(1), BoundedTextureDecoder.VISIBLE));
+        queue.cancelAll();
+        assertEquals(0, queue.reservedBytes());
+    }
+
     @Test public void shutdownDuringDecodeReturnsImmediatelyAndDiscardsEventualPixels() throws Exception {
         ManualExecutor executor = new ManualExecutor();
         BoundedTextureDecoder<Pixels> queue = new BoundedTextureDecoder<>(executor, 100, 2);

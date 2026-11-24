@@ -9,6 +9,7 @@ import java.util.concurrent.Executor;
  * cancel/close methods must be nonblocking (production uses a volatile flag / drops a byte array).
  */
 public final class BoundedTextureDecoder<P extends AutoCloseable> {
+    static final int VISIBLE = 4;
     public interface Source<P> {
         long probe() throws Exception;
         P decode() throws Exception;
@@ -46,7 +47,9 @@ public final class BoundedTextureDecoder<P extends AutoCloseable> {
         Job job = jobs.get(key);
         if (job != null) { job.scopes |= scope; schedule(); return state(job); }
         if (closed) return State.FALLBACK;
-        if (outstanding >= limit) return State.MISSING;
+        if (outstanding >= limit) {
+            if ((scope & VISIBLE) == 0 || !dropSpeculative(false)) return State.MISSING;
+        }
         job = new Job(source);
         job.scopes = scope;
         jobs.put(key, job);
@@ -127,12 +130,36 @@ public final class BoundedTextureDecoder<P extends AutoCloseable> {
         }
     }
 
-    private Job next() {
-        for (Job job : jobs.values()) {
-            if (!job.failed && !job.active && job.pixels == null
-                    && (job.bytes == 0 || job.bytes > capacity || job.bytes <= capacity - reserved)) return job;
+    /** Leases, running jobs and visible/mixed-scope jobs are never eviction candidates. */
+    private boolean dropSpeculative(boolean needsBytes) {
+        for (java.util.Iterator<Job> it = jobs.values().iterator(); it.hasNext();) {
+            Job j = it.next();
+            if ((j.scopes & VISIBLE) != 0 || j.active || (needsBytes && j.pixels == null)) continue;
+            it.remove();
+            release(j.pixels);
+            if (j.pixels != null) reserved -= j.bytes;
+            outstanding--;
+            return true;
         }
-        return null;
+        return false;
+    }
+
+    private Job next() {
+        Job speculative = null;
+        for (Job job : jobs.values()) {
+            if (job.failed || job.active || job.pixels != null) continue;
+            boolean fits = job.bytes == 0 || job.bytes > capacity || job.bytes <= capacity - reserved;
+            if ((job.scopes & VISIBLE) != 0) {
+                if (fits) return job;
+                // A waiting request may have been promoted after its header was probed.
+                long available = capacity - reserved;
+                for (Job other : jobs.values()) {
+                    if (other.pixels != null && (other.scopes & VISIBLE) == 0) available += other.bytes;
+                }
+                if (job.bytes <= available) return job;
+            } else if (fits && speculative == null) speculative = job;
+        }
+        return speculative;
     }
 
     private void pump() {
@@ -152,6 +179,9 @@ public final class BoundedTextureDecoder<P extends AutoCloseable> {
                         job.bytes = bytes;
                         if (job.canceled || closed) continue;
                         if (job.bytes <= 0 || job.bytes > capacity) { job.failed = true; continue; }
+                        if ((job.scopes & VISIBLE) != 0) {
+                            while (job.bytes > capacity - reserved && dropSpeculative(true)) { /* release only until it fits */ }
+                        }
                         if (job.bytes > capacity - reserved) continue;
                         reserved += job.bytes;
                         charged = true;
