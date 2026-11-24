@@ -262,6 +262,50 @@ the card tint, and needs no extra upload or framebuffer.
 
 ![Gilded spire placeholder](src/main/resources/optispire/art/gilded-spire.png)
 
+47. **Visible portrait admission and decoder compatibility** (`BoundedTextureDecoder`, `TextureDecodeService`).
+Visible jobs now get worker priority. At the slot limit they may displace inactive speculative jobs;
+when a probed visible page needs more bytes it may relinquish unborrowed speculative pixels.
+Workers already running, upload leases, and jobs also owned by a visible card keep their charges.
+Evicted speculative work returns to `MISSING` and can be requested again. This prevents combat
+from displaying an emblem indefinitely while non-combat prewarm holds the staging budget.
+When async card art is enabled, speculative and visible requests use the same indexed-PNG support:
+merging owners no longer makes an otherwise supported portrait fall back to synchronous decode.
+Regression coverage: `BoundedTextureDecoderTest`, `AsyncCardPortraitTest`.
+
+48. **Texture-stage diagnostics** (`TextureStageTimings`, `PngTextureDecoder`, `TextureDecodeService`).
+Deep diagnostics now measures file-backed Pixmap `readBytes` and native decode separately.
+The worker's `decode_stream` includes interleaved `read` children; subtract their blocking times
+to estimate decode-exclusive time. `probe` measures header inspection separately.
+Ready textures record native Pixmap allocation/clear and heap-to-Pixmap copy independently.
+`gl_upload` measures CPU wall time in the ordinary base-level `glTexImage2D` call (no GPU fence);
+custom textures and mipmap generators retain existing enclosing timings. A `managed_texture/create`
+or `texture/upload` span includes its children: do not add these totals or attribute worker time
+to the rendering frame. Normal rendering adds no stage clock calls or file logging.
+
+49. **Prepare complete native upload pages on the decoder worker** (`TextureDecodeService.ReadyPageSource`,
+`PngTextureDecoder.Pixels`, `TextureDecodeService.upload`). This refines the original CPU-only
+byte-array boundary in fix 37.
+A background-decoded PNG provides the complete RGB/RGBA image. libGDX 1.9.5's public
+size-based `Pixmap` constructor fills the native buffer with transparent pixels, only for
+the upload path to immediately overwrite it. For these complete pages, allocate through
+`Gdx2DPixmap` and wrap it in an owning `Pixmap`, omitting the explicit fill. Validate the
+dimensions, channel count, source length and destination size before publication. Merely
+skipping the Java-side fill left native page faults on the game thread's first copy. After PNG
+validation and within the same byte/slot reservation, the worker allocates and fully writes
+an exclusively owned native page and drops the decoded heap array. The game thread adopts
+the page via `Pixmap(Gdx2DPixmap)`, then uses the same GL upload, conversion, samplers and
+file-backed context reload. No persistent pool. Type: frame-pacing optimization.
+
+Threading boundary: the shipped ARM64 `gdx2d_new`/`gdx2d_free` allocate/free their own
+storage (`malloc`/`free`). `Gdx2DPixmap` class initialization changes global defaults, so
+the requesting render thread initializes it before dispatch. The worker uses only raw
+allocation and direct-buffer writes, **not** native image decoding, fill, blitting,
+blending/filter setters, `FileTextureData` or GL. Cancellation, eviction and shutdown
+release unpublished native pages through the same single-owner queue/lease lifecycle.
+`texture_stage/allocate_pixmap` and `copy_pixels` now appear on `RamSaver-PNG-decode`;
+`gl_upload` remains on the render thread. Include both allocation and first-touch copy when
+comparing staging costs, and do not add worker time to the publishing frame.
+
 ## Maintenance rule
 
 If you add another runtime/gameplay fix through this mod, update this README in the same change and describe:

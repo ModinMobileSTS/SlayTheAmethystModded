@@ -110,6 +110,35 @@ public class AsyncCardPortraitTest extends RamSaverTestSupport {
         assertTrue(AsyncCardPortraits.needsPlaceholder(t, 2));
     }
 
+    @Test public void prewarmFirstAndVisibleFirstDecodeTheSameIndexedFileOnce() throws Exception {
+        String original = System.getProperty("ramsaver.decode.enabled");
+        System.setProperty("ramsaver.decode.enabled", "true");
+        try {
+            for (boolean prewarmFirst : new boolean[]{true, false}) {
+                Texture t = new Texture(new MemoryFile("indexed-" + prewarmFirst + ".png",
+                        PngTextureDecoderTest.indexed(8, new byte[9])));
+                String key = t.getRamSaverKey();
+                if (prewarmFirst) {
+                    RamSaver.prewarmTexture(key, true, TextureDecodeService.RUN);
+                    worker.drainWorker(); // Even a job finished before the portrait request must be reusable.
+                }
+                assertTrue(AsyncCardPortraits.needsPlaceholder(t, 1));
+                if (!prewarmFirst) RamSaver.prewarmTexture(key, true, TextureDecodeService.RUN);
+                worker.drainWorker();
+                assertEquals(BoundedTextureDecoder.State.READY, queue.state(key));
+                assertEquals(1, queue.pendingCount());
+                TextureDecodeService.cancel(key, TextureDecodeService.RUN);
+                assertEquals(BoundedTextureDecoder.State.READY, queue.state(key));
+                set(budget, "claimed", false); set(budget, "cooldownFrames", 0);
+                AsyncCardPortraits.finishVisible(2);
+                assertFalse(AsyncCardPortraits.needsPlaceholder(t, 2));
+            }
+        } finally {
+            if (original == null) System.clearProperty("ramsaver.decode.enabled");
+            else System.setProperty("ramsaver.decode.enabled", original);
+        }
+    }
+
     public static class PortraitBatch extends SpriteBatch {
         List<TextureRegion> draws;
         List<Float> alphas;

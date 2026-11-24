@@ -3,13 +3,14 @@ package optispire;
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.RealTexture;
+import com.badlogic.gdx.graphics.g2d.Gdx2DPixmap;
 import com.badlogic.gdx.graphics.glutils.FileTextureData;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Render-thread facade. Only immutable file requests and decoded bytes cross the worker boundary. */
+/** Render-thread facade. The lease transfers a fully initialized, exclusively owned CPU page. */
 public final class TextureDecodeService {
-    public static final int RUN = 1, FIRST_COMBAT = 2, VISIBLE_PORTRAIT = 4;
+    public static final int RUN = 1, FIRST_COMBAT = 2, VISIBLE_PORTRAIT = BoundedTextureDecoder.VISIBLE;
     private static ExecutorService executor;
     private static BoundedTextureDecoder<PngTextureDecoder.Pixels> decoder;
     private static boolean stopped;
@@ -36,7 +37,33 @@ public final class TextureDecodeService {
                 : Boolean.parseBoolean(System.getProperty("ramsaver.decode.enabled", "false"));
         if (stopped || !enabled || !supports(supplier) || Gdx.gl20 == null)
             return BoundedTextureDecoder.State.FALLBACK;
-        return decoder().request(key, new PngTextureDecoder(supplier.file, scope == VISIBLE_PORTRAIT), scope);
+        // A merged job keeps its original source. Capability must not depend on who asked first.
+        return decoder().request(key, new ReadyPageSource(supplier.file), scope);
+    }
+
+    private static final class ReadyPageSource implements BoundedTextureDecoder.Source<PngTextureDecoder.Pixels> {
+        // Trigger gdx2d's one-time blend/scale initialization HERE on the requesting game
+        // thread. The worker uses only its allocator + an exclusively owned direct buffer.
+        static { Gdx2DPixmap.toGlFormat(Gdx2DPixmap.GDX2D_FORMAT_RGBA8888); }
+        final com.badlogic.gdx.files.FileHandle file;
+        final PngTextureDecoder png;
+        volatile boolean canceled;
+        ReadyPageSource(com.badlogic.gdx.files.FileHandle file) {
+            this.file = file;
+            png = new PngTextureDecoder(file, RamSaverFeatures.ASYNC_CARD_ART);
+        }
+        public long probe() throws Exception { return png.probe(); }
+        public void cancel() { canceled = true; png.cancel(); }
+        public PngTextureDecoder.Pixels decode() throws Exception {
+            PngTextureDecoder.Pixels pixels = png.decode();
+            boolean ready = false;
+            try {
+                if (canceled) throw new java.io.IOException("Canceled before staging");
+                pixels.stageNative(file);
+                ready = true;
+                return pixels;
+            } finally { if (!ready) pixels.close(); }
+        }
     }
 
     public static boolean supports(RamSaver.FileTextureSupplier supplier) {
@@ -57,12 +84,10 @@ public final class TextureDecodeService {
     }
 
     static RealTexture upload(RamSaver.FileTextureSupplier supplier, PngTextureDecoder.Pixels pixels) {
-        Pixmap pixmap = new Pixmap(pixels.width, pixels.height,
-                pixels.channels == 3 ? Pixmap.Format.RGB888 : Pixmap.Format.RGBA8888);
+        Pixmap pixmap = pixels.takeUploadPixmap();
         // Keep ownership until the whole upload finishes, including glGen/bind/prepare failures.
         StagedData data = null;
         try {
-            pixmap.getPixels().put(pixels.bytes()).position(0);
             data = new StagedData(supplier, pixmap);
             RealTexture texture = new RealTexture(data);
             texture.format = supplier.format;

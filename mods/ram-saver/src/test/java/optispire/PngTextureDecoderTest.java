@@ -55,7 +55,7 @@ public class PngTextureDecoderTest {
         catch (IOException expected) { assertTrue(expected.getMessage().contains("palette")); }
     }
 
-    private static byte[] indexed(int depth, byte[] row) throws IOException {
+    public static byte[] indexed(int depth, byte[] row) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream(), compressed = new ByteArrayOutputStream();
         out.write(PngFixtures.header(9, 1, depth, 3, 0));
         PngFixtures.chunk(out, "PLTE", new byte[]{1, 2, 3, 4, 5, 6});

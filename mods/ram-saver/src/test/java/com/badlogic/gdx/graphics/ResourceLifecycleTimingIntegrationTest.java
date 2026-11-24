@@ -6,6 +6,12 @@ import com.badlogic.gdx.graphics.glutils.GLFrameBuffer;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import optispire.RamSaver;
+import optispire.PngFixtures;
+import optispire.PngTextureDecoder;
+import optispire.TextureDecodeService;
+import optispire.BoundedTextureDecoder;
+import optispire.BoundedTextureDecoderTest.ManualExecutor;
+import optispire.patches.TextureStageTimings;
 import org.junit.Test;
 import org.junit.Before;
 import java.io.File;
@@ -94,6 +100,53 @@ public class ResourceLifecycleTimingIntegrationTest extends RamSaverTestSupport 
         assertEquals(3, failures); // upload, prepare/upload, managed creation
         assertEquals(1, count(events, "texture", "release", null));
         assertEquals(1, deleted.size());
+    }
+
+    @Test public void readDecodeAndUploadHaveSeparateStagesAndWorkerReadsAreNested() throws Exception {
+        com.badlogic.gdx.utils.GdxNativesLoader.load();
+        MemoryFile file = new MemoryFile("stage.png", PngFixtures.image(2, 2, 4, new byte[16], 0));
+        byte[] bytes = TextureStageTimings.read(file);
+        com.badlogic.gdx.graphics.g2d.Gdx2DPixmap decoded = TextureStageTimings.decode(file, bytes, 0, bytes.length, 0);
+        try {
+            TextureStageTimings.upload(Gdx.gl20, file.path(), GL20.GL_TEXTURE_2D, 0,
+                    GL20.GL_RGBA, 2, 2, 0, GL20.GL_RGBA, GL20.GL_UNSIGNED_BYTE, decoded.getPixels());
+        } finally { decoded.dispose(); }
+        PngTextureDecoder png = new PngTextureDecoder(file);
+        png.probe();
+        try (PngTextureDecoder.Pixels pixels = png.decode()) { assertEquals(16, pixels.bytes().length); }
+        List<JsonObject> events = snapshot();
+        assertEquals(1, count(events, "texture_stage", "decode", file.path()));
+        assertEquals(1, count(events, "texture_stage", "gl_upload", file.path()));
+        long parent = events.stream().filter(e -> e.get("action").getAsString().equals("decode_stream"))
+                .findFirst().get().get("id").getAsLong();
+        assertTrue(events.stream().anyMatch(e -> e.get("parent_id").getAsLong() == parent
+                && e.get("reason").getAsString().equals("worker-refill")
+                && e.get("estimated_bytes").getAsLong() == bytes.length));
+        assertTrue(events.stream().allMatch(e -> e.get("success").getAsBoolean()));
+    }
+
+    @Test public void readyPublishRecordsOneCopyWithItsSourceAndSize() throws Exception {
+        com.badlogic.gdx.utils.GdxNativesLoader.load();
+        Gdx.app = proxy(com.badlogic.gdx.Application.class, (name, args) ->
+                name.equals("getType") ? com.badlogic.gdx.Application.ApplicationType.Android : null);
+        MemoryFile file = new MemoryFile("timed-copy.png", PngFixtures.image(2, 2, 4, new byte[16], 0));
+        Texture fake = new Texture(file);
+        ManualExecutor worker = new ManualExecutor();
+        BoundedTextureDecoder<PngTextureDecoder.Pixels> queue = new BoundedTextureDecoder<>(worker, 1 << 20, 2);
+        set(TextureDecodeService.class, "decoder", queue);
+        try {
+            assertFalse(RamSaver.prewarmTexture(fake.getRamSaverKey(), true, TextureDecodeService.RUN));
+            worker.drainWorker();
+            assertTrue(RamSaver.prewarmTexture(fake.getRamSaverKey(), true, TextureDecodeService.RUN));
+            List<JsonObject> events = snapshot();
+            assertEquals(1, count(events, "texture_stage", "allocate_pixmap", file.path()));
+            assertEquals(1, count(events, "texture_stage", "copy_pixels", file.path()));
+            for (JsonObject e : events) if (e.get("action").getAsString().equals("copy_pixels")
+                    || e.get("action").getAsString().equals("allocate_pixmap")) {
+                assertEquals(16, e.get("estimated_bytes").getAsInt());
+                assertNotEquals(Thread.currentThread().getId(), e.get("thread_id").getAsLong());
+            }
+        } finally { queue.shutdown(); set(TextureDecodeService.class, "decoder", null); }
     }
 
     @Test public void regionsAndReplacementHaveSeparateZeroByteBookkeepingRecords() throws Exception {
