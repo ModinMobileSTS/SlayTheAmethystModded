@@ -35,6 +35,13 @@ The cache marker is keyed by the desktop jar, ModTheSpire, BaseMod, StSLib, and 
 GDX patch jar. A cache hit lets the launcher skip rebuilding these derived classpath
 artifacts during later starts.
 
+During component installation, `MtsSpireConfigPatcher` fixes the bundled MTS
+`SpireConfig.load()` and `save()` methods that pass newly opened file streams
+directly to `Properties`. Each method now closes its own stream on return or
+exception. This avoids finalizer-thread file cleanup and the associated biased-lock
+revocation pauses in combat, without changing JVM flags or the `.properties` format.
+Upgrading a previously patched jar invalidates the MTS startup cache as usual.
+
 This warmup deliberately runs in the main process before launching the game process.
 That keeps the old `:prep` process out of the launch path and lets the main process
 release its preparation resources once the game process is running.

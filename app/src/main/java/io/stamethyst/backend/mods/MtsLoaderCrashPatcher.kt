@@ -142,6 +142,9 @@ internal object MtsLoaderCrashPatcher {
             mtsJar,
             MtsConsoleLogPatcher.MESSAGE_CONSOLE_CLASS_ENTRY
         ) ?: throw IOException("Invalid ModTheSpire.jar: missing MessageConsole.class")
+        val originalConfigBytes = JarFileIoUtils.readJarEntryBytes(mtsJar, MtsSpireConfigPatcher.ENTRY)
+            ?: throw IOException("Invalid ModTheSpire.jar: missing SpireConfig.class")
+        val patchedConfigBytes = MtsSpireConfigPatcher.patch(originalConfigBytes)
         val patchedLoaderBytes = patchLoaderBytes(originalLoaderBytes)
         val patchedPatcherBytes = patchPatcherBytes(originalPatcherBytes)
         val patchedPackageJarBytes = patchPackageJarBytes(originalPackageJarBytes)
@@ -151,7 +154,8 @@ internal object MtsLoaderCrashPatcher {
             patchedPatcherBytes.contentEquals(originalPatcherBytes) &&
             patchedPackageJarBytes.contentEquals(originalPackageJarBytes) &&
             patchedPrepackagedLauncherBytes.contentEquals(originalPrepackagedLauncherBytes) &&
-            patchedMessageConsoleBytes.contentEquals(originalMessageConsoleBytes)
+            patchedMessageConsoleBytes.contentEquals(originalMessageConsoleBytes) &&
+            patchedConfigBytes.contentEquals(originalConfigBytes)
         ) {
             return false
         }
@@ -184,6 +188,8 @@ internal object MtsLoaderCrashPatcher {
                                 zipOut.write(patchedPrepackagedLauncherBytes)
                             } else if (name == MtsConsoleLogPatcher.MESSAGE_CONSOLE_CLASS_ENTRY) {
                                 zipOut.write(patchedMessageConsoleBytes)
+                            } else if (name == MtsSpireConfigPatcher.ENTRY) {
+                                zipOut.write(patchedConfigBytes)
                             } else {
                                 JarFileIoUtils.copyStream(zipIn, zipOut)
                             }
