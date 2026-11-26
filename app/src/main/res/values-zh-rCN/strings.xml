@@ -3195,7 +3195,7 @@
     <string name="main_mod_migration_downloading">正在从 Steam 同步…</string>
     <string name="main_mod_migration_installing">正在校验和安装…</string>
     <string name="main_mod_migration_committing">正在替换旧版…</string>
-    <string name="main_mod_migration_installed">已迁移到最新版</string>
+    <string name="main_mod_migration_installed">已迁移到新模组库存</string>
     <string name="main_mod_migration_cancelled">已取消，旧版保留</string>
     <string name="main_mod_migration_retry">重试</string>
     <string name="main_mod_migration_skip_no_id">保留在旧库：没有可确认的创意工坊 ID。</string>
@@ -3208,7 +3208,7 @@
     <string name="settings_mod_migration_rollback_result">已恢复 %1$d 个模组，跳过 %2$d 个无法安全恢复的文件。</string>
     <string name="settings_mod_migration_rollback_empty">没有上一版迁移的模组需要恢复。</string>
     <string name="settings_mod_migration_rollback_busy">请先退出游戏，并等待创意工坊下载或导入结束。</string>
-    <string name="main_mod_migration_confirm">开始迁移</string>
+    <string name="main_mod_migration_confirm">迁移</string>
     <string name="main_mod_migration_running">正在迁移模组库…</string>
     <string name="main_mod_migration_success">已迁移 %1$d 个旧版模组。</string>
     <string name="main_mod_migration_partial">已迁移 %1$d 个模组，另有 %2$d 个文件留在旧库。</string>

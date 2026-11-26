@@ -3164,7 +3164,7 @@
     <string name="main_mod_migration_downloading">正在從 Steam 同步…</string>
     <string name="main_mod_migration_installing">正在驗證與安裝…</string>
     <string name="main_mod_migration_committing">正在取代舊版…</string>
-    <string name="main_mod_migration_installed">已遷移至最新版</string>
+    <string name="main_mod_migration_installed">已遷移至新模組庫存</string>
     <string name="main_mod_migration_cancelled">已取消，舊版保留</string>
     <string name="main_mod_migration_retry">重試</string>
     <string name="main_mod_migration_skip_no_id">保留在舊庫：沒有可確認的工作坊 ID。</string>
@@ -3177,7 +3177,7 @@
     <string name="settings_mod_migration_rollback_result">已復原 %1$d 個模組，略過 %2$d 個無法安全復原的檔案。</string>
     <string name="settings_mod_migration_rollback_empty">沒有上一版遷移的模組需要復原。</string>
     <string name="settings_mod_migration_rollback_busy">請先關閉遊戲，並等待工作坊下載或匯入結束。</string>
-    <string name="main_mod_migration_confirm">開始遷移</string>
+    <string name="main_mod_migration_confirm">遷移</string>
     <string name="main_mod_migration_running">正在遷移模組庫…</string>
     <string name="main_mod_migration_success">已遷移 %1$d 個舊版模組。</string>
     <string name="main_mod_migration_partial">已遷移 %1$d 個模組，另有 %2$d 個檔案留在舊版模組庫。</string>

@@ -3203,7 +3203,7 @@ Patch rule: keep Ori full-resolution glow/bloom rendering, but replace the blur 
     <string name="main_mod_migration_downloading">Syncing from Steam…</string>
     <string name="main_mod_migration_installing">Validating and installing…</string>
     <string name="main_mod_migration_committing">Replacing the old version…</string>
-    <string name="main_mod_migration_installed">Migrated to the latest version</string>
+    <string name="main_mod_migration_installed">Migrated to the new mod library</string>
     <string name="main_mod_migration_cancelled">Cancelled — old copy kept</string>
     <string name="main_mod_migration_retry">Retry</string>
     <string name="main_mod_migration_skip_no_id">Kept in the old library: no verified Workshop ID.</string>

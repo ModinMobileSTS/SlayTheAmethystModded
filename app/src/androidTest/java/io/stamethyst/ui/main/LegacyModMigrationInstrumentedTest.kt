@@ -45,7 +45,7 @@ class LegacyModMigrationInstrumentedTest {
         val description = compose.onNodeWithText(context.getString(R.string.main_mod_migration_description, 5))
         icon.performClick()
         description.assertExists()
-        compose.onNodeWithText(context.getString(R.string.common_content_desc_back)).performClick()
+        compose.onNodeWithContentDescription(context.getString(R.string.common_action_close)).performClick()
         description.assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, submitted) }
         icon.performClick()
@@ -55,7 +55,7 @@ class LegacyModMigrationInstrumentedTest {
         scope.cancel()
     }
 
-    @Test fun migrateAllShowsPathsAndOnlySchedulesEligibleWorkshopItems() {
+    @Test fun migrateAllHidesSkippedItemsExpandsPathsOnClickAndSchedulesEligibleItems() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val eligible = entry(1uL)
@@ -68,11 +68,15 @@ class LegacyModMigrationInstrumentedTest {
                 LegacyModMigrationDialog(onDismiss = {}, queueOverride = queue, entryLoader = { listOf(eligible, local) })
             }
         }
+        compose.onNodeWithText(local.title).assertDoesNotExist()
+        compose.onNodeWithText(eligible.jars.single().absolutePath).assertDoesNotExist()
+        compose.onNodeWithText(eligible.title).performClick()
         compose.onNodeWithText(eligible.jars.single().absolutePath).assertExists()
         compose.onNodeWithText(eligible.destination!!.absolutePath).assertExists()
         compose.runOnIdle { assertEquals(emptyList<WorkshopLegacyMigration.Entry>(), submitted) }
         compose.onNodeWithText(context.getString(R.string.main_mod_migration_all)).performClick()
         compose.runOnIdle { assertEquals(listOf(eligible), submitted) }
+        compose.onNodeWithText(context.getString(R.string.main_mod_migration_installed)).assertExists()
         scope.cancel()
     }
 

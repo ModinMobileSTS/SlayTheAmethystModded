@@ -42,6 +42,8 @@ internal object WorkshopLegacyMigration {
         val destination: File? = null,
         val skip: Skip? = null,
         internal val versions: Map<File, LegacyModLibraryMigration.SourceVersion> = emptyMap(),
+        val previewUrl: String = "",
+        val localPreviewImagePath: String? = null,
     )
 
     fun list(context: Context): List<Entry> = LegacyModLibraryMigration.withStableStorage(context) { entries(context) }
@@ -73,13 +75,37 @@ internal object WorkshopLegacyMigration {
                 hasUnownedTarget(context, key) -> Skip.Conflict
                 else -> null
             }
-            Entry("workshop:${key.appId}:${key.id}", record.title.ifBlank { matched.first().name },
-                matched, key, target, skip, matched.mapNotNull { jar -> versions[jar]?.let { jar to it } }.toMap())
+            Entry(
+                id = "workshop:${key.appId}:${key.id}",
+                title = record.title.ifBlank { matched.first().name },
+                jars = matched,
+                workshop = key,
+                destination = target,
+                skip = skip,
+                versions = matched.mapNotNull { jar -> versions[jar]?.let { jar to it } }.toMap(),
+                previewUrl = record.previewUrl.trim(),
+                localPreviewImagePath = resolveLocalPreviewImagePath(context, record),
+            )
         } + files.filter { it !in counted }.map {
             Entry("file:${it.name}", it.name, listOf(it), skip = if (it in eligible) Skip.NoWorkshopId else Skip.Ineligible)
         }
         // Corrupt indexes may contain duplicate records for one item; still show only one card.
         return result.distinctBy { it.workshop ?: it.id }.sortedWith(compareBy({ it.skip != null }, { it.title }))
+    }
+
+    private fun resolveLocalPreviewImagePath(
+        context: Context,
+        record: WorkshopInstalledModRecord,
+    ): String? {
+        val path = record.localPreviewImagePath.trim()
+        return when {
+            path.isEmpty() -> null
+            File(path).isAbsolute -> path.takeIf { File(it).isFile }
+            else -> RuntimePaths.workshopItemDirs(context, record.appId, record.publishedFileId)
+                .map { File(it, path) }
+                .firstOrNull(File::isFile)
+                ?.absolutePath
+        }
     }
 
     private fun version(file: File): LegacyModLibraryMigration.SourceVersion? {
