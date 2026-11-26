@@ -8,12 +8,15 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.util.UUID
 
 /** Game files keep their original relative paths; only listed JARs are launch candidates. */
 internal object InstalledModPackages {
     private const val CONTENT = "content"
     private const val MANIFEST = "package.json"
+    private const val STEAM_LAYOUT = "steam-layout"
+    private const val STEAM_STAGING = ".steam-staging"
 
     data class WorkshopSource(val appId: UInt, val id: ULong, val title: String, val tags: List<String>, val updatedAt: Long) {
         val texturePack: Boolean get() = tags.any { it.trim().equals("texture pack", ignoreCase = true) }
@@ -29,26 +32,46 @@ internal object InstalledModPackages {
     )
 
     fun begin(context: Context, workshop: WorkshopSource? = null): Staged =
-        begin(RuntimePaths.installedModPackagesDir(context), workshop)
+        begin(
+            root = RuntimePaths.installedModPackagesDir(context),
+            workshop = workshop,
+            steamContentRoot = RuntimePaths.steamWorkshopContentDir(context),
+        )
 
-    internal fun begin(root: File, workshop: WorkshopSource? = null): Staged {
-        val parent = if (workshop == null) File(root, "local") else File(root, "workshop/${workshop.appId}/${workshop.id}")
-        if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) throw IOException("Cannot create $parent")
+    internal fun begin(
+        root: File,
+        workshop: WorkshopSource? = null,
+        steamContentRoot: File = File(root.parentFile ?: root, "steamapps/workshop/content"),
+    ): Staged {
         val id = UUID.randomUUID().toString()
-        val stage = File(parent, ".$id")
+        if (workshop == null) {
+            val parent = File(root, "local")
+            if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) throw IOException("Cannot create $parent")
+            val stage = File(parent, ".$id")
+            if (!stage.mkdir()) throw IOException("Cannot stage $stage")
+            return Staged(stage, File(parent, id), null, steamContent = null)
+        }
+        val stagingParent = File(root, STEAM_STAGING)
+        if (!stagingParent.isDirectory && !stagingParent.mkdirs() && !stagingParent.isDirectory) {
+            throw IOException("Cannot create $stagingParent")
+        }
+        val stage = File(stagingParent, id)
         if (!stage.mkdir()) throw IOException("Cannot stage $stage")
-        return Staged(stage, File(parent, id), workshop)
+        val destination = File(root, "$STEAM_LAYOUT/${workshop.appId}/${workshop.id}")
+        val steamContent = File(steamContentRoot, "${workshop.appId}/${workshop.id}")
+        return Staged(stage, destination, workshop, steamContent = steamContent)
     }
 
     class Staged internal constructor(
         private val stage: File,
         private val destination: File,
         private val workshop: WorkshopSource?,
+        private val steamContent: File?,
     ) : AutoCloseable {
         private val content = File(stage, CONTENT)
         private val jars = linkedSetOf<String>()
         private var hasSidecars = false
-        val finalContent = File(destination, CONTENT)
+        val finalContent: File = steamContent ?: File(destination, CONTENT)
 
         fun copyTree(source: File, include: (String) -> Boolean = { true }) {
             if (!source.isDirectory) throw IOException("Missing source directory: $source")
@@ -88,13 +111,46 @@ internal object InstalledModPackages {
 
         fun publish(): Installed {
             if (!content.isDirectory) throw IOException("Empty mod package")
-            writeManifest(stage, jars.toList(), workshop, hasSidecars)
-            if (!stage.renameTo(destination)) throw IOException("Cannot publish mod package: $destination")
-            return Installed(destination, jars.map { child(finalContent, it) }, workshop, hasSidecars)
+            if (steamContent == null) {
+                writeManifest(stage, jars.toList(), workshop, hasSidecars)
+                if (!stage.renameTo(destination)) throw IOException("Cannot publish mod package: $destination")
+                return Installed(destination, jars.map { child(finalContent, it) }, workshop, hasSidecars)
+            }
+            val stagedRecord = File(stage, "record")
+            if (!stagedRecord.isDirectory && !stagedRecord.mkdirs()) {
+                throw IOException("Cannot stage $stagedRecord")
+            }
+            val entries = collectPayloadEntries(content)
+            writeManifest(stagedRecord, jars.toList(), workshop, hasSidecars, entries)
+            for (parent in listOf(checkNotNull(steamContent.parentFile), checkNotNull(destination.parentFile))) {
+                if (!parent.isDirectory && !parent.mkdirs() && !parent.isDirectory) {
+                    throw IOException("Cannot create $parent")
+                }
+            }
+            val oldContent = File(stage, "old-content")
+            val oldRecord = File(stage, "old-record")
+            val completed = ArrayList<Pair<File, File>>(4)
+            fun move(from: File, to: File) {
+                moveModStoragePath(from, to)
+                completed.add(from to to)
+            }
+            try {
+                if (present(steamContent)) move(steamContent, oldContent)
+                if (present(destination)) move(destination, oldRecord)
+                move(content, steamContent)
+                move(stagedRecord, destination)
+            } catch (error: Throwable) {
+                for ((from, to) in completed.asReversed()) {
+                    runCatching { moveModStoragePath(to, from) }
+                        .onFailure(error::addSuppressed)
+                }
+                throw error
+            }
+            return Installed(destination, jars.map { child(steamContent, it) }, workshop, hasSidecars, steamContent, entries)
         }
 
         override fun close() {
-            stage.deleteRecursively()
+            runCatching { deleteModStorageTree(stage) }
         }
     }
 
@@ -103,7 +159,7 @@ internal object InstalledModPackages {
 
     private fun listSteamLayouts(context: Context): List<Installed> {
         val content = RuntimePaths.steamWorkshopContentDir(context)
-        val records = File(RuntimePaths.installedModPackagesDir(context), "steam-layout")
+        val records = File(RuntimePaths.installedModPackagesDir(context), STEAM_LAYOUT)
         return records.listFiles().orEmpty().filter { it.name.toUIntOrNull() != null && it.isDirectory }
             .flatMap { app ->
                 app.listFiles().orEmpty().filter { it.name.toULongOrNull() != null && it.isDirectory }
@@ -112,8 +168,8 @@ internal object InstalledModPackages {
     }
 
     internal fun steamLayout(context: Context, appId: UInt, id: ULong): Installed? {
-        val record = File(RuntimePaths.installedModPackagesDir(context), "steam-layout/$appId/$id")
-        if (!Files.isDirectory(record.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null
+        val record = File(RuntimePaths.installedModPackagesDir(context), "$STEAM_LAYOUT/$appId/$id")
+        if (!Files.isDirectory(record.toPath(), NOFOLLOW_LINKS)) return null
         val content = File(RuntimePaths.steamWorkshopContentDir(context), "$appId/$id")
         return read(record, content)?.takeIf { it.workshop?.let { source -> source.appId == appId && source.id == id } == true }
     }
@@ -139,11 +195,20 @@ internal object InstalledModPackages {
         return list(context).firstOrNull { jar.absoluteFile in it.jars }
     }
 
+    fun deletePackage(pkg: Installed): Boolean {
+        if (pkg.content.parentFile != pkg.directory && present(pkg.content)) {
+            runCatching { deleteModStorageTree(pkg.content) }.onFailure { return false }
+        }
+        if (present(pkg.directory)) {
+            runCatching { deleteModStorageTree(pkg.directory) }.onFailure { return false }
+        }
+        return true
+    }
+
     fun deleteJarOrPackage(context: Context, jar: File): Boolean {
         val pkg = owning(context, jar) ?: return jar.delete()
         if (pkg.jars.size == 1) {
-            if (pkg.content.parentFile != pkg.directory && !pkg.content.deleteRecursively()) return false
-            return pkg.directory.deleteRecursively()
+            return deletePackage(pkg)
         }
         // The original path may still be useful to the remaining modules in the same package.
         // Remove it from the launch index, not from the published payload.
@@ -153,17 +218,42 @@ internal object InstalledModPackages {
     }
 
     fun renameJar(pkg: Installed, source: File, target: File) {
+        val oldRelative = source.relativeTo(pkg.content).invariantSeparatorsPath
+        val newRelative = target.relativeTo(pkg.content).invariantSeparatorsPath
+        val updatedEntries = pkg.payloadEntries?.let { entries ->
+            (entries - oldRelative) + newRelative
+        }
         writeManifest(pkg.directory, pkg.jars.map {
             (if (it == source) target else it).relativeTo(pkg.content).invariantSeparatorsPath
-        }, pkg.workshop, pkg.hasSidecars)
+        }, pkg.workshop, pkg.hasSidecars, updatedEntries)
     }
 
     fun deleteWorkshop(context: Context, appId: UInt, id: ULong, keepContent: File? = null) {
+        val keep = keepContent?.absoluteFile
         val parent = File(RuntimePaths.installedModPackagesDir(context), "workshop/$appId/$id")
         parent.listFiles().orEmpty().filter {
-            !it.name.startsWith(".") && it.absoluteFile != keepContent?.parentFile?.absoluteFile &&
+            !it.name.startsWith(".") && it.absoluteFile != keep?.parentFile?.absoluteFile &&
                 !Files.isSymbolicLink(it.toPath()) && read(it)?.jars?.isEmpty() == true
-        }.forEach { it.deleteRecursively() }
+        }.forEach { deleteModStorageTree(it) }
+        val steamPkg = steamLayout(context, appId, id)
+        if (steamPkg != null && steamPkg.jars.isEmpty() && steamPkg.content.absoluteFile != keep) {
+            deletePackage(steamPkg)
+        }
+    }
+
+    private fun collectPayloadEntries(root: File): Set<String> {
+        if (!Files.isDirectory(root.toPath(), NOFOLLOW_LINKS)) throw IOException("Missing mod package content: $root")
+        val rootPath = root.toPath()
+        val entries = mutableSetOf<String>()
+        Files.walk(rootPath).use { stream ->
+            stream.filter { it != rootPath }.forEach { path ->
+                val relative = rootPath.relativize(path).toFile().invariantSeparatorsPath
+                if (Files.isDirectory(path, NOFOLLOW_LINKS)) entries.add("$relative/")
+                else if (Files.isRegularFile(path, NOFOLLOW_LINKS)) entries.add(relative)
+                else throw IOException("Unsupported mod package entry: $relative")
+            }
+        }
+        return entries
     }
 
     private fun read(directory: File, content: File = File(directory, CONTENT)): Installed? = runCatching {

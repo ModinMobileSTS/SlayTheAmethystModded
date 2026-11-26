@@ -242,12 +242,50 @@ object ModManager {
         }
 
         val rawSelection = readEnabledOptionalModKeysSafely(context)
+        val rawPriorities = readOptionalModPriorityMapSafely(context)
+        val successor = excludedAbsolutePath.takeIf { it.isNotEmpty() && File(it).isFile }?.let {
+            resolveOptionalStorageKey(File(it))
+        }
+        val replacedMissingKeys = LinkedHashSet<String>()
+        if (restrictToPaths != null && successor != null) {
+            val normalizePath = RuntimePaths.legacyStsPathNormalizer(context)
+            restrictToPaths.forEach { rawPath ->
+                val normalizedOld = normalizePath(rawPath)?.trim().orEmpty().ifEmpty { rawPath.trim() }
+                if (normalizedOld.isNotEmpty() && normalizedOld != successor && !File(normalizedOld).exists()) {
+                    replacedMissingKeys.add(normalizedOld)
+                    ModSelectionReplacementStore(context).record(normalizedOld, successor)
+                }
+            }
+        }
         val optionalModFiles = findOptionalModFiles(context)
         val normalizedSelection = normalizeEnabledOptionalSelection(context, rawSelection, optionalModFiles)
-        val priorities = normalizeOptionalModPrioritySelection(context, readOptionalModPriorityMapSafely(context), optionalModFiles)
+        val priorities = normalizeOptionalModPrioritySelection(context, rawPriorities, optionalModFiles)
         var priorityChanged = false
         var selectionChanged = rawSelection != normalizedSelection
         var deletedAny = false
+
+        if (replacedMissingKeys.isNotEmpty() && successor != null) {
+            val normalizePath = RuntimePaths.legacyStsPathNormalizer(context)
+            val normalizedRawPriorities = LinkedHashMap<String, Int>()
+            rawPriorities.forEach { (rawKey, priority) ->
+                val trimmed = rawKey.trim()
+                val key = if (looksLikePathToken(trimmed)) normalizePath(trimmed).orEmpty() else trimmed
+                if (key.isNotEmpty()) {
+                    normalizedRawPriorities[key] = priority
+                }
+            }
+            replacedMissingKeys.forEach { oldKey ->
+                normalizedRawPriorities[oldKey]?.let { previous ->
+                    if (priorities.putIfAbsent(successor, previous) == null) {
+                        priorityChanged = true
+                    }
+                }
+                OptionalModMetadataIndex.invalidate(context, File(oldKey))
+                runCatching {
+                    ImportedModPatchRegistry.remove(context, oldKey)
+                }
+            }
+        }
 
         listJarFilesInOptionalModLibrary(context).forEach { file ->
             if (restrictToPaths != null && file.absolutePath !in restrictToPaths) return@forEach
@@ -263,9 +301,6 @@ object ModManager {
             val storageKey = resolveOptionalStorageKey(file)
             // Publish the handoff before deletion so a concurrent launcher scan cannot prune
             // the old selection in the gap. Live keys always take precedence over aliases.
-            val successor = excludedAbsolutePath.takeIf { it.isNotEmpty() && File(it).isFile }?.let {
-                resolveOptionalStorageKey(File(it))
-            }
             successor?.let { ModSelectionReplacementStore(context).record(storageKey, it) }
             if (!InstalledModPackages.deleteJarOrPackage(context, file)) {
                 throw IOException("Failed to delete mod file: ${file.absolutePath}")
@@ -273,8 +308,8 @@ object ModManager {
             if (normalizedSelection.remove(storageKey)) {
                 // Imports commit to a new, unique path before removing the old jar. Carry the
                 // selection to that replacement instead of silently disabling an updated mod.
-                excludedAbsolutePath.takeIf { it.isNotEmpty() && File(it).isFile }?.let {
-                    normalizedSelection.add(resolveOptionalStorageKey(File(it)))
+                successor?.let {
+                    normalizedSelection.add(it)
                 }
                 selectionChanged = true
             }

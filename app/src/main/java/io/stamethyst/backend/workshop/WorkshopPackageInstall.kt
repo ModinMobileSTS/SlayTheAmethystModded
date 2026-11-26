@@ -1,7 +1,10 @@
 package io.stamethyst.backend.workshop
 
 import android.content.Context
+import io.stamethyst.backend.mods.ImportedModPatchRegistry
 import io.stamethyst.backend.mods.InstalledModPackages
+import io.stamethyst.backend.mods.LegacyModLibraryMigration
+import io.stamethyst.backend.mods.OptionalModMetadataIndex
 import io.stamethyst.config.RuntimePaths
 import org.json.JSONObject
 import java.io.File
@@ -47,13 +50,15 @@ internal object WorkshopPackageInstall {
         val pack = if (source.texturePack) source else source.copy(tags = source.tags + "texture pack")
         return InstalledModPackages.begin(context, pack).use { stage ->
             stage.copyTree(directory, ::payloadPath)
-            val installed = stage.publish()
-            try {
-                TextureReplacerWorkshopInstaller.enableNewPack(context, source.id, source.title)
-                installed.content
-            } catch (error: Throwable) {
-                installed.directory.deleteRecursively()
-                throw error
+            LegacyModLibraryMigration.withStableStorage(context) {
+                val installed = stage.publish()
+                try {
+                    TextureReplacerWorkshopInstaller.enableNewPack(context, source.id, source.title)
+                    installed.content
+                } catch (error: Throwable) {
+                    InstalledModPackages.deletePackage(installed)
+                    throw error
+                }
             }
         }
     }
@@ -65,7 +70,14 @@ internal object WorkshopPackageInstall {
     }
 
     fun retirePreviousJarVersion(context: Context, old: WorkshopInstalledModRecord?, keepPaths: List<String>) {
-        old?.allLocalJarPaths().orEmpty().filter { it !in keepPaths && File(it).isAbsolute && File(it).isFile }
-            .forEach { io.stamethyst.backend.mods.ModManager.deleteOptionalModByStoragePath(context, it) }
+        old?.allLocalJarPaths().orEmpty().filter { it !in keepPaths && File(it).isAbsolute }.forEach { path ->
+            val file = File(path)
+            if (file.isFile) {
+                io.stamethyst.backend.mods.ModManager.deleteOptionalModByStoragePath(context, path)
+            } else {
+                OptionalModMetadataIndex.invalidate(context, file)
+                runCatching { ImportedModPatchRegistry.remove(context, path) }
+            }
+        }
     }
 }

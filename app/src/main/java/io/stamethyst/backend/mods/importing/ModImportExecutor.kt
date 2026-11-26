@@ -27,6 +27,7 @@ import io.stamethyst.backend.mods.importing.patches.texture.AtlasFilterPatchModu
 import io.stamethyst.backend.mods.importing.patches.texture.AtlasOfflineDownscalePatchModule
 import io.stamethyst.backend.workshop.WorkshopMetadataStore
 import io.stamethyst.backend.workshop.WorkshopPackageInstall
+import io.stamethyst.ui.main.FavoriteModStore
 import io.stamethyst.ui.main.MainFolderAssignmentHandoffStore
 import io.stamethyst.ui.main.MainFolderStateStore
 import io.stamethyst.ui.main.ModAliasStore
@@ -434,6 +435,10 @@ internal object ModImportExecutor {
                     newLocalJarPath = targetPath,
                 )
                 if (reuse.sourceStoragePaths.isNotEmpty()) {
+                    val replacedPaths = reuse.sourceStoragePaths.toSet()
+                    FavoriteModStore.rebindStoragePaths(context) { existing ->
+                        if (existing in replacedPaths) targetPath else existing
+                    }
                     val updatedAliases = reuse.sourceStoragePaths.associateWith { "" } + (targetPath to remainingAlias)
                     ModAliasStore.setAliases(context, updatedAliases)
                 }

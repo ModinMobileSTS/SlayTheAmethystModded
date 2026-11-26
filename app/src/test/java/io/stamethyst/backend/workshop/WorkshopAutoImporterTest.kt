@@ -139,6 +139,12 @@ class WorkshopAutoImporterTest {
             assertEquals(100, autoImportProgress.last().percent)
             assertTrue(autoImportProgress.any { it.totalSteps > 0 && it.currentStep < it.totalSteps })
             assertTrue(File(imported.storagePath).isFile)
+            val expectedWorkshopDir = File(
+                RuntimePaths.steamWorkshopContentDir(roots.context),
+                "${details.summary.appId}/${details.summary.publishedFileId}"
+            )
+            assertEquals(expectedWorkshopDir, File(imported.storagePath).parentFile)
+            assertFalse(File(expectedWorkshopDir, "package.json").exists())
             val patchInfo = ImportedModPatchRegistry.readAll(roots.context)[imported.storagePath]
             assertNotNull(patchInfo)
             assertEquals(1, patchInfo?.patchedAtlasEntries)
@@ -192,7 +198,141 @@ class WorkshopAutoImporterTest {
         val imported = result as WorkshopAutoImportResult.Imported
         assertEquals(listOf("First Mod", "Second Mod"), imported.modNames)
         assertEquals(2, imported.storagePaths.size)
+        val expectedWorkshopDir = File(
+            RuntimePaths.steamWorkshopContentDir(roots.context),
+            "${details.summary.appId}/${details.summary.publishedFileId}"
+        )
+        assertEquals(
+            listOf(File(expectedWorkshopDir, "First.jar").absolutePath, File(expectedWorkshopDir, "Second.jar").absolutePath),
+            imported.storagePaths
+        )
         imported.storagePaths.forEach { path -> assertTrue(File(path).isFile) }
+        assertFalse(File(expectedWorkshopDir, "package.json").exists())
+    }
+
+    @Test
+    fun updatingWorkshopItemWithRenamedJarPreservesStateInSteamLayout() {
+        val roots = TestRoots.create("workshop-steam-layout-update")
+        val context = roots.context
+        val appId = 646570u
+        val itemId = 334455uL
+        val detailsV1 = WorkshopItemDetails(
+            summary = WorkshopItemSummary(
+                publishedFileId = itemId,
+                appId = appId,
+                title = "Sample Workshop Mod",
+                previewUrl = "",
+                description = "",
+                updatedAtMillis = 1_000_000L,
+            )
+        )
+        val downloadDir = RuntimePaths.workshopItemDir(context, appId, itemId).apply { mkdirs() }
+        val oldDownloadJar = File(downloadDir, "OldName.jar")
+        writeSimpleModJar(oldDownloadJar, modId = "samplemod", name = "Sample Mod")
+        File(downloadDir, "sidecars/v1.txt").apply {
+            parentFile!!.mkdirs()
+            writeText("v1")
+        }
+
+        val firstImport = WorkshopAutoImporter.importDownloadedJar(context, detailsV1, oldDownloadJar)
+            as WorkshopAutoImportResult.Imported
+        val expectedDir = File(RuntimePaths.steamWorkshopContentDir(context), "$appId/$itemId")
+        val oldInstalledPath = File(expectedDir, "OldName.jar").absolutePath
+        assertEquals(oldInstalledPath, firstImport.storagePath)
+        assertEquals("v1", File(expectedDir, "sidecars/v1.txt").readText())
+
+        io.stamethyst.backend.mods.ModManager.replaceEnabledOptionalModIds(context, listOf(oldInstalledPath))
+        io.stamethyst.backend.mods.ModManager.setOptionalModPriority(context, oldInstalledPath, 6)
+        io.stamethyst.ui.main.FavoriteModStore.setFavorite(context, oldInstalledPath, true)
+        io.stamethyst.ui.main.ModAliasStore.setAlias(context, oldInstalledPath, "My Sample Alias")
+        WorkshopMetadataStore(context).upsert(
+            WorkshopInstalledModRecord(
+                appId = appId,
+                publishedFileId = itemId,
+                title = detailsV1.summary.title,
+                previewUrl = "",
+                description = "",
+                versionText = "1",
+                updatedAtMillis = detailsV1.summary.updatedAtMillis,
+                installedAtMillis = 1_000L,
+                localJarPath = oldInstalledPath,
+                localJarPaths = listOf(oldInstalledPath),
+            )
+        )
+
+        downloadDir.deleteRecursively()
+        downloadDir.mkdirs()
+        val newDownloadJar = File(downloadDir, "NewName.jar")
+        writeSimpleModJar(newDownloadJar, modId = "samplemod", name = "Sample Mod")
+        File(downloadDir, "sidecars/v2.txt").apply {
+            parentFile!!.mkdirs()
+            writeText("v2")
+        }
+        val detailsV2 = detailsV1.copy(summary = detailsV1.summary.copy(updatedAtMillis = 2_000_000L))
+
+        val secondImport = WorkshopAutoImporter.importDownloadedJar(context, detailsV2, newDownloadJar)
+            as WorkshopAutoImportResult.Imported
+        val newInstalledPath = File(expectedDir, "NewName.jar").absolutePath
+        assertEquals(newInstalledPath, secondImport.storagePath)
+        assertFalse(File(expectedDir, "OldName.jar").exists())
+        assertFalse(File(expectedDir, "sidecars/v1.txt").exists())
+        assertEquals("v2", File(expectedDir, "sidecars/v2.txt").readText())
+        assertFalse(File(expectedDir, "package.json").exists())
+
+        val mod = io.stamethyst.backend.mods.ModManager.listInstalledMods(context)
+            .single { it.jarFile.absolutePath == newInstalledPath }
+        assertTrue(mod.enabled)
+        assertEquals(6, mod.explicitPriority)
+        assertTrue(newInstalledPath in io.stamethyst.ui.main.FavoriteModStore.loadFavoriteKeys(context))
+        assertFalse(oldInstalledPath in io.stamethyst.ui.main.FavoriteModStore.loadFavoriteKeys(context))
+        assertEquals(newInstalledPath, io.stamethyst.backend.mods.ModSelectionReplacementStore(context).load()[oldInstalledPath])
+    }
+
+    @Test
+    fun texturePackInstallsUpdatesAndDeletesUnderSteamWorkshopLayout() {
+        val roots = TestRoots.create("workshop-steam-layout-texture-pack")
+        val context = roots.context
+        val appId = 646570u
+        val itemId = 778899uL
+        val details = WorkshopItemDetails(
+            summary = WorkshopItemSummary(
+                publishedFileId = itemId,
+                appId = appId,
+                title = "Sample Texture Pack",
+                previewUrl = "",
+                description = "Texture Replacer pack",
+                updatedAtMillis = 1_000_000L,
+            ),
+            jsonMetadata = """{"response":{"publishedfiledetails":[{"publishedfileid":"$itemId","tags":[{"tag":"Texture Pack"}]}]}}""",
+        )
+        val source = RuntimePaths.workshopItemDir(context, appId, itemId).apply { mkdirs() }
+        File(source, "images/card.png").apply {
+            parentFile!!.mkdirs()
+            writeText("png-v1")
+        }
+
+        val installedDir = WorkshopPackageInstall.installTexturePack(context, details, source)
+        val expectedDir = File(RuntimePaths.steamWorkshopContentDir(context), "$appId/$itemId")
+        assertEquals(expectedDir, installedDir)
+        assertEquals("png-v1", File(expectedDir, "images/card.png").readText())
+        assertFalse(File(expectedDir, "package.json").exists())
+        assertNotNull(io.stamethyst.backend.mods.InstalledModPackages.steamLayout(context, appId, itemId))
+
+        // Update replaces in-place and finishTexturePackUpdate preserves the new Steam content tree.
+        File(source, "images/card.png").writeText("png-v2")
+        val updatedDir = WorkshopPackageInstall.installTexturePack(
+            context,
+            details.copy(summary = details.summary.copy(updatedAtMillis = 2_000_000L)),
+            source,
+        )
+        WorkshopPackageInstall.finishTexturePackUpdate(context, details, updatedDir)
+        assertEquals(expectedDir, updatedDir)
+        assertEquals("png-v2", File(expectedDir, "images/card.png").readText())
+
+        // deleteWorkshop removes both the Steam content tree and the external steam-layout index.
+        io.stamethyst.backend.mods.InstalledModPackages.deleteWorkshop(context, appId, itemId)
+        assertFalse(expectedDir.exists())
+        assertEquals(null, io.stamethyst.backend.mods.InstalledModPackages.steamLayout(context, appId, itemId))
     }
 
     @Test
