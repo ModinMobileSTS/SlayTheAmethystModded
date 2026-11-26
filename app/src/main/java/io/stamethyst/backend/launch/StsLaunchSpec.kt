@@ -148,9 +148,13 @@ object StsLaunchSpec {
         mtsLaunchModIdsOverride: List<String>? = null
     ): List<String> {
         val stsRoot = RuntimePaths.stsRoot(context)
+        val gameDir = RuntimePaths.gameDir(context)
         val stsHome = RuntimePaths.stsHome(context)
         val ramSaverEnabled = isMtsLaunchMode(launchMode) && ModManager.isRamSaverEnabled(context)
         val easyTierSnapshot = EasyTierSessionController.currentSnapshot(context)
+        if (!gameDir.exists()) {
+            gameDir.mkdirs()
+        }
         if (!stsHome.exists()) {
             stsHome.mkdirs()
         }
@@ -236,6 +240,7 @@ object StsLaunchSpec {
             args.add("-Damethyst.gdx.frame_ring=true")
             val budgetMs = (1000f / effectiveTargetFps.coerceAtLeast(1f)).roundToInt()
             args.add("-Damethyst.gdx.frame_ring.budget_ms=$budgetMs")
+            args.add("-Damethyst.frame_probe.output_dir=${stsRoot.absolutePath}")
         }
         if (compilationTraceFlag.isFile) {
             args.add("-XX:+UnlockDiagnosticVMOptions")
@@ -273,7 +278,7 @@ object StsLaunchSpec {
                 )
         )
         args.add("-Duser.home=${stsHome.absolutePath}")
-        args.add("-Duser.dir=${stsRoot.absolutePath}")
+        args.add("-Duser.dir=${gameDir.absolutePath}")
         args.add("-Damethyst.expected_exit_marker=${RuntimePaths.expectedGameExitMarker(context).absolutePath}")
         args.add("-Damethyst.in_game_keyboard_request=${RuntimePaths.inGameKeyboardRequestFile(context).absolutePath}")
         args.add(

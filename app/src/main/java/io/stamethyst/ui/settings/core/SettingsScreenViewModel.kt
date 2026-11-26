@@ -1686,7 +1686,7 @@ class SettingsScreenViewModel : ViewModel() {
             SteamSavesResult(
                 mode = mode,
                 blacklist = blacklist,
-                candidates = SteamCloudSyncBlacklist.listSelectableLocalRelativePaths(RuntimePaths.stsRoot(host), blacklist),
+                candidates = SteamCloudSyncBlacklist.listSelectableLocalRelativePaths(RuntimePaths.gameDir(host), blacklist),
                 statusText = buildSteamCloudStatusText(host, read.snapshot, manifest, baseline),
                 manifestSummary = buildSteamCloudManifestSummary(host, manifest),
                 manifestAvailable = manifest != null,
@@ -4975,7 +4975,7 @@ class SettingsScreenViewModel : ViewModel() {
                     val targetRoot = if (
                         LauncherPreferences.readSteamCloudSaveMode(host) == targetMode
                     ) {
-                        RuntimePaths.stsRoot(host)
+                        RuntimePaths.gameDir(host)
                     } else {
                         SteamCloudSaveProfileManager.profileRoot(host, targetMode)
                     }
@@ -4991,7 +4991,7 @@ class SettingsScreenViewModel : ViewModel() {
                         }
                         SettingsFileService.importSaveArchive(host, uri, targetRoot, candidatePrefix, selectedPaths)
                     }
-                    if (targetRoot.canonicalFile == RuntimePaths.stsRoot(host).canonicalFile) {
+                    if (targetRoot.canonicalFile == RuntimePaths.gameDir(host).canonicalFile) {
                         SteamCloudLiveSaveLease.runMutation(host, applyConfirmed)
                     } else applyConfirmed()
                 }
@@ -5031,7 +5031,7 @@ class SettingsScreenViewModel : ViewModel() {
             try {
                 SettingsFileService.copyUriToFile(host, uri, archive)
                 val state = SteamCloudOperationMutex.runExclusive(host) {
-                    val root = if (LauncherPreferences.readSteamCloudSaveMode(host) == mode) RuntimePaths.stsRoot(host)
+                    val root = if (LauncherPreferences.readSteamCloudSaveMode(host) == mode) RuntimePaths.gameDir(host)
                         else SteamCloudSaveProfileManager.profileRoot(host, mode)
                     val candidates = io.stamethyst.ui.settings.files.SaveArchiveResolver.inspect(archive)
                     if (candidates.isEmpty()) throw java.io.IOException("No importable saves, preferences or runs")

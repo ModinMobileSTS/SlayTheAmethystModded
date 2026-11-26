@@ -25,7 +25,7 @@ object AutoplayConfigFile {
         mode: AutoplayMode = AutoplayMode.DEFAULT,
         singleRoomSpecPath: String = ""
     ) {
-        syncForLaunch(RuntimePaths.stsRoot(context), enabled, saveMode, mode, singleRoomSpecPath)
+        syncForLaunch(RuntimePaths.gameDir(context), enabled, saveMode, mode, singleRoomSpecPath)
     }
 
     @JvmStatic

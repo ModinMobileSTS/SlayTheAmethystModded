@@ -47,7 +47,7 @@ internal object SteamCloudSyncRepository {
         mode: SteamCloudSyncMode = SteamCloudSyncMode.MERGE, expectedPlan: SteamCloudUploadPlan? = null,
         progressCallback: ((SteamCloudSyncProgress) -> Unit)? = null,
         shouldContinue: () -> Boolean = { true }, saveModeAfterPull: SteamCloudSaveMode? = null,
-        sourceRoot: File = RuntimePaths.stsRoot(host),
+        sourceRoot: File = RuntimePaths.gameDir(host),
         expectedCloudAccount: String? = null,
         expectedReturnScope: String? = null,
         trace: SteamCloudSyncTrace = SteamCloudSyncTrace(),
@@ -57,8 +57,8 @@ internal object SteamCloudSyncRepository {
                 throw CancellationException("Independent saves are not automatically synchronized")
             val auth = authMaterial
                 ?: throw SteamCloudCredentialsMissingException(host.getString(io.stamethyst.R.string.settings_steam_cloud_credentials_missing))
-            require(sourceRoot.canonicalFile == RuntimePaths.stsRoot(host).canonicalFile || mode == SteamCloudSyncMode.LOCAL_WINS)
-            val installSource = sourceRoot.canonicalFile != RuntimePaths.stsRoot(host).canonicalFile
+            require(sourceRoot.canonicalFile == RuntimePaths.gameDir(host).canonicalFile || mode == SteamCloudSyncMode.LOCAL_WINS)
+            val installSource = sourceRoot.canonicalFile != RuntimePaths.gameDir(host).canonicalFile
             trace.phase(SteamCloudSyncTrace.Phase.FREEZE)
             withFrozen(host, shouldContinue, sourceRoot, beforeCopy = {
                 if (expectedCloudAccount != null) {
@@ -146,7 +146,7 @@ internal object SteamCloudSyncRepository {
     }
 
     fun overwriteRemoteWithLocal(host: Context, authMaterial: SteamCloudAuthStore.SavedAuthMaterial,
-        sourceRoot: File = RuntimePaths.stsRoot(host),
+        sourceRoot: File = RuntimePaths.gameDir(host),
         progressCallback: ((SteamCloudSyncProgress) -> Unit)? = null, shouldContinue: () -> Boolean = { true }): SteamCloudPushResult =
         pushResult(host, synchronize(host, authMaterial, SteamCloudSyncMode.LOCAL_WINS,
             progressCallback = progressCallback, shouldContinue = shouldContinue, sourceRoot = sourceRoot))
@@ -189,7 +189,7 @@ internal object SteamCloudSyncRepository {
         }
 
     private fun <T> withFrozen(host: Context, shouldContinue: () -> Boolean,
-        sourceRoot: File = RuntimePaths.stsRoot(host), beforeCopy: () -> Unit = {}, block: (File) -> T): T {
+        sourceRoot: File = RuntimePaths.gameDir(host), beforeCopy: () -> Unit = {}, block: (File) -> T): T {
         SteamCloudSyncPolicy.requireSyncEnabled(host)
         val frozen = File(SteamCloudManifestStore.outputDir(host), "frozen-v2/${UUID.randomUUID()}")
         check(frozen.mkdirs())
@@ -210,7 +210,7 @@ internal object SteamCloudSyncRepository {
         progress: ((SteamCloudSyncProgress) -> Unit)? = null,
         blacklist: Set<String> = LauncherConfig.readSteamCloudSyncBlacklistPaths(host),
         trace: SteamCloudSyncTrace? = null) = SteamCloudSyncEngine(
-        RuntimePaths.storageRoot(host), RuntimePaths.stsRoot(host), SteamCloudManifestStore.outputDir(host), transport,
+        RuntimePaths.storageRoot(host), RuntimePaths.gameDir(host), SteamCloudManifestStore.outputDir(host), transport,
         SteamCloudRemoteCommitStore(SteamCloudManifestStore.outputDir(host), steamId), blacklist,
         { shouldContinue() && !LauncherConfig.isSteamCloudSyncDisabled(host) }, { progress?.invoke(it) },
         { apply -> SteamCloudLiveSaveLease.runMutation(host) { apply() } },

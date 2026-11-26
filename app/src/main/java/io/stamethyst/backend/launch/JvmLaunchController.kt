@@ -362,7 +362,11 @@ class JvmLaunchController(
                     JREUtils.initializeHooks()
                 }
                 measureStartupStep("chdir_sts_root") {
-                    JREUtils.chdir(RuntimePaths.stsRoot(context).absolutePath)
+                    val gameDir = RuntimePaths.gameDir(context)
+                    if (!gameDir.exists()) {
+                        gameDir.mkdirs()
+                    }
+                    JREUtils.chdir(gameDir.absolutePath)
                 }
 
                 // ModTheSpire can load Settings before LWJGL enters its main loop. Rewrite the

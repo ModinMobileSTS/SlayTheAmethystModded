@@ -15,6 +15,7 @@ import io.stamethyst.backend.steamcloud.SteamCloudSyncRepository;
 import io.stamethyst.config.CloudControlConfig;
 import io.stamethyst.config.LauncherIconController;
 import io.stamethyst.config.LauncherThemeController;
+import io.stamethyst.config.SteamGameDirMigration;
 import net.kdt.pojavlaunch.MainActivity;
 
 public class StsApplication extends Application {
@@ -42,6 +43,11 @@ public class StsApplication extends Application {
                 // A running game or damaged journal must not make the launcher crash-loop.
                 // Game launch and subsequent cloud operations retry recovery and fail closed.
                 android.util.Log.w("SteamCloudRecovery", "Local save recovery deferred", error);
+            }
+            try {
+                SteamGameDirMigration.migrateIfNeeded(getApplicationContext());
+            } catch (Exception error) {
+                android.util.Log.w("SteamGameDirMigration", "Game directory alignment deferred", error);
             }
             SteamCloudLegacySensitiveDataCleanup.clear(getApplicationContext());
             LauncherIconController.applySavedIconMode(getApplicationContext());

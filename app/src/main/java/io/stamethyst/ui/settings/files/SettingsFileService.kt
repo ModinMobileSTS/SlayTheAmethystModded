@@ -138,12 +138,21 @@ internal object SettingsFileService {
         uri: Uri,
         sourceMode: SteamCloudSaveMode = LauncherPreferences.readSteamCloudSaveMode(host),
     ): Int {
-        val stsRoot = if (LauncherPreferences.readSteamCloudSaveMode(host) == sourceMode) {
-            RuntimePaths.stsRoot(host)
+        val isLiveSource = LauncherPreferences.readSteamCloudSaveMode(host) == sourceMode
+        val saveRoot = if (isLiveSource) {
+            RuntimePaths.gameDir(host)
         } else {
             SteamCloudSaveProfileManager.profileRoot(host, sourceMode)
         }
-        val sourceRoots = SaveArchiveLayout.existingSourceDirectories(stsRoot)
+        val sourceRoots = buildList {
+            addAll(SaveArchiveLayout.existingSourceDirectories(saveRoot))
+            if (isLiveSource) {
+                val stsHome = RuntimePaths.stsHome(host)
+                if (stsHome.isDirectory && none { it.name.equals(stsHome.name, ignoreCase = true) }) {
+                    add(stsHome)
+                }
+            }
+        }
         host.contentResolver.openOutputStream(uri).use { output ->
             if (output == null) {
                 throw IOException("Unable to open destination file")
@@ -154,7 +163,7 @@ internal object SettingsFileService {
                     val entry = ZipEntry("sts/README.txt")
                     zipOutput.putNextEntry(entry)
                     val message = "No save files found yet.\n" +
-                        "Expected folders under: ${stsRoot.absolutePath}\n" +
+                        "Expected folders under: ${saveRoot.absolutePath}\n" +
                         "Folders: ${SaveArchiveLayout.supportedDirectoryDisplayText()}\n"
                     zipOutput.write(message.toByteArray(StandardCharsets.UTF_8))
                     zipOutput.closeEntry()
@@ -530,7 +539,7 @@ internal object SettingsFileService {
     fun importSaveArchive(
         host: Activity,
         uri: Uri,
-        targetRoot: File = RuntimePaths.stsRoot(host),
+        targetRoot: File = RuntimePaths.gameDir(host),
         candidatePrefix: String? = null,
         selectedPaths: Set<String>? = null,
     ): SaveImportResult {
@@ -584,7 +593,7 @@ internal object SettingsFileService {
                                 targetPath = File(targetRoot, entry.target),
                             )
                         })
-                        if (targetRoot.canonicalFile != RuntimePaths.stsRoot(host).canonicalFile) {
+                        if (targetRoot.canonicalFile != RuntimePaths.gameDir(host).canonicalFile) {
                             val marker = File(stagingRoot, ".initialized")
                             SteamCloudAtomicFileStore.writeTextWithoutBackup(marker, "import-v2\n")
                             add(SteamCloudPathReplacement(marker, File(targetRoot, ".initialized")))
@@ -594,7 +603,7 @@ internal object SettingsFileService {
                 SaveImportResult(importedFiles = candidate.entries.size, backupLabel = backupLabel)
             }
 
-            return if (targetRoot.canonicalFile == RuntimePaths.stsRoot(host).canonicalFile) {
+            return if (targetRoot.canonicalFile == RuntimePaths.gameDir(host).canonicalFile) {
                 SteamCloudLiveSaveLease.runMutation(host, applyImport)
             } else {
                 applyImport()

@@ -29,16 +29,19 @@ object LegacyStsStorageMigration {
     @Throws(IOException::class)
     fun migrateIfNeeded(context: Context): Result? {
         if (!RuntimePaths.usesExternalStsStorage(context)) {
+            SteamGameDirMigration.migrateIfNeeded(context)
             return null
         }
 
         val sourceRoot = RuntimePaths.legacyInternalStsRoot(context)
         val targetRoot = RuntimePaths.stsRoot(context)
         if (sourceRoot.absolutePath == targetRoot.absolutePath) {
+            SteamGameDirMigration.migrateIfNeeded(context)
             return null
         }
         if (!sourceRoot.exists()) {
             WorkshopMetadataStore(context).rewriteAbsolutePaths(sourceRoot, targetRoot)
+            SteamGameDirMigration.migrateIfNeeded(context)
             return null
         }
         if (sourceRoot.isFile) {
@@ -52,10 +55,12 @@ object LegacyStsStorageMigration {
         if (scannedFileCount <= 0) {
             sourceRoot.deleteRecursively()
             markCompleted(context, targetRoot)
+            SteamGameDirMigration.migrateIfNeeded(context)
             return null
         }
 
         if (isCompletedForTarget(context, targetRoot) && countFiles(targetRoot) > 0) {
+            SteamGameDirMigration.migrateIfNeeded(context)
             return null
         }
 
@@ -64,6 +69,7 @@ object LegacyStsStorageMigration {
         mergeDirectories(sourceRoot, targetRoot, stats)
         deleteRecursivelyBestEffort(sourceRoot)
         markCompleted(context, targetRoot)
+        SteamGameDirMigration.migrateIfNeeded(context)
 
         return Result(
             scannedFileCount = scannedFileCount,

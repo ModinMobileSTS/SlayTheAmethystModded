@@ -1,7 +1,8 @@
 # 模组包安装与旧版兼容
 
-- 创意工坊和本地导入的新安装写入 `sts/mod_packages`。创意工坊按应用 ID 和条目 ID 隔离；包内文件名、层级、大小写保持原样。可加载 JAR 仍走现有导入修补流程。包含可识别 MTS JAR 的本地 ZIP 可以连同旁置文件导入；不自动探测 ZIP 以外的本地归档格式。
-- `sts/mods_library` 里的已有 JAR、`sts/texPacks` 里的已有贴图包仍原地读取，不需要迁移。新旧 JAR 共用启用名单、优先级、分组和加载逻辑。新包文件在暂存与校验完成后才发布。替换旧 JAR 时继承原启用状态和显式优先级。
+- 游戏运行目录对齐到 `sts/steamapps/common/SlayTheSpire/`，与创意工坊目录 `sts/steamapps/workshop/content/<App ID>/<Workshop ID>/` 保持与桌面 Steam 一致的相对路径（`../../workshop/content/<App ID>/<Workshop ID>`）。旧版升级时自动同盘原子迁入 `desktop-1.0.jar`、`ModTheSpire.jar`、存档、偏好设置、`mods/`、`texPacks/` 及第三方模组在旧工作目录下生成的自定义目录；`mods_library/`、`mod_packages/`、`home/`、日志与启动器索引保留在 `sts/` 不动，无需重写模组启用与优先级记录。
+- 创意工坊新安装统一写入 `sts/steamapps/workshop/content/<App ID>/<Workshop ID>/`，保留 Steam 原有文件名、层级、大小写和空目录；启动器索引外置在 `sts/mod_packages/steam-layout/<App ID>/<Workshop ID>/`，不写入 Steam 文件树。本地导入的新安装写入 `sts/mod_packages/local/`。可加载 JAR 仍走现有导入修补流程。包含可识别 MTS JAR 的本地 ZIP 可以连同旁置文件导入；不自动探测 ZIP 以外的本地归档格式。
+- `sts/mods_library` 里的已有 JAR、`sts/texPacks` 里的已有贴图包，以及旧版写入 `sts/mod_packages/workshop/` 的工坊包仍原地读取，不需要迁移。新旧 JAR 共用启用名单、优先级、分组和加载逻辑。新包文件在暂存与校验完成后才原子发布；更新同条目时替换旧树并继承原启用状态、显式优先级、收藏和备注。
 - Texture Replacer 通过启动清单读到原本的 Workshop ID、标题、标签和资源根。混合包的 JAR 和贴图可以同时使用。没有明确用途的下载不会自动挂载。不按模组名或 ID 特判。
 - 当前缓存包会改变 JAR 的来源路径，而且按文件名命名缓存 JAR。选中的包有旁置文件，或两个选中 JAR 文件名相同，本次走普通启动，不修改全局缓存偏好。单 JAR 和独立纯贴图包不因新目录自动禁用快启。依赖旁置资源的包尚未验证在真正的缓存命中路径运行。
 - 若旧安装已经缺少原包的外置资源，需重新下载该条目；启动器不会猜测重建已删除的文件。

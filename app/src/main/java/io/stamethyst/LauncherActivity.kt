@@ -171,6 +171,9 @@ class LauncherActivity : AppCompatActivity() {
         val storageMigrationResult = runCatching {
             LegacyStsStorageMigration.migrateIfNeeded(this)
         }.getOrNull()
+        runCatching {
+            io.stamethyst.config.SteamGameDirMigration.migrateIfNeeded(this)
+        }
 
         val hasImportedStsJar = StsJarValidator.isValid(RuntimePaths.importedStsJar(this))
         launchedWithoutImportedStsJar = !hasImportedStsJar
@@ -299,6 +302,7 @@ class LauncherActivity : AppCompatActivity() {
         Thread({
             try {
                 LegacyStsStorageMigration.migrateIfNeeded(this)
+                io.stamethyst.config.SteamGameDirMigration.migrateIfNeeded(this)
                 val settingsSynced = runCatching {
                     LauncherPreferences.syncLauncherPrefsToDisk(this)
                 }.getOrDefault(false)

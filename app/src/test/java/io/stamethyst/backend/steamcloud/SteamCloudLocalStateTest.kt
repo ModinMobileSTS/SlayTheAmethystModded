@@ -61,7 +61,7 @@ class SteamCloudLocalStateTest {
         GameLaunchReturnTracker.clearPendingGameLaunch(host, 1)
         assertEquals(2L, GameLaunchReturnTracker.readPendingGameLaunchStartedAt(host))
         val frozen = temp.newFolder()
-        val live = RuntimePaths.stsRoot(host)
+        val live = RuntimePaths.gameDir(host)
         val remote = SteamCloudSyncEngineTest.FakeRemote().apply { files["saves/new"] = "from cloud" }
         put(live, "saves/save", "new game")
         SteamCloudFileTransaction.copyPath(live, frozen)
@@ -290,7 +290,7 @@ class SteamCloudLocalStateTest {
     }
 
     @Test fun switchingProfilesCommitsModeAndPreservesBlacklistedLivePreferences() {
-        val host = context(); val live = RuntimePaths.stsRoot(host)
+        val host = context(); val live = RuntimePaths.gameDir(host)
         put(live, "saves/save", "independent"); put(live, "preferences/STSGameplaySettings", "device")
         SteamCloudSaveProfileManager.saveActiveProfile(host, SteamCloudSaveMode.INDEPENDENT)
         put(live, "saves/save", "cloud")
@@ -307,7 +307,7 @@ class SteamCloudLocalStateTest {
 
     @Test fun queuedServiceRequestsCannotFreezeTheIndependentSlotAfterAProfileSwitch() {
         val host = context()
-        val live = RuntimePaths.stsRoot(host)
+        val live = RuntimePaths.gameDir(host)
         put(live, "saves/save", "independent")
         SteamCloudSaveProfileManager.saveActiveProfile(host, SteamCloudSaveMode.INDEPENDENT)
         put(live, "saves/save", "cloud")
@@ -362,7 +362,7 @@ class SteamCloudLocalStateTest {
     }
 
     @Test fun unknownProfileCannotChangeLiveContentsOrMode() {
-        val host = context(); val live = RuntimePaths.stsRoot(host)
+        val host = context(); val live = RuntimePaths.gameDir(host)
         put(live, "saves/save", "independent")
         LauncherConfig.saveSteamCloudSaveMode(host, SteamCloudSaveMode.INDEPENDENT)
         try {
@@ -374,7 +374,7 @@ class SteamCloudLocalStateTest {
     }
 
     @Test fun staleModeSwitchCannotSaveLiveFilesIntoTheWrongProfile() {
-        val host = context(); val live = RuntimePaths.stsRoot(host)
+        val host = context(); val live = RuntimePaths.gameDir(host)
         put(live, "saves/save", "independent")
         LauncherConfig.saveSteamCloudSaveMode(host, SteamCloudSaveMode.INDEPENDENT)
         try {
@@ -386,7 +386,7 @@ class SteamCloudLocalStateTest {
     }
 
     @Test fun startupRecoveryRestoresFilesAndModeFromOneInterruptedTransaction() {
-        val host = context(); val live = RuntimePaths.stsRoot(host); val work = temp.newFolder()
+        val host = context(); val live = RuntimePaths.gameDir(host); val work = temp.newFolder()
         val save = put(live, "saves/save", "old")
         LauncherConfig.saveSteamCloudSaveMode(host, SteamCloudSaveMode.INDEPENDENT)
         val staged = File(work, "control")

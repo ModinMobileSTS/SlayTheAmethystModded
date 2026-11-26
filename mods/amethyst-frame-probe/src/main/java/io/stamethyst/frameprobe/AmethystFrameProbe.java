@@ -23,6 +23,7 @@ import java.io.File;
 @SpireInitializer
 public class AmethystFrameProbe implements PostRenderSubscriber, PostUpdateSubscriber {
 
+    private static final String PROP_OUTPUT_DIR = "amethyst.frame_probe.output_dir";
     private static final String PROP_STS_ROOT = "user.dir";
 	private static final String PROP_FRAME_HUD = "amethyst.gdx.frame_hud";
 
@@ -44,7 +45,10 @@ public class AmethystFrameProbe implements PostRenderSubscriber, PostUpdateSubsc
             System.out.println("[frame-probe] frame_ring not enabled – probe inactive");
             return;
         }
-        File stsRoot = new File(System.getProperty(PROP_STS_ROOT, "."));
+        String configuredOutputDir = System.getProperty(PROP_OUTPUT_DIR, "").trim();
+        File stsRoot = new File(configuredOutputDir.isEmpty()
+            ? System.getProperty(PROP_STS_ROOT, ".")
+            : configuredOutputDir);
         writer = new IncidentWriter(stsRoot);
         writer.start();
         java.io.File snapshotFile = new java.io.File(

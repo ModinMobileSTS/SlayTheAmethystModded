@@ -77,7 +77,7 @@ internal object MtsPatchCacheCoordinator {
             markerFile = RuntimePaths.mtsPatchCacheMarker(context),
             packageDir = RuntimePaths.mtsPatchCachePackageDir(context),
             expectedMarker = expectedMarker,
-            gameDir = RuntimePaths.stsRoot(context)
+            gameDir = RuntimePaths.gameDir(context)
         )
     }
 

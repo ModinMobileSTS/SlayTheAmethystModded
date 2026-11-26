@@ -43,7 +43,7 @@ object StsExternalStorageAccess {
             )
         }
 
-        val modsDir = File(externalStsRoot, "mods")
+        val modsDir = RuntimePaths.modsDir(context)
         if (modsDir.exists()) {
             if (!modsDir.isDirectory) {
                 return Issue(

@@ -5,6 +5,7 @@ import io.stamethyst.R
 import io.stamethyst.backend.diag.MemoryDiagnosticsLogger
 import io.stamethyst.backend.launch.ComponentInstaller
 import io.stamethyst.config.RuntimePaths
+import io.stamethyst.config.SteamGameDirMigration
 import io.stamethyst.backend.mods.ModJarSupport
 import io.stamethyst.backend.mods.ModManager
 import io.stamethyst.backend.mods.OptionalModStorageCoordinator
@@ -42,6 +43,8 @@ object LaunchPreparationService {
             "launch_preparation_started",
             mapOf("launchMode" to launchMode)
         )
+        throwIfInterrupted()
+        SteamGameDirMigration.migrateIfNeeded(context)
         throwIfInterrupted()
         reportProgress(
             progressCallback,

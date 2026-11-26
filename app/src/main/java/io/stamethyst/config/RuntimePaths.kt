@@ -11,6 +11,10 @@ object RuntimePaths {
     private const val ANDROID_USER_SEGMENT = "user"
     private const val ANDROID_USER_ZERO_SEGMENT = "0"
     private const val STS_DIR_NAME = "sts"
+    private const val STEAM_APPS_DIR_NAME = "steamapps"
+    private const val STEAM_COMMON_DIR_NAME = "common"
+    private const val STEAM_GAME_DIR_NAME = "SlayTheSpire"
+    private const val STEAM_WORKSHOP_CONTENT_RELATIVE_PATH = "steamapps/workshop/content"
     private const val LATEST_LOG_FILE_NAME = "latest.log"
     private const val BOOT_BRIDGE_EVENTS_FILE_NAME = "boot_bridge_events.log"
     private const val LOG4J2_RUNTIME_CONFIG_FILE_NAME = "log4j2-amethyst-runtime.xml"
@@ -152,22 +156,30 @@ object RuntimePaths {
     fun stsRoot(context: Context): File = File(storageRoot(context), STS_DIR_NAME)
 
     @JvmStatic
+    fun steamAppsDir(context: Context): File = File(stsRoot(context), STEAM_APPS_DIR_NAME)
+
+    /** Steam-aligned game install directory (`sts/steamapps/common/SlayTheSpire`). */
+    @JvmStatic
+    fun gameDir(context: Context): File =
+        File(File(steamAppsDir(context), STEAM_COMMON_DIR_NAME), STEAM_GAME_DIR_NAME)
+
+    @JvmStatic
     fun stsHome(context: Context): File = File(stsRoot(context), "home")
 
     @JvmStatic
-    fun importedStsJar(context: Context): File = File(stsRoot(context), "desktop-1.0.jar")
+    fun importedStsJar(context: Context): File = File(gameDir(context), "desktop-1.0.jar")
 
     @JvmStatic
-    fun importedMtsJar(context: Context): File = File(stsRoot(context), "ModTheSpire.jar")
+    fun importedMtsJar(context: Context): File = File(gameDir(context), "ModTheSpire.jar")
 
     @JvmStatic
-    fun modsDir(context: Context): File = File(stsRoot(context), "mods")
+    fun modsDir(context: Context): File = File(gameDir(context), "mods")
 
     @JvmStatic
     fun requiredModsDir(context: Context): File = File(stsRoot(context), "required_mods")
 
     @JvmStatic
-    fun texturePacksDir(context: Context): File = File(stsRoot(context), "texPacks")
+    fun texturePacksDir(context: Context): File = File(gameDir(context), "texPacks")
 
     @JvmStatic
     fun texturePackDir(context: Context, publishedFileId: ULong): File =
@@ -186,7 +198,8 @@ object RuntimePaths {
     @JvmStatic
     fun installedModPackagesDir(context: Context): File = File(stsRoot(context), "mod_packages")
 
-    fun steamWorkshopContentDir(context: Context): File = File(stsRoot(context), "steamapps/workshop/content")
+    fun steamWorkshopContentDir(context: Context): File =
+        File(stsRoot(context), STEAM_WORKSHOP_CONTENT_RELATIVE_PATH)
 
     @JvmStatic
     fun agentWorkspaceRoot(context: Context): File = File(stsRoot(context), "agent_workspace")
@@ -327,7 +340,7 @@ object RuntimePaths {
         File(stsRoot(context), OPTIONAL_MOD_LIBRARY_MIGRATION_MARKER_FILE_NAME)
 
     @JvmStatic
-    fun preferencesDir(context: Context): File = File(stsRoot(context), "preferences")
+    fun preferencesDir(context: Context): File = File(gameDir(context), "preferences")
 
     @JvmStatic
     fun mtsGdxApiJar(context: Context): File = File(stsRoot(context), "mts-gdx-api.jar")
@@ -351,7 +364,7 @@ object RuntimePaths {
     fun bundledLog4jCoreJar(context: Context): File = File(bundledLog4jRuntimeDir(context), "log4j-core.jar")
 
     @JvmStatic
-    fun mtsLocalJreDir(context: Context): File = File(stsRoot(context), "jre")
+    fun mtsLocalJreDir(context: Context): File = File(gameDir(context), "jre")
 
     @JvmStatic
     fun mtsLocalJreBinDir(context: Context): File = File(mtsLocalJreDir(context), "bin")
@@ -718,7 +731,7 @@ object RuntimePaths {
     )
 
     @JvmStatic
-    fun displayConfigFile(context: Context): File = File(stsRoot(context), "info.displayconfig")
+    fun displayConfigFile(context: Context): File = File(gameDir(context), "info.displayconfig")
 
     @JvmStatic
     fun componentRoot(context: Context): File = context.filesDir
@@ -1119,6 +1132,7 @@ object RuntimePaths {
     @JvmStatic
     fun ensureBaseDirs(context: Context) {
         stsRoot(context).mkdirs()
+        gameDir(context).mkdirs()
         stsHome(context).mkdirs()
         requiredModsDir(context).mkdirs()
         optionalModsLibraryDir(context).mkdirs()

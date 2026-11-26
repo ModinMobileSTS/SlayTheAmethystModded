@@ -146,7 +146,7 @@ internal object SteamCloudSaveProfileManager {
 
     fun stageLiveRoot(context: Context, work: File, preparedRoot: File): List<SteamCloudPathReplacement> {
         val staging = File(work, "live-install")
-        val live = RuntimePaths.stsRoot(context)
+        val live = RuntimePaths.gameDir(context)
         val blacklist = LauncherConfig.readSteamCloudSyncBlacklistPaths(context)
         return SteamCloudRootKind.entries.map { kind ->
             val destination = File(staging, kind.directoryName)
@@ -187,7 +187,7 @@ internal object SteamCloudSaveProfileManager {
             targetRoot = profileDir(context, mode, cloudProfileId),
             markInitialized = true,
         ) { stagingRoot, rootKind ->
-            val source = File(RuntimePaths.stsRoot(context), rootKind)
+            val source = File(RuntimePaths.gameDir(context), rootKind)
             if (source.exists()) {
                 copyPathExcluding(
                     source = source,
@@ -205,7 +205,7 @@ internal object SteamCloudSaveProfileManager {
         controlState: SteamCloudControlStore.State? = null,
     ) {
         val syncBlacklist = LauncherConfig.readSteamCloudSyncBlacklistPaths(context)
-        val liveRoot = RuntimePaths.stsRoot(context)
+        val liveRoot = RuntimePaths.gameDir(context)
         val sourceProfile = profileDir(context, mode, cloudProfileId)
         if (!isProfileInitialized(sourceProfile)) {
             throw IOException(
