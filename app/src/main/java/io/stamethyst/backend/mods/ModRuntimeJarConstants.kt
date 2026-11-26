@@ -120,6 +120,30 @@ internal const val STS_PATCH_SHARED_LOADER_CLASS =
     "com/badlogic/gdx/utils/SharedLibraryLoader.class"
 internal const val STS_PATCH_FIRST_PERSON_GYRO_BRIDGE_CLASS =
     "io/stamethyst/bridge/FirstPersonGyroBridge.class"
+internal const val STS_PATCH_STEAMWORKS_PREFIX =
+    "com/codedisaster/steamworks/"
+internal const val STS_PATCH_STEAM_RUNTIME_CLASS =
+    "com/codedisaster/steamworks/AmethystSteamRuntime.class"
+internal const val STS_PATCH_STEAM_API_CLASS =
+    "com/codedisaster/steamworks/SteamAPI.class"
+internal const val STS_PATCH_STEAM_ID_CLASS =
+    "com/codedisaster/steamworks/SteamID.class"
+internal const val STS_PATCH_STEAM_INTERFACE_CLASS =
+    "com/codedisaster/steamworks/SteamInterface.class"
+internal const val STS_PATCH_STEAM_APPS_NATIVE_CLASS =
+    "com/codedisaster/steamworks/SteamAppsNative.class"
+internal const val STS_PATCH_STEAM_FRIENDS_NATIVE_CLASS =
+    "com/codedisaster/steamworks/SteamFriendsNative.class"
+internal const val STS_PATCH_STEAM_USER_NATIVE_CLASS =
+    "com/codedisaster/steamworks/SteamUserNative.class"
+internal const val STS_PATCH_STEAM_USER_STATS_NATIVE_CLASS =
+    "com/codedisaster/steamworks/SteamUserStatsNative.class"
+internal const val STS_PATCH_STEAM_UGC_NATIVE_CLASS =
+    "com/codedisaster/steamworks/SteamUGCNative.class"
+internal const val STS_PATCH_STEAM_REMOTE_STORAGE_NATIVE_CLASS =
+    "com/codedisaster/steamworks/SteamRemoteStorageNative.class"
+internal const val STS_PATCH_STEAM_UTILS_NATIVE_CLASS =
+    "com/codedisaster/steamworks/SteamUtilsNative.class"
 internal const val STS_PATCH_STEAM_UTILS_CLASS =
     "com/codedisaster/steamworks/SteamUtils.class"
 internal const val STS_PATCH_STEAM_UTILS_ENUM_CLASS =
@@ -229,6 +253,17 @@ internal val REQUIRED_STS_PATCH_CLASSES: Set<String> = HashSet(
         STS_PATCH_LWJGL_NATIVES_CLASS,
         STS_PATCH_SHARED_LOADER_CLASS,
         STS_PATCH_FIRST_PERSON_GYRO_BRIDGE_CLASS,
+        STS_PATCH_STEAM_RUNTIME_CLASS,
+        STS_PATCH_STEAM_API_CLASS,
+        STS_PATCH_STEAM_ID_CLASS,
+        STS_PATCH_STEAM_INTERFACE_CLASS,
+        STS_PATCH_STEAM_APPS_NATIVE_CLASS,
+        STS_PATCH_STEAM_FRIENDS_NATIVE_CLASS,
+        STS_PATCH_STEAM_USER_NATIVE_CLASS,
+        STS_PATCH_STEAM_USER_STATS_NATIVE_CLASS,
+        STS_PATCH_STEAM_UGC_NATIVE_CLASS,
+        STS_PATCH_STEAM_REMOTE_STORAGE_NATIVE_CLASS,
+        STS_PATCH_STEAM_UTILS_NATIVE_CLASS,
         STS_PATCH_STEAM_UTILS_CLASS,
         STS_PATCH_STEAM_UTILS_ENUM_CLASS,
         STS_PATCH_STEAM_INPUT_HELPER_CLASS,

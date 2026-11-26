@@ -153,19 +153,49 @@ class SteamEnvironmentSyncTest {
         assertFalse(workshopAcf.contains("\"333333\""))
         assertFalse(workshopAcf.contains("\"444444\""))
 
+        // 4b. Runtime SteamUGC catalog includes Steam-layout and legacy workshop packages
+        val runtimeCatalog = parseRuntimeCatalog(RuntimePaths.steamRuntimeWorkshopCatalogFile(context))
+        assertEquals(steamJarPkg.content.absolutePath, runtimeCatalog["111111"])
+        assertEquals(steamTexPkg.content.absolutePath, runtimeCatalog["222222"])
+        assertEquals(legacyWorkshopContent.absolutePath, runtimeCatalog["333333"])
+
+        // 4c. Steam JVM properties include app id, build id, workshop catalog, and fallback identity
+        val jvmArgs = ArrayList<String>()
+        SteamEnvironmentSync.appendSteamJvmProperties(context, jvmArgs)
+        assertTrue(jvmArgs.contains("-Damethyst.steam.app_id=646570"))
+        assertTrue(jvmArgs.contains("-Damethyst.steam.build_id=10130779"))
+        assertTrue(jvmArgs.contains("-Damethyst.steam.game_dir=${RuntimePaths.gameDir(context).absolutePath}"))
+        assertTrue(jvmArgs.contains("-Damethyst.steam.sts_root=${stsRoot.absolutePath}"))
+        assertTrue(
+            jvmArgs.contains(
+                "-Damethyst.steam.workshop_catalog=${RuntimePaths.steamRuntimeWorkshopCatalogFile(context).absolutePath}"
+            )
+        )
+        assertTrue(jvmArgs.any { it.startsWith("-Damethyst.steam.steam_id=") })
+        assertTrue(jvmArgs.any { it.startsWith("-Damethyst.steam.persona_name=") })
+
         // 5. Idempotent second sync performs zero writes
         val secondSync = SteamEnvironmentSync.syncForLaunch(context)
         assertEquals(2, secondSync.workshopItemCount)
         assertTrue("Second sync should skip unchanged files", secondSync.writtenFiles.isEmpty())
 
-        // 6. Removing one Steam-layout workshop item updates only appworkshop_646570.acf
+        // 6. Removing one Steam-layout workshop item updates appworkshop_646570.acf and runtime catalog
         assertTrue(InstalledModPackages.deletePackage(steamTexPkg))
         val thirdSync = SteamEnvironmentSync.syncForLaunch(context)
         assertEquals(1, thirdSync.workshopItemCount)
-        assertEquals(listOf(RuntimePaths.steamWorkshopManifestFile(context)), thirdSync.writtenFiles)
+        assertEquals(
+            setOf(
+                RuntimePaths.steamWorkshopManifestFile(context),
+                RuntimePaths.steamRuntimeWorkshopCatalogFile(context),
+            ),
+            thirdSync.writtenFiles.toSet(),
+        )
         val updatedWorkshopAcf = RuntimePaths.steamWorkshopManifestFile(context).readText()
         assertTrue(updatedWorkshopAcf.contains("\"111111\""))
         assertFalse(updatedWorkshopAcf.contains("\"222222\""))
+        val updatedRuntimeCatalog = parseRuntimeCatalog(RuntimePaths.steamRuntimeWorkshopCatalogFile(context))
+        assertTrue(updatedRuntimeCatalog.containsKey("111111"))
+        assertFalse(updatedRuntimeCatalog.containsKey("222222"))
         assertTrue(steamJarPkg.content.isDirectory)
     }
 
@@ -349,6 +379,19 @@ class SteamEnvironmentSyncTest {
             if (line.isBlank()) return@forEach
             val columns = line.split('\t').map { String(Base64.getDecoder().decode(it), StandardCharsets.UTF_8) }
             if (columns.size == 5) {
+                result[columns[0]] = columns[2]
+            }
+        }
+        return result
+    }
+
+    private fun parseRuntimeCatalog(file: File): Map<String, String> {
+        if (!file.isFile) return emptyMap()
+        val result = LinkedHashMap<String, String>()
+        file.readLines(StandardCharsets.UTF_8).forEach { line ->
+            if (line.isBlank()) return@forEach
+            val columns = line.split('\t').map { String(Base64.getDecoder().decode(it), StandardCharsets.UTF_8) }
+            if (columns.size >= 6) {
                 result[columns[0]] = columns[2]
             }
         }

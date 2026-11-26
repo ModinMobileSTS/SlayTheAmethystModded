@@ -184,6 +184,10 @@ object RuntimePaths {
         File(steamWorkshopDir(context), "appworkshop_$appId.acf")
 
     @JvmStatic
+    fun steamRuntimeWorkshopCatalogFile(context: Context): File =
+        File(stsRoot(context), ".steam_workshop_catalog.tsv")
+
+    @JvmStatic
     fun stsHome(context: Context): File = File(stsRoot(context), "home")
 
     @JvmStatic

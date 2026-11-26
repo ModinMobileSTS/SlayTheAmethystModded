@@ -2,6 +2,7 @@ package io.stamethyst.backend.launch
 
 import android.content.Context
 import io.stamethyst.backend.mods.InstalledModPackages
+import io.stamethyst.backend.steamcloud.SteamCloudAuthStore
 import io.stamethyst.backend.workshop.WorkshopInstalledModRecord
 import io.stamethyst.backend.workshop.WorkshopJsonFileStore
 import io.stamethyst.backend.workshop.WorkshopMetadataStore
@@ -11,6 +12,8 @@ import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.util.Base64
+import java.util.Locale
 
 /**
  * Keeps standard Steam descriptor files and Linux Steam library-discovery manifests in sync
@@ -94,6 +97,13 @@ object SteamEnvironmentSync {
                 appId = STS_APP_ID,
                 entries = workshopEntries,
             ),
+        )
+
+        // 3b. Full installed workshop catalog for the JVM SteamUGC emulation layer (includes both
+        //     Steam-layout content trees and legacy mod_packages/workshop/ installs).
+        syncFile(
+            RuntimePaths.steamRuntimeWorkshopCatalogFile(context),
+            buildRuntimeWorkshopCatalogTsv(context, workshopEntries),
         )
 
         // 4. libraryfolders.vdf in steamapps/ and standard Linux Steam discovery roots under stsHome.
@@ -185,6 +195,134 @@ object SteamEnvironmentSync {
             }
             .sortedBy(WorkshopManifestEntry::publishedFileId)
             .toList()
+    }
+
+    internal fun appendSteamJvmProperties(context: Context, args: MutableList<String>) {
+        val stsRoot = RuntimePaths.stsRoot(context)
+        val gameDir = RuntimePaths.gameDir(context)
+        val authSnapshot = runCatching { SteamCloudAuthStore.readSnapshot(context) }.getOrNull()
+        val steamId64 = authSnapshot?.steamId64?.trim()
+            ?.takeIf { it.toLongOrNull()?.let { id -> id > 0L } == true }
+            ?: "76561198000000001"
+        val personaName = authSnapshot?.personaName?.trim()?.takeIf(String::isNotEmpty)
+            ?: authSnapshot?.accountName?.trim()?.takeIf(String::isNotEmpty)
+            ?: "Player"
+        args.add("-Damethyst.steam.app_id=$STS_APP_ID")
+        args.add("-Damethyst.steam.build_id=$STS_DEFAULT_BUILD_ID")
+        args.add("-Damethyst.steam.game_dir=${gameDir.absolutePath}")
+        args.add("-Damethyst.steam.sts_root=${stsRoot.absolutePath}")
+        args.add(
+            "-Damethyst.steam.workshop_catalog=" +
+                RuntimePaths.steamRuntimeWorkshopCatalogFile(context).absolutePath
+        )
+        args.add("-Damethyst.steam.steam_id=$steamId64")
+        args.add("-Damethyst.steam.persona_name=$personaName")
+        args.add("-Damethyst.steam.language=${mapLocaleToSteamLanguage(Locale.getDefault())}")
+    }
+
+    internal fun mapLocaleToSteamLanguage(locale: Locale?): String {
+        if (locale == null) return "english"
+        val lang = locale.language.lowercase(Locale.ROOT)
+        val country = locale.country.uppercase(Locale.ROOT)
+        val script = locale.script.lowercase(Locale.ROOT)
+        return when (lang) {
+            "zh" -> if (country in setOf("TW", "HK", "MO") || script == "hant") "tchinese" else "schinese"
+            "ja" -> "japanese"
+            "ko" -> "koreana"
+            "fr" -> "french"
+            "de" -> "german"
+            "es" -> "spanish"
+            "ru" -> "russian"
+            "pt" -> if (country == "BR") "brazilian" else "portuguese"
+            "it" -> "italian"
+            "pl" -> "polish"
+            "tr" -> "turkish"
+            "th" -> "thai"
+            "uk" -> "ukrainian"
+            "vi" -> "vietnamese"
+            else -> "english"
+        }
+    }
+
+    private fun buildRuntimeWorkshopCatalogTsv(
+        context: Context,
+        steamEntries: List<WorkshopManifestEntry>,
+    ): String {
+        data class Row(
+            val id: ULong,
+            val title: String,
+            val folder: String,
+            val updatedSec: Long,
+            val tags: String,
+            val sizeBytes: Long,
+        )
+
+        val appIdUInt = STS_APP_ID.toUInt()
+        val steamWorkshopPrefix = RuntimePaths.steamWorkshopContentDir(context).absolutePath + File.separator
+        val sizeById = steamEntries.associate { it.publishedFileId to it.sizeBytes }
+        val rowsById = LinkedHashMap<ULong, Row>()
+
+        val packages = runCatching { InstalledModPackages.list(context) }
+            .getOrDefault(emptyList())
+            .filter { it.workshop != null && it.workshop.appId == appIdUInt && it.content.isDirectory }
+            .sortedWith(
+                compareByDescending<InstalledModPackages.Installed> { it.workshop!!.updatedAt }
+                    .thenByDescending { it.content.absolutePath.startsWith(steamWorkshopPrefix) }
+            )
+        for (pkg in packages) {
+            val info = pkg.workshop ?: continue
+            if (rowsById.containsKey(info.id)) continue
+            val isSteamLayout = pkg.content.absolutePath.startsWith(steamWorkshopPrefix)
+            val size = if (isSteamLayout) {
+                sizeById[info.id] ?: measureDirectoryBytes(pkg.content)
+            } else {
+                measureDirectoryBytes(pkg.content)
+            }
+            rowsById[info.id] = Row(
+                id = info.id,
+                title = info.title.ifBlank { "Workshop ${info.id}" },
+                folder = pkg.content.absolutePath,
+                updatedSec = (info.updatedAt / 1000L).coerceAtLeast(0L),
+                tags = info.tags.joinToString(","),
+                sizeBytes = size,
+            )
+        }
+
+        val metadataById = runCatching { WorkshopMetadataStore(context).load() }
+            .getOrDefault(emptyList())
+            .filter { it.appId == appIdUInt }
+            .associateBy { it.publishedFileId }
+        val appContentDir = File(RuntimePaths.steamWorkshopContentDir(context), STS_APP_ID.toString())
+        for (entry in steamEntries) {
+            if (rowsById.containsKey(entry.publishedFileId)) continue
+            val dir = File(appContentDir, entry.publishedFileId.toString())
+            if (!dir.isDirectory) continue
+            val meta = metadataById[entry.publishedFileId]
+            rowsById[entry.publishedFileId] = Row(
+                id = entry.publishedFileId,
+                title = meta?.title?.takeIf(String::isNotBlank) ?: "Workshop ${entry.publishedFileId}",
+                folder = dir.absolutePath,
+                updatedSec = entry.timeUpdatedSec,
+                tags = "",
+                sizeBytes = entry.sizeBytes,
+            )
+        }
+
+        val encoder = Base64.getEncoder()
+        return rowsById.values
+            .sortedBy(Row::id)
+            .joinToString("\n") { row ->
+                listOf(
+                    row.id.toString(),
+                    row.title,
+                    row.folder,
+                    row.updatedSec.toString(),
+                    row.tags,
+                    row.sizeBytes.toString(),
+                ).joinToString("\t") { field ->
+                    encoder.encodeToString(field.toByteArray(StandardCharsets.UTF_8))
+                }
+            }
     }
 
     internal fun buildAppManifestAcf(

@@ -279,6 +279,7 @@ object StsLaunchSpec {
         )
         args.add("-Duser.home=${stsHome.absolutePath}")
         args.add("-Duser.dir=${gameDir.absolutePath}")
+        SteamEnvironmentSync.appendSteamJvmProperties(context, args)
         args.add("-Damethyst.expected_exit_marker=${RuntimePaths.expectedGameExitMarker(context).absolutePath}")
         args.add("-Damethyst.in_game_keyboard_request=${RuntimePaths.inGameKeyboardRequestFile(context).absolutePath}")
         args.add(

@@ -450,7 +450,8 @@ class StsDesktopJarPatcherTest {
             "com/badlogic/gdx/backends/lwjgl/",
             "com/badlogic/gdx/graphics/",
             "com/badlogic/gdx/graphics/glutils/",
-            "com/badlogic/gdx/graphics/g2d/"
+            "com/badlogic/gdx/graphics/g2d/",
+            "com/codedisaster/steamworks/"
         )
 
         val vanillaEntries = java.util.zip.ZipFile(vanillaJar).use { zip ->

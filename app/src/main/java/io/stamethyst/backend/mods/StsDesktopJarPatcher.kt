@@ -302,8 +302,7 @@ internal object StsDesktopJarPatcher {
             STS_PATCH_LWJGL_NATIVES_CLASS == entryName ||
             STS_PATCH_SHARED_LOADER_CLASS == entryName ||
             STS_PATCH_FIRST_PERSON_GYRO_BRIDGE_CLASS == entryName ||
-            STS_PATCH_STEAM_UTILS_CLASS == entryName ||
-            STS_PATCH_STEAM_UTILS_ENUM_CLASS == entryName ||
+            entryName.startsWith(STS_PATCH_STEAMWORKS_PREFIX) ||
             STS_PATCH_STEAM_INPUT_HELPER_CLASS == entryName ||
             STS_PATCH_TIP_HELPER_CLASS == entryName ||
             STS_PATCH_HITBOX_CLASS == entryName ||
