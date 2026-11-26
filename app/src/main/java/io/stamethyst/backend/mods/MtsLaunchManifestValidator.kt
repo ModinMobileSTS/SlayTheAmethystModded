@@ -2,7 +2,6 @@ package io.stamethyst.backend.mods
 
 import org.json.JSONArray
 import org.json.JSONObject
-import org.json.JSONTokener
 import java.io.File
 import java.io.IOException
 import java.util.zip.ZipFile
@@ -81,7 +80,7 @@ internal object MtsLaunchManifestValidator {
                 }
 
                 val rawJson = rawManifest ?: JarFileIoUtils.readEntry(zipFile, manifestEntry)
-                val root = JSONTokener(rawJson).nextValue()
+                val root = MtsManifestJson.parse(rawJson)
                 val manifest = root as? JSONObject
                     ?: return ValidationResult(failure = ValidationFailure("根目录 ModTheSpire.json 不是有效的 JSON 对象"))
 

@@ -3,7 +3,6 @@ package io.stamethyst.backend.mods
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
-import org.json.JSONTokener
 import java.io.File
 import java.io.IOException
 import java.util.LinkedHashMap
@@ -204,7 +203,7 @@ internal object ModJarManifestParser {
 
     private fun tryParseManifestObject(json: String): JSONObject? {
         try {
-            val root = JSONTokener(json).nextValue()
+            val root = MtsManifestJson.parse(json)
             if (root is JSONObject) {
                 return root
             }
