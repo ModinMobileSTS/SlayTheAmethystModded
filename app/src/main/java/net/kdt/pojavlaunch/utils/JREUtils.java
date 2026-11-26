@@ -132,6 +132,8 @@ public final class JREUtils {
         env.put("POJAV_NATIVEDIR", context.getApplicationInfo().nativeLibraryDir);
         env.put("JAVA_HOME", javaHome);
         env.put("HOME", RuntimePaths.stsHome(context).getAbsolutePath());
+        env.put("SteamAppId", Integer.toString(RuntimePaths.STEAM_STS_APP_ID));
+        env.put("SteamGameId", Integer.toString(RuntimePaths.STEAM_STS_APP_ID));
         env.put("TMPDIR", context.getCacheDir().getAbsolutePath());
         env.put("LD_LIBRARY_PATH", LD_LIBRARY_PATH);
         env.put("PATH", javaHome + "/bin:" + safeGetEnv("PATH"));

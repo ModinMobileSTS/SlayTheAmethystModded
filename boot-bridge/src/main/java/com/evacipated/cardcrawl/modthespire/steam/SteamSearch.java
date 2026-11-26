@@ -191,6 +191,9 @@ public class SteamSearch {
 
         String userHome = System.getProperty("user.home");
         if (userHome == null || userHome.isEmpty()) {
+            userHome = System.getenv("HOME");
+        }
+        if (userHome == null || userHome.isEmpty()) {
             return null;
         }
 
@@ -198,7 +201,9 @@ public class SteamSearch {
             Paths.get(userHome, ".steam/steam/SteamApps"),
             Paths.get(userHome, ".steam/steam/steamapps"),
             Paths.get(userHome, ".local/share/steam/SteamApps"),
-            Paths.get(userHome, ".local/share/steam/steamapps")
+            Paths.get(userHome, ".local/share/steam/steamapps"),
+            Paths.get(userHome, ".local/share/Steam/SteamApps"),
+            Paths.get(userHome, ".local/share/Steam/steamapps")
         };
         for (Path candidate : candidates) {
             if (candidate.toFile().exists()) {
@@ -292,9 +297,29 @@ public class SteamSearch {
         }
         String trimmed = value.trim();
         if (trimmed.length() >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
-            return trimmed.substring(1, trimmed.length() - 1);
+            trimmed = trimmed.substring(1, trimmed.length() - 1);
         }
-        return trimmed;
+        return unescapeVdfValue(trimmed);
+    }
+
+    private static String unescapeVdfValue(String value) {
+        if (value.indexOf('\\') < 0) {
+            return value;
+        }
+        StringBuilder out = new StringBuilder(value.length());
+        for (int i = 0; i < value.length(); i++) {
+            char ch = value.charAt(i);
+            if (ch == '\\' && i + 1 < value.length()) {
+                char next = value.charAt(i + 1);
+                if (next == '\\' || next == '"') {
+                    out.append(next);
+                    i++;
+                    continue;
+                }
+            }
+            out.append(ch);
+        }
+        return out.toString();
     }
 
     private static boolean isInteger(String value) {

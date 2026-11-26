@@ -110,6 +110,7 @@ object LaunchPreparationService {
                 performanceDeepDiagnosticsOverride
             )
             OptionalModStorageCoordinator.prepareMtsModFileList(context, launchSnapshot)
+            SteamEnvironmentSync.syncForLaunch(context)
             MemoryDiagnosticsLogger.logModSnapshot(
                 context = context,
                 event = "launch_preparation_resolved_launch_mods",
@@ -122,6 +123,7 @@ object LaunchPreparationService {
             return launchSnapshot
         }
 
+        SteamEnvironmentSync.syncForLaunch(context)
         finishPreparation(context, launchMode, progressCallback)
         return null
     }

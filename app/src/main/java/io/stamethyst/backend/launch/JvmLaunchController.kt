@@ -241,6 +241,13 @@ class JvmLaunchController(
                 measureStartupStep("ensure_base_dirs") {
                     RuntimePaths.ensureBaseDirs(context)
                 }
+                measureStartupStep("sync_steam_environment") {
+                    try {
+                        SteamEnvironmentSync.syncForLaunch(context)
+                    } catch (error: Throwable) {
+                        Log.w(LOGCAT_TAG, "Failed to sync Steam metadata files before JVM launch", error)
+                    }
+                }
                 measureStartupStep("prepare_jvm_logs") {
                     try {
                         JvmLogRotationManager.prepareForNewSession(context)

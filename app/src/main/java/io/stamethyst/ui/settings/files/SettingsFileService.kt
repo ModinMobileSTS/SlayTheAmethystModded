@@ -949,7 +949,11 @@ internal object SettingsFileService {
         collectRegularFiles(sourceRoot, sourceFiles)
         sourceFiles.sortWith(compareBy<File>({ it.path.lowercase(Locale.ROOT) }, { it.path }))
         var exportedCount = 0
+        val excludeSteamDiscoveryFiles = sourceRoot.name.equals("home", ignoreCase = true)
         for (sourceFile in sourceFiles) {
+            if (excludeSteamDiscoveryFiles && isGeneratedSteamDiscoveryFile(sourceRoot, sourceFile)) {
+                continue
+            }
             val entryName = SaveArchiveLayout.buildArchiveEntryName(sourceRoot, sourceFile)
             if (!writtenEntries.add(entryName)) {
                 continue
@@ -958,6 +962,14 @@ internal object SettingsFileService {
             exportedCount++
         }
         return exportedCount
+    }
+
+    internal fun isGeneratedSteamDiscoveryFile(homeRoot: File, file: File): Boolean {
+        val relative = runCatching { file.toRelativeString(homeRoot).replace('\\', '/') }
+            .getOrNull()
+            ?.lowercase(Locale.ROOT)
+            ?: return false
+        return relative.startsWith(".steam/") || relative.startsWith(".local/share/steam/")
     }
 
     private fun buildJvmLogDeviceInfo(host: Activity): String = buildString {

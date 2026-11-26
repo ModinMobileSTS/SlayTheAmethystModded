@@ -5,6 +5,7 @@ import io.stamethyst.backend.mods.InstalledModPackages
 import io.stamethyst.backend.workshop.WorkshopInstalledContentKind
 import io.stamethyst.backend.workshop.WorkshopJsonFileStore
 import io.stamethyst.backend.workshop.WorkshopMetadataStore
+import io.stamethyst.config.RuntimePaths
 import java.io.File
 import java.util.Base64
 
@@ -13,6 +14,7 @@ internal object WorkshopLaunchCatalog {
     fun append(context: Context, args: MutableList<String>, modFileList: File): Boolean {
         val selected = if (modFileList.isFile) modFileList.readLines().map { it.trim() }.toSet() else emptySet()
         val packages = InstalledModPackages.list(context)
+        val steamWorkshopPrefix = RuntimePaths.steamWorkshopContentDir(context).absolutePath + File.separator
         val registeredPurePacks = WorkshopMetadataStore(context).load()
             .filter { it.contentKind == WorkshopInstalledContentKind.TexturePack }
             .map { it.texturePackPath }.toSet()
@@ -21,7 +23,10 @@ internal object WorkshopLaunchCatalog {
         }
         val catalog = File(modFileList.parentFile, "${modFileList.name}.workshop")
         val entries = active.filter { it.workshop != null }
-            .sortedByDescending { it.workshop!!.updatedAt }
+            .sortedWith(
+                compareByDescending<InstalledModPackages.Installed> { it.workshop!!.updatedAt }
+                    .thenByDescending { it.content.absolutePath.startsWith(steamWorkshopPrefix) }
+            )
             .distinctBy { it.workshop!!.id }
         WorkshopJsonFileStore.writeAtomically(catalog, entries.joinToString("\n") { pkg ->
             val info = checkNotNull(pkg.workshop)

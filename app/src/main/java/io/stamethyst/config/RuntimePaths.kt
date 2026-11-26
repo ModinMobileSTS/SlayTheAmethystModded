@@ -10,10 +10,12 @@ object RuntimePaths {
     private const val ANDROID_PATH_SEPARATOR = "/"
     private const val ANDROID_USER_SEGMENT = "user"
     private const val ANDROID_USER_ZERO_SEGMENT = "0"
+    const val STEAM_STS_APP_ID = 646570
     private const val STS_DIR_NAME = "sts"
     private const val STEAM_APPS_DIR_NAME = "steamapps"
     private const val STEAM_COMMON_DIR_NAME = "common"
     private const val STEAM_GAME_DIR_NAME = "SlayTheSpire"
+    private const val STEAM_WORKSHOP_DIR_NAME = "workshop"
     private const val STEAM_WORKSHOP_CONTENT_RELATIVE_PATH = "steamapps/workshop/content"
     private const val LATEST_LOG_FILE_NAME = "latest.log"
     private const val BOOT_BRIDGE_EVENTS_FILE_NAME = "boot_bridge_events.log"
@@ -158,13 +160,50 @@ object RuntimePaths {
     @JvmStatic
     fun steamAppsDir(context: Context): File = File(stsRoot(context), STEAM_APPS_DIR_NAME)
 
+    @JvmStatic
+    fun steamWorkshopDir(context: Context): File = File(steamAppsDir(context), STEAM_WORKSHOP_DIR_NAME)
+
     /** Steam-aligned game install directory (`sts/steamapps/common/SlayTheSpire`). */
     @JvmStatic
     fun gameDir(context: Context): File =
         File(File(steamAppsDir(context), STEAM_COMMON_DIR_NAME), STEAM_GAME_DIR_NAME)
 
     @JvmStatic
+    fun steamAppIdFile(context: Context): File = File(gameDir(context), "steam_appid.txt")
+
+    @JvmStatic
+    fun steamAppManifestFile(context: Context, appId: Int = STEAM_STS_APP_ID): File =
+        File(steamAppsDir(context), "appmanifest_$appId.acf")
+
+    @JvmStatic
+    fun steamLibraryFoldersFile(context: Context): File =
+        File(steamAppsDir(context), "libraryfolders.vdf")
+
+    @JvmStatic
+    fun steamWorkshopManifestFile(context: Context, appId: Int = STEAM_STS_APP_ID): File =
+        File(steamWorkshopDir(context), "appworkshop_$appId.acf")
+
+    @JvmStatic
     fun stsHome(context: Context): File = File(stsRoot(context), "home")
+
+    @JvmStatic
+    fun stsHomeSteamAppsDir(context: Context): File = File(stsHome(context), ".steam/steam/steamapps")
+
+    @JvmStatic
+    fun stsHomeSteamLibraryFoldersFile(context: Context): File =
+        File(stsHomeSteamAppsDir(context), "libraryfolders.vdf")
+
+    @JvmStatic
+    fun stsHomeSteamConfigLibraryFoldersFile(context: Context): File =
+        File(stsHome(context), ".steam/steam/config/libraryfolders.vdf")
+
+    @JvmStatic
+    fun stsHomeLocalShareSteamAppsDir(context: Context): File =
+        File(stsHome(context), ".local/share/steam/steamapps")
+
+    @JvmStatic
+    fun stsHomeLocalShareSteamLibraryFoldersFile(context: Context): File =
+        File(stsHomeLocalShareSteamAppsDir(context), "libraryfolders.vdf")
 
     @JvmStatic
     fun importedStsJar(context: Context): File = File(gameDir(context), "desktop-1.0.jar")

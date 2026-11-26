@@ -1,0 +1,332 @@
+package io.stamethyst.backend.launch
+
+import android.content.Context
+import io.stamethyst.backend.mods.InstalledModPackages
+import io.stamethyst.backend.workshop.WorkshopInstalledModRecord
+import io.stamethyst.backend.workshop.WorkshopJsonFileStore
+import io.stamethyst.backend.workshop.WorkshopMetadataStore
+import io.stamethyst.config.RuntimePaths
+import java.io.File
+import java.io.IOException
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+
+/**
+ * Keeps standard Steam descriptor files and Linux Steam library-discovery manifests in sync
+ * with the launcher's Steam-aligned layout (`sts/steamapps/common/SlayTheSpire` and
+ * `sts/steamapps/workshop/content/646570/<id>`).
+ *
+ * Uses regular files rather than symlinks under `sts/home` so it works identically on Android's
+ * FUSE external storage and never creates symlink cycles during backup or cleanup walks.
+ * Unmigrated legacy mods (`mods_library/`, `mod_packages/workshop/`, `texPacks/`) remain
+ * untouched and continue loading through the existing MTS mod-file-list and catalog pipeline.
+ */
+object SteamEnvironmentSync {
+    const val STS_APP_ID = RuntimePaths.STEAM_STS_APP_ID
+    private const val STS_APP_NAME = "Slay the Spire"
+    private const val STS_INSTALL_DIR_NAME = "SlayTheSpire"
+    private const val STS_DEFAULT_BUILD_ID = "10130779"
+    private const val STEAM_STATE_FULLY_INSTALLED = "4"
+    private const val STEAM_UNIVERSE_PUBLIC = "1"
+    private const val LOCK_FILE_NAME = "steam_environment_sync"
+
+    private val lock = Any()
+
+    data class WorkshopManifestEntry(
+        val publishedFileId: ULong,
+        val sizeBytes: Long,
+        val timeUpdatedSec: Long,
+    )
+
+    data class SyncResult(
+        val appSizeOnDiskBytes: Long,
+        val workshopItemCount: Int,
+        val writtenFiles: List<File>,
+    )
+
+    @JvmStatic
+    @Throws(IOException::class)
+    fun syncForLaunch(context: Context): SyncResult {
+        val lockFile = File(context.filesDir, LOCK_FILE_NAME)
+        return WorkshopJsonFileStore.withFileLock(lockFile, lock) {
+            syncLocked(context)
+        }
+    }
+
+    private fun syncLocked(context: Context): SyncResult {
+        val stsRoot = RuntimePaths.stsRoot(context)
+        val desktopJar = RuntimePaths.importedStsJar(context)
+        val appSizeBytes = desktopJar.takeIf(File::isFile)?.length()?.coerceAtLeast(0L) ?: 0L
+        val appLastUpdatedSec = desktopJar.takeIf(File::isFile)
+            ?.lastModified()
+            ?.div(1000L)
+            ?.coerceAtLeast(0L)
+            ?: 0L
+
+        val workshopEntries = collectSteamLayoutWorkshopEntries(context)
+        val writtenFiles = ArrayList<File>(8)
+
+        fun syncFile(target: File, content: String) {
+            if (writeIfChangedAtomically(target, content)) {
+                writtenFiles += target
+            }
+        }
+
+        // 1. steam_appid.txt inside the Steam-aligned game working directory.
+        syncFile(RuntimePaths.steamAppIdFile(context), "$STS_APP_ID\n")
+
+        // 2. steamapps/appmanifest_646570.acf so SteamSearch and VDF-aware mods identify the app.
+        syncFile(
+            RuntimePaths.steamAppManifestFile(context, STS_APP_ID),
+            buildAppManifestAcf(
+                appId = STS_APP_ID,
+                lastUpdatedSec = appLastUpdatedSec,
+                sizeOnDiskBytes = appSizeBytes,
+            ),
+        )
+
+        // 3. steamapps/workshop/appworkshop_646570.acf reflecting items physically present in
+        //    steamapps/workshop/content/646570/<id>/.
+        syncFile(
+            RuntimePaths.steamWorkshopManifestFile(context, STS_APP_ID),
+            buildAppWorkshopAcf(
+                appId = STS_APP_ID,
+                entries = workshopEntries,
+            ),
+        )
+
+        // 4. libraryfolders.vdf in steamapps/ and standard Linux Steam discovery roots under stsHome.
+        val libraryFoldersContent = buildLibraryFoldersVdf(
+            libraryRootPath = stsRoot.absolutePath,
+            appId = STS_APP_ID,
+            appSizeOnDiskBytes = appSizeBytes,
+        )
+        syncFile(RuntimePaths.steamLibraryFoldersFile(context), libraryFoldersContent)
+        syncFile(RuntimePaths.stsHomeSteamLibraryFoldersFile(context), libraryFoldersContent)
+        syncFile(RuntimePaths.stsHomeSteamConfigLibraryFoldersFile(context), libraryFoldersContent)
+        syncFile(RuntimePaths.stsHomeLocalShareSteamLibraryFoldersFile(context), libraryFoldersContent)
+
+        // Standard Linux Steam uses capital "Steam" under ~/.local/share/Steam/steamapps, whereas
+        // MTS SteamSearch checks lowercase ".local/share/steam/steamapps". On Android's
+        // case-insensitive FUSE storage both resolve to the same file; on case-sensitive
+        // filesystems write the capitalized copy as well.
+        val capitalizedLocalShareVdf = File(
+            RuntimePaths.stsHome(context),
+            ".local/share/Steam/steamapps/libraryfolders.vdf",
+        )
+        if (!capitalizedLocalShareVdf.isFile || !isSameFile(
+                capitalizedLocalShareVdf,
+                RuntimePaths.stsHomeLocalShareSteamLibraryFoldersFile(context),
+            )
+        ) {
+            syncFile(capitalizedLocalShareVdf, libraryFoldersContent)
+        }
+
+        return SyncResult(
+            appSizeOnDiskBytes = appSizeBytes,
+            workshopItemCount = workshopEntries.size,
+            writtenFiles = writtenFiles,
+        )
+    }
+
+    private fun collectSteamLayoutWorkshopEntries(context: Context): List<WorkshopManifestEntry> {
+        val appContentDir = File(RuntimePaths.steamWorkshopContentDir(context), STS_APP_ID.toString())
+        if (!Files.isDirectory(appContentDir.toPath(), NOFOLLOW_LINKS)) {
+            return emptyList()
+        }
+        val appIdUInt = STS_APP_ID.toUInt()
+        val packageUpdatedSecById = HashMap<ULong, Long>()
+        runCatching { InstalledModPackages.list(context) }
+            .getOrDefault(emptyList())
+            .forEach { pkg ->
+                val workshop = pkg.workshop ?: return@forEach
+                if (workshop.appId != appIdUInt) return@forEach
+                val expectedContentDir = File(appContentDir, workshop.id.toString())
+                if (isSamePath(pkg.content, expectedContentDir)) {
+                    val updatedSec = (workshop.updatedAt / 1000L).coerceAtLeast(0L)
+                    val existing = packageUpdatedSecById[workshop.id]
+                    if (existing == null || updatedSec > existing) {
+                        packageUpdatedSecById[workshop.id] = updatedSec
+                    }
+                }
+            }
+
+        val metadataUpdatedSecById = HashMap<ULong, Long>()
+        runCatching { WorkshopMetadataStore(context).load() }
+            .getOrDefault(emptyList())
+            .forEach { record: WorkshopInstalledModRecord ->
+                if (record.appId != appIdUInt) return@forEach
+                val updatedSec = (record.updatedAtMillis / 1000L).coerceAtLeast(0L)
+                val existing = metadataUpdatedSecById[record.publishedFileId]
+                if (existing == null || updatedSec > existing) {
+                    metadataUpdatedSecById[record.publishedFileId] = updatedSec
+                }
+            }
+
+        return appContentDir.listFiles().orEmpty()
+            .asSequence()
+            .filter { child ->
+                !child.name.startsWith(".") &&
+                    Files.isDirectory(child.toPath(), NOFOLLOW_LINKS)
+            }
+            .mapNotNull { child ->
+                val publishedFileId = child.name.toULongOrNull() ?: return@mapNotNull null
+                val fallbackUpdatedSec = (child.lastModified() / 1000L).coerceAtLeast(0L)
+                val updatedSec = packageUpdatedSecById[publishedFileId]
+                    ?.takeIf { it > 0L }
+                    ?: metadataUpdatedSecById[publishedFileId]?.takeIf { it > 0L }
+                    ?: fallbackUpdatedSec
+                WorkshopManifestEntry(
+                    publishedFileId = publishedFileId,
+                    sizeBytes = measureDirectoryBytes(child),
+                    timeUpdatedSec = updatedSec,
+                )
+            }
+            .sortedBy(WorkshopManifestEntry::publishedFileId)
+            .toList()
+    }
+
+    internal fun buildAppManifestAcf(
+        appId: Int = STS_APP_ID,
+        lastUpdatedSec: Long,
+        sizeOnDiskBytes: Long,
+        buildId: String = STS_DEFAULT_BUILD_ID,
+    ): String = buildString {
+        append("\"AppState\"\n")
+        append("{\n")
+        appendVdfField(1, "appid", appId.toString())
+        appendVdfField(1, "Universe", STEAM_UNIVERSE_PUBLIC)
+        appendVdfField(1, "name", STS_APP_NAME)
+        appendVdfField(1, "StateFlags", STEAM_STATE_FULLY_INSTALLED)
+        appendVdfField(1, "installdir", STS_INSTALL_DIR_NAME)
+        appendVdfField(1, "LastUpdated", lastUpdatedSec.coerceAtLeast(0L).toString())
+        appendVdfField(1, "SizeOnDisk", sizeOnDiskBytes.coerceAtLeast(0L).toString())
+        appendVdfField(1, "buildid", buildId)
+        appendVdfField(1, "AutoUpdateBehavior", "0")
+        appendVdfField(1, "AllowOtherDownloadsWhileRunning", "0")
+        appendVdfField(1, "ScheduledAutoUpdate", "0")
+        append("}\n")
+    }
+
+    internal fun buildLibraryFoldersVdf(
+        libraryRootPath: String,
+        appId: Int = STS_APP_ID,
+        appSizeOnDiskBytes: Long,
+    ): String = buildString {
+        append("\"libraryfolders\"\n")
+        append("{\n")
+        append("\t\"0\"\n")
+        append("\t{\n")
+        appendVdfField(2, "path", libraryRootPath)
+        appendVdfField(2, "label", "")
+        appendVdfField(2, "contentid", "0")
+        appendVdfField(2, "totalsize", "0")
+        appendVdfField(2, "update_clean_bytes_tally", "0")
+        appendVdfField(2, "time_last_update_verified", "0")
+        append("\t\t\"apps\"\n")
+        append("\t\t{\n")
+        appendVdfField(3, appId.toString(), appSizeOnDiskBytes.coerceAtLeast(0L).toString())
+        append("\t\t}\n")
+        append("\t}\n")
+        append("}\n")
+    }
+
+    internal fun buildAppWorkshopAcf(
+        appId: Int = STS_APP_ID,
+        entries: List<WorkshopManifestEntry>,
+    ): String {
+        val sorted = entries.sortedBy(WorkshopManifestEntry::publishedFileId)
+        val totalSize = sorted.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+        val maxUpdatedSec = sorted.maxOfOrNull { it.timeUpdatedSec.coerceAtLeast(0L) } ?: 0L
+        return buildString {
+            append("\"AppWorkshop\"\n")
+            append("{\n")
+            appendVdfField(1, "appid", appId.toString())
+            appendVdfField(1, "SizeOnDisk", totalSize.toString())
+            appendVdfField(1, "NeedsUpdate", "0")
+            appendVdfField(1, "NeedsDownload", "0")
+            appendVdfField(1, "TimeLastUpdated", maxUpdatedSec.toString())
+            appendVdfField(1, "TimeLastAppRan", "0")
+            appendVdfField(1, "LastBuildID", "0")
+            append("\t\"WorkshopItemsInstalled\"\n")
+            append("\t{\n")
+            for (entry in sorted) {
+                append("\t\t\"").append(entry.publishedFileId).append("\"\n")
+                append("\t\t{\n")
+                appendVdfField(3, "size", entry.sizeBytes.coerceAtLeast(0L).toString())
+                appendVdfField(3, "timeupdated", entry.timeUpdatedSec.coerceAtLeast(0L).toString())
+                appendVdfField(3, "manifest", "0")
+                append("\t\t}\n")
+            }
+            append("\t}\n")
+            append("\t\"WorkshopItemDetails\"\n")
+            append("\t{\n")
+            for (entry in sorted) {
+                append("\t\t\"").append(entry.publishedFileId).append("\"\n")
+                append("\t\t{\n")
+                appendVdfField(3, "manifest", "0")
+                appendVdfField(3, "timeupdated", entry.timeUpdatedSec.coerceAtLeast(0L).toString())
+                appendVdfField(3, "timetouched", entry.timeUpdatedSec.coerceAtLeast(0L).toString())
+                append("\t\t}\n")
+            }
+            append("\t}\n")
+            append("}\n")
+        }
+    }
+
+    private fun StringBuilder.appendVdfField(indentTabs: Int, key: String, value: String) {
+        repeat(indentTabs) { append('\t') }
+        append('"').append(escapeVdfValue(key)).append("\"\t\t\"")
+            .append(escapeVdfValue(value)).append("\"\n")
+    }
+
+    private fun escapeVdfValue(raw: String): String =
+        raw.replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\r", "")
+            .replace("\n", "")
+            .replace("\t", " ")
+
+    private fun measureDirectoryBytes(root: File): Long {
+        if (!Files.isDirectory(root.toPath(), NOFOLLOW_LINKS)) {
+            return 0L
+        }
+        var total = 0L
+        val stack = ArrayDeque<File>()
+        stack.addLast(root)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            val children = current.listFiles() ?: continue
+            for (child in children) {
+                val path = child.toPath()
+                if (Files.isSymbolicLink(path)) continue
+                if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
+                    stack.addLast(child)
+                } else if (Files.isRegularFile(path, NOFOLLOW_LINKS)) {
+                    total += child.length().coerceAtLeast(0L)
+                }
+            }
+        }
+        return total
+    }
+
+    @Throws(IOException::class)
+    private fun writeIfChangedAtomically(target: File, content: String): Boolean {
+        if (Files.isRegularFile(target.toPath(), NOFOLLOW_LINKS)) {
+            val existing = runCatching { target.readText(StandardCharsets.UTF_8) }.getOrNull()
+            if (existing == content) {
+                return false
+            }
+        }
+        WorkshopJsonFileStore.writeAtomically(target, content)
+        return true
+    }
+
+    private fun isSamePath(left: File, right: File): Boolean =
+        runCatching { left.canonicalFile == right.canonicalFile }
+            .getOrElse { left.absoluteFile == right.absoluteFile }
+
+    private fun isSameFile(left: File, right: File): Boolean =
+        runCatching { Files.isSameFile(left.toPath(), right.toPath()) }.getOrDefault(false)
+}
