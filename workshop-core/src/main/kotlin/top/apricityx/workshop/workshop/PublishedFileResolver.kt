@@ -20,6 +20,12 @@ class PublishedFileResolver(
     suspend fun resolve(
         appId: UInt,
         publishedFileId: ULong,
+    ): ResolvedWorkshopItem = resolve(appId, publishedFileId, exact = false)
+
+    internal suspend fun resolve(
+        appId: UInt,
+        publishedFileId: ULong,
+        exact: Boolean,
     ): ResolvedWorkshopItem = withContext(Dispatchers.IO) {
         val requestBody = FormBody.Builder()
             .add("itemcount", "1")
@@ -48,6 +54,10 @@ class PublishedFileResolver(
             if (details.result != 1) {
                 throw WorkshopDownloadException("Steam returned result=${details.result} for published file")
             }
+            if (exact && (details.publishedFileId.toULongOrNull() != publishedFileId ||
+                    details.consumerAppId != appId.toLong())) {
+                throw WorkshopDownloadException("Steam returned a different Workshop item or application")
+            }
 
             val fileType = details.fileType ?: WORKSHOP_FILE_TYPE_COMMUNITY
 
@@ -60,7 +70,11 @@ class PublishedFileResolver(
             }
 
             val title = details.title.takeIf(String::isNotBlank) ?: "Workshop $publishedFileId"
-            val filename = details.filename.substringAfterLast('/').ifBlank { "${publishedFileId}.bin" }
+            val filename = if (exact) {
+                details.filename.replace('\\', '/').substringAfterLast('/')
+            } else {
+                details.filename.substringAfterLast('/').ifBlank { "${publishedFileId}.bin" }
+            }
 
             when {
                 !details.fileUrl.isNullOrBlank() -> ResolvedWorkshopItem.DirectUrlItem(
@@ -103,6 +117,8 @@ private data class GetPublishedFileDetailsResponse(
 
 @Serializable
 private data class PublishedFileDetailsDto(
+    @SerialName("publishedfileid")
+    val publishedFileId: String = "",
     val result: Int = 0,
     val title: String = "",
     val filename: String = "",

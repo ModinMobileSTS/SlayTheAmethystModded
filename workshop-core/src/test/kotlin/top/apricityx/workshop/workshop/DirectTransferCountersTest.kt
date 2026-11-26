@@ -1,11 +1,13 @@
 package top.apricityx.workshop.workshop
 
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.flow.toList
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -59,5 +61,47 @@ class DirectTransferCountersTest {
         assertEquals(0L, progress.single().receivedBytes)
         assertEquals(0L, progress.single().diskWriteBytes)
         assertEquals(1, calls)
+    }
+
+    @Test fun isolatedDownloadKeepsPublisherFilenameAndExcludesDownloaderFiles() = runBlocking {
+        val payload = tmp.newFolder("payload")
+        val work = tmp.newFolder("work")
+        val body = "steam package".toByteArray()
+        val metadata = """{"response":{"publishedfiledetails":[{"publishedfileid":"123","result":1,"title":"Example","filename":"Folder/Case ? Mod.jar","file_url":"https://example.invalid/mod","file_size":${body.size},"consumer_app_id":646570,"time_updated":12345}]}}"""
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val bytes = if (chain.request().url.host == "example.invalid") body else metadata.toByteArray()
+            Response.Builder().request(chain.request()).code(200).protocol(Protocol.HTTP_1_1)
+                .message("OK").body(bytes.toResponseBody()).build()
+        }.build()
+        val events = WorkshopDownloadEngine.createDefault(client)
+            .download(WorkshopDownloadRequest(646570u, 123uL, payload, work)).toList()
+        val completed = events.filterIsInstance<DownloadEvent.Completed>().single()
+        assertEquals("Case ? Mod.jar", completed.files.single().relativePath)
+        assertEquals(emptyList<String>(), completed.originalDirectories)
+        assertEquals(listOf("Case ? Mod.jar"), payload.list()?.toList())
+        assertEquals(setOf("download.log", "metadata.json"), work.list()?.toSet())
+        assertFalse(payload.resolve("metadata.json").exists())
+    }
+
+    @Test fun sharedTransferStillResolvesThatItemsLatestPayloadOnEveryRun() = runBlocking {
+        var resolves = 0
+        val body = ByteArray(10)
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val bytes = if (chain.request().url.host == "example.invalid") {
+                body
+            } else {
+                val version = ++resolves
+                """{"response":{"publishedfiledetails":[{"publishedfileid":"123","result":1,"filename":"Version $version.jar","file_url":"https://example.invalid/mod","file_size":${body.size},"consumer_app_id":646570,"time_updated":$version}]}}""".toByteArray()
+            }
+            Response.Builder().request(chain.request()).code(200).protocol(Protocol.HTTP_1_1)
+                .message("OK").body(bytes.toResponseBody()).build()
+        }.build()
+        val engine = WorkshopDownloadEngine.createDefault(client, batchTransfer = WorkshopBatchTransfer(8))
+        for (version in 1..2) {
+            val events = engine.download(WorkshopDownloadRequest(646570u, 123uL,
+                tmp.newFolder("payload-$version"), tmp.newFolder("work-$version"))).toList()
+            assertEquals("Version $version.jar", events.filterIsInstance<DownloadEvent.Completed>().single().files.single().relativePath)
+        }
+        assertEquals(2, resolves)
     }
 }

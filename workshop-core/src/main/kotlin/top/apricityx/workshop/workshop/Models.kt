@@ -7,6 +7,10 @@ data class WorkshopDownloadRequest(
     val appId: UInt,
     val publishedFileId: ULong,
     val outputDir: File,
+    /** When set, keep downloader files outside the payload and require exact original paths. */
+    val workDir: File? = null,
+    /** Only for an empty disposable payload; deliberately does not support resume. */
+    val writeChunksDirectly: Boolean = false,
 )
 
 @Serializable
@@ -44,7 +48,11 @@ sealed interface DownloadEvent {
         val writeTotalBytes: Long? = totalBytes,
     ) : DownloadEvent
     data class FileCompleted(val file: DownloadedFileInfo) : DownloadEvent
-    data class Completed(val files: List<DownloadedFileInfo>) : DownloadEvent
+    data class Completed(
+        val files: List<DownloadedFileInfo>,
+        /** null when the transport cannot attest to the entire original tree. */
+        val originalDirectories: List<String>? = null,
+    ) : DownloadEvent
     data class Failed(val message: String) : DownloadEvent
 }
 

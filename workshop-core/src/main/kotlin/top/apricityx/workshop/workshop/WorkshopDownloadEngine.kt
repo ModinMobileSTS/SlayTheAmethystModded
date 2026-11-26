@@ -22,11 +22,12 @@ class WorkshopDownloadEngine(
 ) {
     fun download(request: WorkshopDownloadRequest): Flow<DownloadEvent> = channelFlow {
         request.outputDir.mkdirs()
-        val logFile = File(request.outputDir, "download.log").apply {
+        val workDir = request.workDir ?: request.outputDir
+        val logFile = File(workDir, "download.log").apply {
             parentFile?.mkdirs()
             writeText("")
         }
-        val metadataFile = File(request.outputDir, "metadata.json")
+        val metadataFile = File(workDir, "metadata.json")
         val completedFiles = linkedMapOf<String, DownloadedFileInfo>()
 
         suspend fun emitEvent(event: DownloadEvent) {
@@ -45,15 +46,16 @@ class WorkshopDownloadEngine(
             send(DownloadEvent.StateChanged(DownloadState.Resolving))
             emitLog("Resolving workshop metadata for app=${request.appId} publishedFileId=${request.publishedFileId}")
 
-            val resolved = resolver.resolve(request.appId, request.publishedFileId)
+            val resolved = resolver.resolve(request.appId, request.publishedFileId, exact = request.workDir != null)
             metadataFile.writeText(resolved.metadataJson)
             emitLog("Metadata saved to ${metadataFile.name}")
 
-            when (resolved) {
+            val originalDirectories = when (resolved) {
                 is ResolvedWorkshopItem.DirectUrlItem -> {
                     send(DownloadEvent.StateChanged(DownloadState.Downloading))
                     emitLog("Using file_url direct download path")
                     directDownloader.download(request, resolved, ::emitEvent, ::emitLog)
+                    emptyList()
                 }
 
                 is ResolvedWorkshopItem.UgcManifestItem -> {
@@ -69,7 +71,7 @@ class WorkshopDownloadEngine(
                 .ifEmpty { discoverFiles(request.outputDir) }
             send(DownloadEvent.StateChanged(DownloadState.Success))
             emitLog("Download finished with ${files.size} discovered files")
-            send(DownloadEvent.Completed(files))
+            send(DownloadEvent.Completed(files, originalDirectories.takeIf { completedFiles.isNotEmpty() }))
         } catch (error: CancellationException) {
             throw error
         } catch (error: InterruptedException) {
@@ -96,6 +98,7 @@ class WorkshopDownloadEngine(
             maxConcurrentChunks: Int = UgcWorkshopDownloader.DEFAULT_MAX_CONCURRENT_CHUNKS,
             allowPublicCdnFallbackOnSessionFailure: Boolean = true,
             publishedFileLanguage: String? = null,
+            batchTransfer: WorkshopBatchTransfer? = null,
         ): WorkshopDownloadEngine {
             val directoryClient = SteamDirectoryClient(client)
             return WorkshopDownloadEngine(
@@ -112,6 +115,7 @@ class WorkshopDownloadEngine(
                     sessionFactory = sessionFactory,
                     sessionConnector = sessionConnector,
                     allowPublicCdnFallbackOnSessionFailure = allowPublicCdnFallbackOnSessionFailure,
+                    batchTransfer = batchTransfer,
                 ),
             )
         }

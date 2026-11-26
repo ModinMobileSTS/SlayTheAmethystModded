@@ -6,6 +6,8 @@ import top.apricityx.workshop.steam.protocol.SteamCmSession
 import top.apricityx.workshop.steam.protocol.SteamContentClient
 import top.apricityx.workshop.steam.protocol.SteamDirectoryClient
 import top.apricityx.workshop.steam.protocol.SteamAuthenticationException
+import top.apricityx.workshop.steam.protocol.SteamProtocolException
+import top.apricityx.workshop.steam.protocol.SteamServiceMethodException
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +47,7 @@ class UgcWorkshopDownloader(
      * globally weighted list, so mainland clients otherwise get overseas edges.
      */
     private val preferSteamChinaCdn: Boolean = false,
+    private val batchTransfer: WorkshopBatchTransfer? = null,
 ) {
     suspend fun download(
         request: WorkshopDownloadRequest,
@@ -52,8 +55,11 @@ class UgcWorkshopDownloader(
         emit: suspend (DownloadEvent) -> Unit,
         log: suspend (String) -> Unit,
     ) = withContext(Dispatchers.IO) {
+        if (request.writeChunksDirectly) check(request.workDir != null) {
+            "Direct Workshop writes require a separate work directory"
+        }
         log("Loading Steam CM websocket candidates")
-        val cmServers = directoryClient.loadServers()
+        val cmServers = batchTransfer?.cmServers(directoryClient) ?: directoryClient.loadServers()
         log("Loaded ${cmServers.size} CM websocket candidates")
         val cdnTransport = SteamCdnTransport(client)
 
@@ -74,7 +80,8 @@ class UgcWorkshopDownloader(
                     }
                 }
 
-            val manifestRequestCode = runCatching {
+            val metadataLogLock = Mutex()
+            suspend fun loadManifestRequestCode(): ULong = runCatching {
                 contentClient.getManifestRequestCode(
                     appId = request.appId,
                     depotId = item.depotId,
@@ -82,16 +89,33 @@ class UgcWorkshopDownloader(
                 )
             }.getOrElse {
                 if (it is CancellationException || it is InterruptedException) throw it
-                log("Manifest request code unavailable, retrying without request code: ${it.message}")
+                if (request.writeChunksDirectly) {
+                    currentCoroutineContext().ensureActive()
+                    if (it.isSteamRateLimited(includeServiceMethod = true)) throw WorkshopSteamRateLimitedException(it)
+                }
+                metadataLogLock.withLock {
+                    log("Manifest request code unavailable, retrying without request code: ${it.message}")
+                }
                 0uL
             }
 
-            val contentServers = runCatching {
+            suspend fun loadContentServers(): List<CdnServer> = runCatching {
                 contentClient.getServersForSteamPipe()
             }.getOrElse {
                 if (it is CancellationException || it is InterruptedException) throw it
-                log("Falling back to public content server directory API")
-                directoryClient.loadContentServers()
+                if (request.writeChunksDirectly) currentCoroutineContext().ensureActive()
+                metadataLogLock.withLock { log("Falling back to public content server directory API") }
+                batchTransfer?.publicCdnServers(directoryClient) ?: directoryClient.loadContentServers()
+            }
+
+            val (manifestRequestCode, contentServers) = if (request.writeChunksDirectly) {
+                coroutineScope {
+                    val code = async { loadManifestRequestCode() }
+                    val servers = async { loadContentServers() }
+                    code.await() to servers.await()
+                }
+            } else {
+                loadManifestRequestCode() to loadContentServers()
             }
 
             require(contentServers.isNotEmpty()) { "No CDN servers available for SteamPipe" }
@@ -111,7 +135,7 @@ class UgcWorkshopDownloader(
             }
             val cdnAuthTokenCache = ConcurrentHashMap<String, String>()
 
-            val depotKey = runCatching {
+            suspend fun requestDepotKey(): Result<ByteArray> = runCatching {
                 session.requestDepotDecryptionKey(
                     appId = request.appId,
                     depotId = item.depotId,
@@ -120,10 +144,19 @@ class UgcWorkshopDownloader(
                 log("Loaded depot key for depot=${item.depotId}")
             }.onFailure {
                 if (it is CancellationException || it is InterruptedException) throw it
+                if (request.writeChunksDirectly) {
+                    currentCoroutineContext().ensureActive()
+                    if (it.isSteamRateLimited(includeServiceMethod = true) || it.isDepotKeyRateLimited()) {
+                        throw WorkshopSteamRateLimitedException(it)
+                    }
+                }
                 log("Depot key request failed for depot=${item.depotId}: ${it.message}")
-            }.getOrNull()
+            }
+            val explicitlyPublic = request.writeChunksDirectly && item.isExplicitlyPublicFor(request)
+            val eagerDepotKey = if (explicitlyPublic) null else requestDepotKey().getOrNull()
 
             val manifest = downloadManifest(
+                exact = request.workDir != null,
                 appId = request.appId,
                 item = item,
                 contentServers = serverPool.downloadServers,
@@ -134,6 +167,12 @@ class UgcWorkshopDownloader(
                 cdnAuthTokenCache = cdnAuthTokenCache,
                 log = log,
             )
+            val publicChunks = if (explicitlyPublic && !manifest.filenamesEncrypted &&
+                manifest.files.all { it.chunks.isEmpty() || it.shaContent.size == 20 }
+            ) {
+                PublicSteamPipeChunks { requestDepotKey().getOrThrow() }
+            } else null
+            val depotKey = if (explicitlyPublic && publicChunks == null) requestDepotKey().getOrNull() else eagerDepotKey
             val preparedManifest = when {
                 manifest.filenamesEncrypted && depotKey != null -> {
                     log("Decrypting encrypted manifest filenames with depot key")
@@ -151,15 +190,32 @@ class UgcWorkshopDownloader(
 
                 else -> manifest
             }
+            val processChunk: suspend (ByteArray, ManifestChunk) -> ByteArray =
+                publicChunks?.let { it::process } ?: { raw, chunk -> ChunkProcessor.process(raw, chunk, depotKey) }
+            val freshPayload = if (request.writeChunksDirectly) {
+                FreshWorkshopPayload(request.outputDir, preparedManifest).also { it.prepare() }
+            } else null
+            if (request.workDir != null && freshPayload == null) {
+                val known = hashSetOf<String>()
+                for (file in preparedManifest.files) {
+                    val path = file.path.trimEnd('/')
+                    val valid = path.split('/').none { it.isEmpty() || it == "." || it == ".." } &&
+                        path.none { it == '\\' || it.isISOControl() }
+                    if (preparedManifest.filenamesEncrypted || !file.linkTarget.isNullOrBlank() ||
+                        !valid || !known.add(path)) {
+                        throw WorkshopDownloadException("Workshop manifest does not describe a safe, exact file tree")
+                    }
+                }
+            }
 
             emit(DownloadEvent.StateChanged(DownloadState.Downloading))
-            val chunks = preparedManifest.uniqueChunks()
+            val chunks = freshPayload?.chunks ?: preparedManifest.uniqueChunks()
             val totalBytes = chunks.sumOf { it.uncompressedLength.toLong() }
-            val outputFiles = preparedManifest.files.filter {
+            val outputFiles = if (freshPayload != null) emptyList() else preparedManifest.files.filter {
                 it.linkTarget.isNullOrBlank() && !preparedManifest.requiresDirectory(it)
             }
-            val totalFiles = outputFiles.size
-            val writeTotal = totalBytes + outputFiles.sumOf { it.size }
+            val totalFiles = freshPayload?.fileCount ?: outputFiles.size
+            val writeTotal = freshPayload?.payloadBytes ?: (totalBytes + outputFiles.sumOf { it.size })
             log("Manifest ${preparedManifest.manifestId} contains ${preparedManifest.files.size} files and ${chunks.size} unique chunks")
             val received = AtomicLong()
             val diskWrites = AtomicLong()
@@ -173,9 +229,11 @@ class UgcWorkshopDownloader(
                     reportLock.withLock {
                         lastWritten = maxOf(lastWritten, event.writtenBytes)
                         lastChunk = maxOf(lastChunk, event.completedChunks ?: 0)
+                        val writes = diskWrites.get()
                         emit(event.copy(writtenBytes = lastWritten, completedChunks = lastChunk,
-                            receivedBytes = received.get(), diskWriteBytes = diskWrites.get(),
-                            writeProgressBytes = maxOf(lastWritten, event.writeProgressBytes), writeTotalBytes = writeTotal))
+                            receivedBytes = received.get(), diskWriteBytes = writes,
+                            writeProgressBytes = if (freshPayload != null) writes else maxOf(lastWritten, event.writeProgressBytes),
+                            writeTotalBytes = writeTotal))
                     }
                 } else emit(event)
             }
@@ -190,7 +248,7 @@ class UgcWorkshopDownloader(
                 ),
             )
 
-            val stageDir = File(request.outputDir, ".chunks").apply { mkdirs() }
+            val stageDir = if (freshPayload == null) File(request.workDir ?: request.outputDir, ".chunks").apply { mkdirs() } else null
             cacheChunks(
                 appId = request.appId,
                 depotId = item.depotId,
@@ -201,7 +259,8 @@ class UgcWorkshopDownloader(
                 cdnAuthTokenCache = cdnAuthTokenCache,
                 chunks = chunks,
                 stageDir = stageDir,
-                depotKey = depotKey,
+                freshPayload = freshPayload,
+                processChunk = processChunk,
                 totalFiles = totalFiles,
                 received = received,
                 diskWrites = diskWrites,
@@ -209,10 +268,23 @@ class UgcWorkshopDownloader(
                 log = log,
             )
 
+            if (freshPayload != null) {
+                var completed = 0
+                val verified: suspend (DownloadedFileInfo) -> Unit = { verified ->
+                    emit(DownloadEvent.FileCompleted(verified))
+                    report(DownloadEvent.Progress(totalBytes, totalBytes, chunks.size, chunks.size, ++completed, totalFiles))
+                }
+                if (publicChunks != null && publicChunks.hasKeylessChunks) {
+                    publicChunks.verify(request.outputDir, preparedManifest, freshPayload.directories, log, verified)
+                } else {
+                    freshPayload.verify(log, verified)
+                }
+                return@use freshPayload.directories
+            }
             assembleFiles(
                 manifest = preparedManifest,
                 outputDir = request.outputDir,
-                stageDir = stageDir,
+                stageDir = checkNotNull(stageDir),
                 totalBytes = totalBytes,
                 totalChunks = chunks.size,
                 totalFiles = totalFiles,
@@ -220,13 +292,20 @@ class UgcWorkshopDownloader(
                 emit = report,
                 log = log,
             )
+            if (preparedManifest.filenamesEncrypted || preparedManifest.files.any { !it.linkTarget.isNullOrBlank() }) {
+                null
+            } else {
+                preparedManifest.files.filter(preparedManifest::requiresDirectory).map { it.path }
+            }
         }
     }
 
-    private fun Throwable.isSteamRateLimited(): Boolean {
+    private fun Throwable.isSteamRateLimited(includeServiceMethod: Boolean = false): Boolean {
         var current: Throwable? = this
         while (current != null) {
-            if (current is SteamAuthenticationException && current.resultCode == STEAM_RESULT_RATE_LIMIT_EXCEEDED) {
+            if ((current is SteamAuthenticationException && current.resultCode == STEAM_RESULT_RATE_LIMIT_EXCEEDED) ||
+                (includeServiceMethod && current is SteamServiceMethodException && current.resultCode == STEAM_RESULT_RATE_LIMIT_EXCEEDED)
+            ) {
                 return true
             }
             current = current.cause
@@ -234,7 +313,14 @@ class UgcWorkshopDownloader(
         return false
     }
 
+    // The CM key RPC currently exposes the depot response EResult only in this protocol error.
+    private fun Throwable.isDepotKeyRateLimited(): Boolean =
+        this is SteamProtocolException &&
+            message?.let { it.startsWith("Steam depot key request failed ") &&
+                it.endsWith(" with EResult=$STEAM_RESULT_RATE_LIMIT_EXCEEDED") } == true
+
     private suspend fun downloadManifest(
+        exact: Boolean,
         appId: UInt,
         item: ResolvedWorkshopItem.UgcManifestItem,
         contentServers: List<CdnServer>,
@@ -267,7 +353,11 @@ class UgcWorkshopDownloader(
                     cdnTransport = cdnTransport,
                     cdnAuthTokenCache = cdnAuthTokenCache,
                 )
-                return DepotManifestParser.parse(unzipSingleEntry(bytes))
+                val manifest = DepotManifestParser.parse(unzipSingleEntry(bytes), preserveFilenameSpaces = exact)
+                if (exact && (manifest.depotId != item.depotId || manifest.manifestId != item.manifestId)) {
+                    throw WorkshopDownloadException("Unexpected Workshop manifest identity")
+                }
+                return manifest
             } catch (error: Throwable) {
                 if (error is CancellationException || error is InterruptedException) throw error
                 lastError = error
@@ -286,58 +376,67 @@ class UgcWorkshopDownloader(
         cdnTransport: SteamCdnTransport,
         cdnAuthTokenCache: ConcurrentHashMap<String, String>,
         chunks: List<ManifestChunk>,
-        stageDir: File,
-        depotKey: ByteArray?,
+        stageDir: File?,
+        freshPayload: FreshWorkshopPayload?,
+        processChunk: suspend (ByteArray, ManifestChunk) -> ByteArray,
         totalFiles: Int,
         received: AtomicLong,
         diskWrites: AtomicLong,
         emit: suspend (DownloadEvent) -> Unit,
         log: suspend (String) -> Unit,
     ) = coroutineScope {
-        val semaphore = Semaphore(maxConcurrentChunks.coerceAtLeast(1))
         val totalBytes = chunks.sumOf { it.uncompressedLength.toLong() }
         val downloaded = java.util.concurrent.atomic.AtomicLong(0L)
         val completedChunks = AtomicInteger(0)
         val totalChunks = chunks.size
 
-        chunks.mapIndexed { chunkIndex, chunk ->
-            async(Dispatchers.IO) {
-                semaphore.withPermit {
-                    currentCoroutineContext().ensureActive()
-                    val stageFile = File(stageDir, "${chunk.idHex}.chunk")
-                    if (tryReuseCachedChunk(stageFile, chunk, downloaded, completedChunks, totalBytes, totalChunks, totalFiles, emit)) {
-                        return@withPermit
-                    }
-
-                    val processed = downloadChunkWithRetries(
-                        appId = appId,
-                        depotId = depotId,
-                        contentServers = contentServers,
-                        proxyServer = proxyServer,
-                        contentClient = contentClient,
-                        cdnTransport = cdnTransport,
-                        cdnAuthTokenCache = cdnAuthTokenCache,
-                        chunk = chunk,
-                        depotKey = depotKey,
-                        serverStartOffset = chunkIndex,
-                        received = received,
-                        log = log,
-                    )
-                    writeAtomically(stageFile, processed)
-                    diskWrites.addAndGet(processed.size.toLong())
-                    emit(
-                        DownloadEvent.Progress(
-                            writtenBytes = downloaded.addAndGet(processed.size.toLong()),
-                            totalBytes = totalBytes,
-                            completedChunks = completedChunks.incrementAndGet(),
-                            totalChunks = totalChunks,
-                            completedFiles = 0,
-                            totalFiles = totalFiles,
-                        ),
-                    )
-                }
+        suspend fun transfer(chunkIndex: Int, chunk: ManifestChunk) {
+            currentCoroutineContext().ensureActive()
+            val stageFile = stageDir?.let { File(it, "${chunk.idHex}.chunk") }
+            if (stageFile != null && tryReuseCachedChunk(stageFile, chunk, downloaded, completedChunks, totalBytes, totalChunks, totalFiles, emit)) return
+            val processed = downloadChunkWithRetries(
+                appId = appId,
+                depotId = depotId,
+                contentServers = contentServers,
+                proxyServer = proxyServer,
+                contentClient = contentClient,
+                cdnTransport = cdnTransport,
+                cdnAuthTokenCache = cdnAuthTokenCache,
+                chunk = chunk,
+                processChunk = processChunk,
+                serverStartOffset = chunkIndex,
+                received = received,
+                log = log,
+            )
+            val bytesWritten = if (freshPayload != null) freshPayload.write(chunk, processed) else {
+                writeAtomically(checkNotNull(stageFile), processed)
+                processed.size.toLong()
             }
-        }.awaitAll()
+            diskWrites.addAndGet(bytesWritten)
+            emit(
+                DownloadEvent.Progress(
+                    writtenBytes = downloaded.addAndGet(processed.size.toLong()),
+                    totalBytes = totalBytes,
+                    completedChunks = completedChunks.incrementAndGet(),
+                    totalChunks = totalChunks,
+                    completedFiles = 0,
+                    totalFiles = totalFiles,
+                ),
+            )
+        }
+        if (freshPayload != null) {
+            withContext(Dispatchers.IO) {
+                forEachWorkshopChunkInWorkers(chunks, maxConcurrentChunks, ::transfer)
+            }
+        } else {
+            val semaphore = Semaphore(maxConcurrentChunks.coerceAtLeast(1))
+            chunks.mapIndexed { chunkIndex, chunk ->
+                async(Dispatchers.IO) {
+                    semaphore.withPermit { transfer(chunkIndex, chunk) }
+                }
+            }.awaitAll()
+        }
+        Unit
     }
 
     private suspend fun tryReuseCachedChunk(
@@ -381,7 +480,7 @@ class UgcWorkshopDownloader(
         cdnTransport: SteamCdnTransport,
         cdnAuthTokenCache: ConcurrentHashMap<String, String>,
         chunk: ManifestChunk,
-        depotKey: ByteArray?,
+        processChunk: suspend (ByteArray, ManifestChunk) -> ByteArray,
         serverStartOffset: Int = 0,
         received: AtomicLong,
         log: suspend (String) -> Unit,
@@ -395,21 +494,17 @@ class UgcWorkshopDownloader(
                 try {
                     currentCoroutineContext().ensureActive()
                     val path = "depot/$depotId/chunk/${chunk.idHex}"
-                    val raw = requestBytes(
-                        server = server,
-                        proxyServer = proxyServer,
-                        path = path,
-                        query = cdnAuthTokenCache[server.host],
-                        appId = appId,
-                        depotId = depotId,
-                        contentClient = contentClient,
-                        cdnTransport = cdnTransport,
-                        cdnAuthTokenCache = cdnAuthTokenCache,
-                    )
+                    val fetch: suspend () -> ByteArray = {
+                        requestBytes(server, proxyServer, path, cdnAuthTokenCache[server.host], appId, depotId,
+                            contentClient, cdnTransport, cdnAuthTokenCache)
+                    }
+                    val raw = batchTransfer?.withChunkRequest(fetch) ?: fetch()
                     received.addAndGet(raw.size.toLong())
-                    return ChunkProcessor.process(raw, chunk, depotKey)
+                    return processChunk(raw, chunk)
                 } catch (error: Throwable) {
-                    if (error is CancellationException || error is InterruptedException) throw error
+                    if (error is CancellationException || error is InterruptedException ||
+                        error is WorkshopSteamRateLimitedException
+                    ) throw error
                     lastError = error
                     log("Chunk ${chunk.idHex} failed from ${server.host}: ${error.fullMessage()}")
                 }
@@ -503,25 +598,7 @@ class UgcWorkshopDownloader(
                     }
                 }
 
-                when (val validation = WorkshopFileIntegrityVerifier.assess(target, file)) {
-                    AssembledFileValidation.Verified -> Unit
-
-                    is AssembledFileValidation.ChunkVerifiedHashMismatch -> {
-                        log(
-                            "Assembled ${file.path} with valid chunk coverage, but manifest SHA-1 differed; " +
-                                "continuing expected=${validation.expectedShaHex} actual=${validation.actualShaHex}",
-                        )
-                    }
-
-                    is AssembledFileValidation.Invalid -> {
-                        throw WorkshopDownloadException(
-                            "Assembled file checksum mismatch for ${file.path} " +
-                                "(expected=${validation.expectedShaHex} actual=${validation.actualShaHex} " +
-                                "exactChunkCoverage=${validation.exactChunkCoverage} " +
-                                "chunkChecksumsValid=${validation.chunkChecksumsValid})",
-                        )
-                    }
-                }
+                verifyAssembledWorkshopFile(target, file, log)
             }
 
             emit(

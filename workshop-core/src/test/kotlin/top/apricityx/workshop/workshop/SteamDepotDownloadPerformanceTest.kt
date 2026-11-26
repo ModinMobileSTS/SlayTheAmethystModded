@@ -54,6 +54,102 @@ class SteamDepotDownloadPerformanceTest {
     private val suppliedCmServers = listOf(CmServer("cm.test:443", "websockets"))
 
     @Test(timeout = 10_000)
+    fun migrationWritesPayloadOnceWhereTheResumablePathWritesTwice() = runBlocking {
+        withFixture { root, server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse = when {
+                    request.url.encodedPath.contains("/GetCMListForConnect/") -> MockResponse.Builder().body(
+                        """{"response":{"serverlist":[{"endpoint":"cm.test:443","type":"websockets"}]}}""",
+                    ).build()
+                    request.url.encodedPath.contains("/manifest/") -> MockResponse.Builder().body(Buffer().write(manifestZip())).build()
+                    else -> MockResponse.Builder().body(Buffer().write(data)).build()
+                }
+            }
+            val client = routedClient(mapOf("api.steampowered.com" to server, "cdn.test" to server))
+            val downloader = UgcWorkshopDownloader(client, SteamDirectoryClient(client),
+                sessionFactory = { TestSession(listOf(testCdnServer("cdn.test"))) })
+            for (direct in listOf(false, true)) {
+                val payload = File(root, "payload-$direct").apply { mkdir() }
+                val work = File(root, "work-$direct").apply { mkdir() }
+                val progress = mutableListOf<DownloadEvent.Progress>()
+                val completed = mutableListOf<DownloadedFileInfo>()
+                val directories = downloader.download(
+                    WorkshopDownloadRequest(646570u, 123uL, payload, work, writeChunksDirectly = direct),
+                    ResolvedWorkshopItem.UgcManifestItem(123uL, 646571u, "Example", "{}"),
+                    { event ->
+                        if (event is DownloadEvent.Progress) progress.add(event)
+                        if (event is DownloadEvent.FileCompleted) completed.add(event.file)
+                    }, {},
+                )
+                assertArrayEquals(data, File(payload, "desktop-1.0.jar").readBytes())
+                assertEquals(listOf("desktop-1.0.jar"), completed.map(DownloadedFileInfo::relativePath))
+                assertEquals(emptyList<String>(), directories)
+                assertEquals(!direct, File(work, ".chunks").isDirectory)
+                val expected = data.size.toLong() * if (direct) 1 else 2
+                assertEquals(expected, progress.last().diskWriteBytes)
+                assertEquals(expected, progress.last().writeTotalBytes)
+                assertEquals(expected, progress.last().writeProgressBytes)
+            }
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun workshopItemsSharePublicDirectoryButUseTheirOwnManifestAndSession() = runBlocking {
+        withFixture { root, server ->
+            val directoryCalls = AtomicInteger()
+            val manifests = AtomicInteger()
+            val chunks = AtomicInteger()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.url.encodedPath
+                    return when {
+                        path.contains("/GetCMListForConnect/") -> {
+                            directoryCalls.incrementAndGet()
+                            MockResponse.Builder().body(
+                                """{"response":{"serverlist":[{"endpoint":"cm.test:443","type":"websockets"}]}}""",
+                            ).build()
+                        }
+                        path.contains("/manifest/") -> {
+                            manifests.incrementAndGet()
+                            val id = path.substringAfter("/manifest/").substringBefore('/').toLong()
+                            MockResponse.Builder().body(Buffer().write(manifestZip(id))).build()
+                        }
+                        else -> {
+                            check(path.contains("/chunk/"))
+                            chunks.incrementAndGet()
+                            MockResponse.Builder().body(Buffer().write(data)).build()
+                        }
+                    }
+                }
+            }
+            val client = routedClient(mapOf("api.steampowered.com" to server, "cdn.test" to server))
+            val batch = WorkshopBatchTransfer(8)
+            val sessions = AtomicInteger()
+            (123L..124L).map { id ->
+                async {
+                    val payload = File(root, "payload-$id").apply { mkdir() }
+                    val work = File(root, "work-$id").apply { mkdir() }
+                    val downloader = UgcWorkshopDownloader(client, SteamDirectoryClient(client),
+                        sessionFactory = {
+                            sessions.incrementAndGet()
+                            TestSession(listOf(testCdnServer("cdn.test")))
+                        },
+                        batchTransfer = batch)
+                    downloader.download(
+                        WorkshopDownloadRequest(646570u, id.toULong(), payload, work),
+                        ResolvedWorkshopItem.UgcManifestItem(id.toULong(), 646571u, "Example", "{}"), {}, {},
+                    )
+                    assertArrayEquals(data, File(payload, "desktop-1.0.jar").readBytes())
+                }
+            }.forEach { it.await() }
+            assertEquals(1, directoryCalls.get())
+            assertEquals(2, sessions.get())
+            assertEquals(2, manifests.get())
+            assertEquals(2, chunks.get())
+        }
+    }
+
+    @Test(timeout = 10_000)
     fun reusesCmDirectoryAndResolvesMetadataConcurrently() = runBlocking {
         withFixture { root, server ->
             serveFile(server)

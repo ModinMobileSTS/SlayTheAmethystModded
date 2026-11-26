@@ -103,7 +103,9 @@ object DepotManifestParser {
     private const val PROTOBUF_SIGNATURE_MAGIC = 0x1B81B817u
     private const val PROTOBUF_END_MAGIC = 0x32C415ABu
 
-    fun parse(bytes: ByteArray): DepotManifest {
+    fun parse(bytes: ByteArray): DepotManifest = parse(bytes, preserveFilenameSpaces = false)
+
+    internal fun parse(bytes: ByteArray, preserveFilenameSpaces: Boolean): DepotManifest {
         val input = DataInputStream(ByteArrayInputStream(bytes))
         var payload: ContentManifestPayload? = null
         var metadata: ContentManifestMetadata? = null
@@ -145,7 +147,7 @@ object DepotManifestParser {
             encryptedCrc = parsedMetadata.crcEncrypted.toUInt(),
             filenamesEncrypted = parsedMetadata.filenamesEncrypted,
             files = parsedPayload.mappingsList.map { mapping ->
-                val path = mapping.filename.sanitizeManifestString()
+                val path = if (preserveFilenameSpaces) mapping.filename.trimEnd('\u0000') else mapping.filename.sanitizeManifestString()
                 val linkTarget = mapping.linktarget
                     .sanitizeManifestString()
                     .takeIf(String::isNotBlank)

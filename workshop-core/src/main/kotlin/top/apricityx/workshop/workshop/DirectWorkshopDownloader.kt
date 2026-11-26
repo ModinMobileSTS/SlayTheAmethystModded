@@ -19,8 +19,14 @@ class DirectWorkshopDownloader(
         emit: suspend (DownloadEvent) -> Unit,
         log: suspend (String) -> Unit,
     ) = withContext(Dispatchers.IO) {
-        val outputFile = File(request.outputDir, sanitizeFileName(item.fileName))
-        val partialFile = File(request.outputDir, "${outputFile.name}.part")
+        val exact = request.workDir != null
+        val filename = if (!exact) sanitizeFileName(item.fileName) else item.fileName.also {
+            if (it.isBlank() || it == "." || it == ".." || it.any { c -> c == '/' || c == '\\' || c.isISOControl() }) {
+                throw WorkshopDownloadException("Invalid original Workshop filename")
+            }
+        }
+        val outputFile = File(request.outputDir, filename)
+        val partialFile = File(request.workDir ?: request.outputDir, "${outputFile.name}.part")
         outputFile.parentFile?.mkdirs()
         if (outputFile.isFile()) {
             if (item.size == null || outputFile.length() == item.size) {
@@ -129,6 +135,10 @@ class DirectWorkshopDownloader(
 
                 if (!partialFile.isFile) {
                     continue
+                }
+                if (exact && item.size != null && partialFile.length() != item.size) {
+                    partialFile.delete()
+                    throw WorkshopDownloadException("Direct Workshop download size does not match Steam metadata")
                 }
                 if (!partialFile.renameTo(outputFile)) {
                     partialFile.copyTo(outputFile, overwrite = true)

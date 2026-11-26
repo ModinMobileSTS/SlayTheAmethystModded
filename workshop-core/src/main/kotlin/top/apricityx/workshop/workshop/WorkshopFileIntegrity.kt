@@ -98,3 +98,19 @@ internal object WorkshopFileIntegrityVerifier {
 }
 
 private fun ByteArray.toHexString(): String = joinToString(separator = "") { "%02x".format(it) }
+
+internal suspend fun verifyAssembledWorkshopFile(target: File, file: ManifestFile, log: suspend (String) -> Unit) {
+    when (val validation = WorkshopFileIntegrityVerifier.assess(target, file)) {
+        AssembledFileValidation.Verified -> Unit
+        is AssembledFileValidation.ChunkVerifiedHashMismatch -> log(
+            "Assembled ${file.path} with valid chunk coverage, but manifest SHA-1 differed; " +
+                "continuing expected=${validation.expectedShaHex} actual=${validation.actualShaHex}",
+        )
+        is AssembledFileValidation.Invalid -> throw WorkshopDownloadException(
+            "Assembled file checksum mismatch for ${file.path} " +
+                "(expected=${validation.expectedShaHex} actual=${validation.actualShaHex} " +
+                "exactChunkCoverage=${validation.exactChunkCoverage} " +
+                "chunkChecksumsValid=${validation.chunkChecksumsValid})",
+        )
+    }
+}
