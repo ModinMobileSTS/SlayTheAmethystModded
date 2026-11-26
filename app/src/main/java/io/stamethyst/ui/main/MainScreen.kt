@@ -5248,7 +5248,14 @@ private fun LauncherMainScreenContent(
                         val canMigrateLegacyMods = actions.isHostAvailable && uiState.controlsEnabled &&
                             !uiState.busy && !uiState.initializing && !uiState.gameProcessRunning &&
                             !uiState.launchInFlight && uiState.storageIssue == null
-                        if (showLegacyModMigrationDialog && canMigrateLegacyMods) {
+                        val legacyModMigrationDialogAllowed = actions.isHostAvailable &&
+                            !uiState.gameProcessRunning && !uiState.launchInFlight && uiState.storageIssue == null
+                        LaunchedEffect(legacyModMigrationDialogAllowed) {
+                            if (!legacyModMigrationDialogAllowed) {
+                                showLegacyModMigrationDialog = false
+                            }
+                        }
+                        if (showLegacyModMigrationDialog) {
                             LegacyModMigrationDialog(
                                 onDismiss = { showLegacyModMigrationDialog = false },
                             )
