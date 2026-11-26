@@ -36,6 +36,7 @@ import io.stamethyst.config.RuntimePaths
 import io.stamethyst.model.AgentPatchModUi
 import io.stamethyst.model.ModItemUi
 import io.stamethyst.backend.mods.ModSelectionReplacementStore
+import io.stamethyst.backend.mods.LegacyModLibraryMigration
 import io.stamethyst.backend.mods.rebindReplacedModSelection
 import io.stamethyst.model.ModImportPatchUi
 import io.stamethyst.model.WorkshopModState
@@ -184,22 +185,19 @@ internal class MainModManagementController(
     }
 
     private fun refreshSnapshot(host: Activity, storageAccessible: Boolean) {
-        val workshopPaths = HashMap<WorkshopInstalledModRecord, List<String>>()
-        val workshopRecords = if (storageAccessible) {
-            WorkshopMetadataStore(host).let { store ->
-                store.markMissingFiles()
-                store.list()
-            }
-        } else emptyList()
-        val downloadTasks = if (storageAccessible) loadDownloadCenterTaskRecords(host) else emptyMap()
         // Build filesystem-backed cards outside the state monitor. UI snapshots stay readable.
-        val mods = if (storageAccessible) {
-            loadModItems(host, AgentPatchCatalogueService.readCachedParentModIds(host), workshopPaths, workshopRecords, downloadTasks)
-        } else emptyList()
-        val scannedOptional = mods.filter { !it.required }
-        val workshopCards = if (storageAccessible) {
-            loadWorkshopCardItems(host, scannedOptional, workshopPaths, workshopRecords, downloadTasks)
-        } else emptyList()
+        val (workshopRecords, mods, workshopCards) = if (storageAccessible) {
+            LegacyModLibraryMigration.withStableStorage(host) {
+                val workshopPaths = HashMap<WorkshopInstalledModRecord, List<String>>()
+                val records = WorkshopMetadataStore(host).let { store ->
+                    store.markMissingFiles()
+                    store.list()
+                }
+                val tasks = loadDownloadCenterTaskRecords(host)
+                val items = loadModItems(host, AgentPatchCatalogueService.readCachedParentModIds(host), workshopPaths, records, tasks)
+                Triple(records, items, loadWorkshopCardItems(host, items.filterNot { it.required }, workshopPaths, records, tasks))
+            }
+        } else Triple(emptyList(), emptyList(), emptyList())
         synchronized(this) {
         folderStateStore.reload(host)
         associationStore.reload(host)
@@ -2448,6 +2446,7 @@ internal class MainModManagementController(
         localPaths.forEach { path -> deleteWorkshopTexturePackIfNeeded(path) }
         if (record?.contentKind == io.stamethyst.backend.workshop.WorkshopInstalledContentKind.TexturePack) {
             TextureReplacerWorkshopInstaller.removePack(host, workshop.publishedFileId)
+            io.stamethyst.backend.mods.InstalledModPackages.deleteWorkshop(host, workshop.appId, workshop.publishedFileId)
         }
         WorkshopDownloadTaskStore(host).removeAndMarkDeleted(workshop.publishedFileId)
         WorkshopMetadataStore(host).remove(workshop.appId, workshop.publishedFileId)

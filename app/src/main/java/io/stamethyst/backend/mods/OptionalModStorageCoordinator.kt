@@ -74,7 +74,7 @@ internal object OptionalModStorageCoordinator {
     fun prepareMtsModFileList(
         context: Context,
         launchSnapshot: ModManager.LaunchModSnapshot?
-    ): ModManager.LaunchModSnapshot {
+    ): ModManager.LaunchModSnapshot = LegacyModLibraryMigration.withStableStorage(context) {
         ensureOptionalModLibraryReady(context)
         val runtimeModsDir = RuntimePaths.modsDir(context)
         val movedPaths = salvageLegacyOptionalModsForRuntimeCleanup(
@@ -106,7 +106,7 @@ internal object OptionalModStorageCoordinator {
             enabledLibraryFiles = enabledLibraryFiles,
             runtimeModFiles = launchModFiles
         )
-        return snapshot
+        snapshot
     }
 
     @Throws(IOException::class)

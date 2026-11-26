@@ -153,6 +153,7 @@ public final class MtsPatchCacheBootstrap {
 
         Class<?> mtsLoader = Class.forName(MTS_LOADER, false, loader);
         initializeWorkshopInfos(mtsLoader);
+        MtsWorkshopCatalog.install(mtsLoader);
         Object modInfos = mtsLoader.getField("MODINFOS").get(null);
         if (modInfos == null || !modInfos.getClass().isArray()) {
             log("Skipping cached MTS annotation DB preparation: no mod infos");

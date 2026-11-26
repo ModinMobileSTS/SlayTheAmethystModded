@@ -2,6 +2,7 @@ package io.stamethyst.backend.workshop
 
 import android.content.Context
 import io.stamethyst.backend.mods.AtlasOfflineDownscaleStrategy
+import io.stamethyst.backend.mods.InstalledModPackages
 import io.stamethyst.backend.mods.importing.DuplicateImportDecision
 import io.stamethyst.backend.mods.importing.ImportPatchResult
 import io.stamethyst.backend.mods.importing.ModImportDecisions
@@ -17,6 +18,7 @@ import io.stamethyst.backend.mods.importing.ModImportPlan
 import io.stamethyst.backend.mods.importing.patches.ImportPatchRegistry
 import io.stamethyst.backend.mods.importing.patches.texture.AtlasOfflineDownscalePatchModule
 import io.stamethyst.ui.preferences.LauncherPreferences
+import io.stamethyst.config.RuntimePaths
 import java.io.File
 
 internal object WorkshopAutoImporter {
@@ -43,6 +45,7 @@ internal object WorkshopAutoImporter {
         val normalizedJarFiles = jarFiles
             .map { it.absoluteFile }
             .distinctBy { it.absolutePath }
+        val previous = WorkshopMetadataStore(context).findByPublishedFileId(details.summary.appId, details.summary.publishedFileId)
         val logFile = runCatching { WorkshopAutoImportPatchLogStore.createLogFile(context) }.getOrNull()
         log(logFile, "自动导入修补开始")
         log(logFile, "workshop.appId=${details.summary.appId}")
@@ -87,6 +90,10 @@ internal object WorkshopAutoImporter {
                 context = context,
                 plan = plan,
                 decisions = decisions,
+                packageRoot = RuntimePaths.workshopItemDirs(context, details.summary.appId, details.summary.publishedFileId)
+                    .firstOrNull { root -> normalizedJarFiles.all { it.toPath().startsWith(root.absoluteFile.toPath()) } }
+                    ?: error("Workshop JARs are not in their downloaded package"),
+                workshop = WorkshopPackageInstall.source(details),
                 onPatchEvent = { event -> logPatchEvent(logFile, event) },
                 onProgress = { progress ->
                     log(logFile, progress.toLogLine("执行进度"))
@@ -117,6 +124,11 @@ internal object WorkshopAutoImporter {
                 return WorkshopAutoImportResult.Failed(message)
             }
             log(logFile, "自动导入成功：items=${importedItems.joinToString { "${it.modName}:${it.storagePath}" }}")
+            WorkshopPackageInstall.retirePreviousJarVersion(context, previous, importedItems.map { it.storagePath })
+            if (previous?.texturePackPath?.isNotBlank() == true) {
+                InstalledModPackages.deleteWorkshop(context, details.summary.appId, details.summary.publishedFileId)
+                RuntimePaths.texturePackDir(context, details.summary.publishedFileId).deleteRecursively()
+            }
             WorkshopAutoImportResult.Imported(
                 mods = importedItems,
             )

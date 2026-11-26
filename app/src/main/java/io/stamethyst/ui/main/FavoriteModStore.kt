@@ -4,6 +4,14 @@ import android.content.Context
 import java.util.LinkedHashSet
 
 internal object FavoriteModStore {
+    internal fun rebindStoragePaths(context: Context, rewrite: (String) -> String) {
+        val old = loadFavoriteKeys(context)
+        val next = old.mapTo(LinkedHashSet(), rewrite)
+        if (old != next && !prefs(context).edit().putStringSet(KEY_FAVORITE_MODS, next).commit()) {
+            throw java.io.IOException("Cannot save migrated mod favorites")
+        }
+    }
+
     fun loadFavoriteKeys(context: Context): Set<String> {
         return prefs(context)
             .getStringSet(KEY_FAVORITE_MODS, emptySet())

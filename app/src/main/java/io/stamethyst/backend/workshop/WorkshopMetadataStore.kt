@@ -1,6 +1,7 @@
 package io.stamethyst.backend.workshop
 
 import android.content.Context
+import io.stamethyst.backend.mods.LegacyModLibraryMigration
 import io.stamethyst.config.RuntimePaths
 import java.io.File
 import org.json.JSONArray
@@ -120,6 +121,18 @@ internal class WorkshopMetadataStore(context: Context) {
         reboundCount
     }
 
+    internal fun rebindStoragePaths(rewrite: (String) -> String) = withStoreLock {
+        val current = loadUnlocked()
+        val next = current.map { record ->
+            record.copy(
+                localJarPath = rewrite(record.localJarPath),
+                localJarPaths = record.localJarPaths.map(rewrite).distinct(),
+                pendingInstall = record.pendingInstall?.let { it.copy(localJarPaths = it.localJarPaths.map(rewrite).distinct()) },
+            )
+        }
+        if (current != next) saveUnlocked(next)
+    }
+
     /** Rewrite absolute paths after the STS root moves to a different storage location. */
     fun rewriteAbsolutePaths(sourceRoot: File, targetRoot: File): Int = withStoreLock {
         val source = sourceRoot.absolutePath.normalizedLocalJarPath().trimEnd('/')
@@ -174,6 +187,8 @@ internal class WorkshopMetadataStore(context: Context) {
                 record.copy(
                     localJarPath = primaryPath,
                     localJarPaths = normalizedPaths,
+                    contentKind = WorkshopInstalledContentKind.JarMod,
+                    texturePackPath = "",
                     cardState = WorkshopModCardState.ImportedPatched,
                     statusText = statusText,
                     localPreviewImagePath = record.localPreviewImagePath,
@@ -214,7 +229,13 @@ internal class WorkshopMetadataStore(context: Context) {
         saveUnlocked(records)
     }
 
-    fun markMissingFiles() = withStoreLock {
+    fun markMissingFiles() {
+        // Inactive records never touch the filesystem; keep that fast path.
+        if (!withStoreLock { loadUnlocked().any { it.pendingInstall != null || it.canBecomeFileMissing() } }) return
+        LegacyModLibraryMigration.withStableStorage(context) { markMissingFilesStable() }
+    }
+
+    private fun markMissingFilesStable() = withStoreLock {
         var changed = false
         val records = loadUnlocked().map { record ->
             if (record.pendingInstall != null && record.pendingInstallFiles(context).any { !it.isFile }) {
@@ -324,13 +345,7 @@ private fun WorkshopInstalledModRecord.restoredImportedState(): WorkshopModCardS
 private fun WorkshopInstalledModRecord.shouldMarkFileMissing(context: Context): Boolean {
     // These states cannot become FileMissing. Avoid resolving storage paths (and
     // querying external storage) for every inactive record on each launcher scan.
-    when (cardState) {
-        WorkshopModCardState.Downloading,
-        WorkshopModCardState.DownloadPaused,
-        WorkshopModCardState.DownloadFailed,
-        WorkshopModCardState.FileMissing -> return false
-        else -> Unit
-    }
+    if (!canBecomeFileMissing()) return false
     val files = allLocalJarPaths().map { path ->
         if (File(path).isAbsolute) {
             File(path)
@@ -351,4 +366,12 @@ private fun WorkshopInstalledModRecord.shouldMarkFileMissing(context: Context): 
         WorkshopModCardState.DownloadFailed,
         WorkshopModCardState.FileMissing -> false
     }
+}
+
+private fun WorkshopInstalledModRecord.canBecomeFileMissing(): Boolean = when (cardState) {
+    WorkshopModCardState.Downloading,
+    WorkshopModCardState.DownloadPaused,
+    WorkshopModCardState.DownloadFailed,
+    WorkshopModCardState.FileMissing -> false
+    else -> true
 }

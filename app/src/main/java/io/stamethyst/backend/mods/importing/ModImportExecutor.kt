@@ -7,6 +7,8 @@ import io.stamethyst.R
 import io.stamethyst.backend.mods.ImportedModPatchRecord
 import io.stamethyst.backend.mods.ImportedModPatchInfo
 import io.stamethyst.backend.mods.ImportedModPatchRegistry
+import io.stamethyst.backend.mods.InstalledModPackages
+import io.stamethyst.backend.mods.LegacyModLibraryMigration
 import io.stamethyst.backend.mods.ModJarManifestParser
 import io.stamethyst.backend.mods.ModManager
 import io.stamethyst.backend.mods.ModManifestNameRewriter
@@ -24,6 +26,7 @@ import io.stamethyst.backend.mods.importing.patches.structure.ManifestRootPatchM
 import io.stamethyst.backend.mods.importing.patches.texture.AtlasFilterPatchModule
 import io.stamethyst.backend.mods.importing.patches.texture.AtlasOfflineDownscalePatchModule
 import io.stamethyst.backend.workshop.WorkshopMetadataStore
+import io.stamethyst.backend.workshop.WorkshopPackageInstall
 import io.stamethyst.ui.main.MainFolderAssignmentHandoffStore
 import io.stamethyst.ui.main.MainFolderStateStore
 import io.stamethyst.ui.main.ModAliasStore
@@ -64,7 +67,9 @@ internal object ModImportExecutor {
         plan: ModImportPlan,
         decisions: ModImportDecisions,
         onPatchEvent: (ModImportPatchExecutionEvent) -> Unit = {},
-        onProgress: (ModImportExecutionProgress) -> Unit = {}
+        onProgress: (ModImportExecutionProgress) -> Unit = {},
+        packageRoot: File? = null,
+        workshop: InstalledModPackages.WorkshopSource? = null,
     ): ModImportExecutionReport {
         OptionalModStorageCoordinator.ensureOptionalModLibraryReady(context)
         val modulesById = ImportPatchRegistry.modules(context).associateBy { it.id }
@@ -119,8 +124,38 @@ internal object ModImportExecutor {
                 )
             }
 
-        executableItems.forEach { item ->
-            results.add(executeItem(context, item, plan, decisions, modulesById, progress, onPatchEvent))
+        fun executePackage(root: File, items: List<ModImportItemPlan>) {
+            if (items.isEmpty()) return
+            val commits = mutableListOf<() -> Unit>()
+            val selected = items.map { it.source.file.relativeTo(root).invariantSeparatorsPath }.toSet()
+            InstalledModPackages.begin(context, workshop).use { stage ->
+                stage.copyTree(root) { path ->
+                    path !in selected && (workshop == null || WorkshopPackageInstall.payloadPath(path))
+                }
+                val packageResults = items.map { item ->
+                    executeItem(context, item, plan, decisions, modulesById, progress, onPatchEvent, stage,
+                        item.source.file.relativeTo(root).invariantSeparatorsPath, commits)
+                }
+                if (packageResults.any { !it.imported }) {
+                    results.addAll(packageResults.map { result ->
+                        if (!result.imported) result else result.copy(imported = false, failed = true,
+                            storagePath = null, message = "包内有其他文件导入失败，未安装此包")
+                    })
+                    return
+                }
+                LegacyModLibraryMigration.withStableStorage(context) {
+                    stage.publish()
+                    commits.forEach { it() }
+                }
+                results.addAll(packageResults)
+            }
+        }
+        if (packageRoot != null && results.isNotEmpty()) return ModImportExecutionReport(results)
+        executableItems.groupBy { packageRoot ?: it.source.packageRoot }.forEach { (root, items) ->
+            if (root != null) executePackage(root, items)
+            else items.forEach { item ->
+                results.add(executeItem(context, item, plan, decisions, modulesById, progress, onPatchEvent))
+            }
         }
         onProgress(
             ModImportExecutionProgress(
@@ -144,13 +179,16 @@ internal object ModImportExecutor {
         decisions: ModImportDecisions,
         modulesById: Map<String, ImportPatchModule>,
         progress: ProgressReporter,
-        onPatchEvent: (ModImportPatchExecutionEvent) -> Unit
+        onPatchEvent: (ModImportPatchExecutionEvent) -> Unit,
+        sharedStage: InstalledModPackages.Staged? = null,
+        relativeJarPath: String? = null,
+        deferredCommits: MutableList<() -> Unit>? = null,
     ): ModImportExecutionItemResult {
         // A plan may have rewritten a disposable inspection copy. Every real import starts
         // from the untouched source so both manager and per-item switches are authoritative.
         val workingJar = File(plan.session.sessionDir, "working-${item.source.index}.jar")
+        var localStage: InstalledModPackages.Staged? = null
         var committedTarget: File? = null
-        var commitMarker: File? = null
         return try {
             progress.step(
                 item = item,
@@ -266,19 +304,16 @@ internal object ModImportExecutor {
             val remainingAlias = customName?.takeUnless { name ->
                 runCatching { ModManifestNameRewriter.rewriteNameInPlace(workingJar, name) }.isSuccess
             }.orEmpty()
-            val targetName = resolveImportTargetFileName(item, reuse.targetFileName)
-            val target = ModManager.resolveStorageFileForImportedMod(context, targetName)
+            val targetName = relativeJarPath ?: ModManager.sanitizeImportedJarFileName(
+                resolveImportTargetFileName(item, reuse.targetFileName)
+            )
             progress.step(
                 item = item,
-                message = context.importString(R.string.mod_import_progress_write_file, target.name)
+                message = context.importString(R.string.mod_import_progress_write_file, targetName)
             )
-            OptionalModStorageCoordinator.withImportArtifactLock {
-                val marker = importCommitMarker(target)
-                commitMarker = marker
-                writeImportCommitMarker(marker, target)
-                moveFileReplacing(workingJar, target)
-            }
-            committedTarget = target
+            val stage = sharedStage ?: InstalledModPackages.begin(context).also { localStage = it }
+            val target = stage.putJar(targetName, workingJar)
+            fun finish() {
             io.stamethyst.backend.mods.ModJarManifestParser.clearCacheFor(target)
             io.stamethyst.backend.mods.OptionalModMetadataIndex.invalidate(context, target)
             val targetPath = target.absolutePath
@@ -333,8 +368,6 @@ internal object ModImportExecutor {
                 storagePath = targetPath,
                 patchInfo = buildImportedPatchInfo(item, patchResults)
             )
-            commitMarker?.delete()
-            commitMarker = null
             if (replaceExisting) {
                 progress.step(
                     item = item,
@@ -344,7 +377,8 @@ internal object ModImportExecutor {
                     context = context,
                     normalizedModId = item.normalizedModId,
                     launchModId = finalLaunchModId,
-                    excludedPath = target.absolutePath
+                    excludedPath = target.absolutePath,
+                    restrictToPaths = reuse.sourceStoragePaths.toSet(),
                 )
                 WorkshopMetadataStore(context).rebindLocalJarPaths(
                     oldLocalJarPaths = reuse.sourceStoragePaths,
@@ -359,24 +393,28 @@ internal object ModImportExecutor {
                 item = item,
                 message = context.importString(R.string.mod_import_progress_item_complete, item.source.displayName)
             )
+            }
+            if (deferredCommits != null) {
+                deferredCommits.add(::finish)
+            } else {
+                LegacyModLibraryMigration.withStableStorage(context) {
+                    stage.publish()
+                    committedTarget = target
+                    finish()
+                }
+            }
             ModImportExecutionItemResult(
                 itemId = item.id,
                 displayName = item.source.displayName,
                 modId = item.normalizedModId,
                 modName = item.displayModName,
-                storagePath = targetPath,
+                storagePath = target.absolutePath,
                 imported = true,
                 message = context.importString(R.string.mod_import_execution_imported),
                 patchResults = patchResults
             )
         } catch (error: Throwable) {
-            commitMarker?.let { marker ->
-                committedTarget?.delete()
-                marker.delete()
-            }
-            if (workingJar.exists()) {
-                workingJar.delete()
-            }
+            committedTarget?.let { InstalledModPackages.deleteJarOrPackage(context, it) }
             ModImportExecutionItemResult(
                 itemId = item.id,
                 displayName = item.source.displayName,
@@ -386,6 +424,9 @@ internal object ModImportExecutor {
                 message = error.message ?: error.javaClass.simpleName,
                 failureDetails = error.importFailureDetails()
             )
+        } finally {
+            workingJar.delete()
+            localStage?.close()
         }
     }
 

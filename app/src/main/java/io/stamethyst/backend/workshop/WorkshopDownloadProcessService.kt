@@ -659,6 +659,7 @@ class WorkshopDownloadProcessService : Service() {
                                 details.summary.publishedFileId,
                             )
                             val jarArtifacts = findDownloadedJars(outputDir)
+                            var installedTexturePack: File? = null
                             val message: String
                             val record = if (jarArtifacts.isNotEmpty()) {
                                 val downloadedMessage = if (jarArtifacts.size > 1) {
@@ -670,7 +671,8 @@ class WorkshopDownloadProcessService : Service() {
                                     LauncherPreferences.isWorkshopAutoImportEnabled(applicationContext)
                                 val hasMultipleJarCandidates = jarArtifacts.size > 1
                                 val canAutoImportDownloadedJars = autoImportEnabled && !hasMultipleJarCandidates
-                                val preserveExistingUntilAutoImportFinishes = existingRecord.hasInstalledJar()
+                                val preserveExistingUntilAutoImportFinishes = existingRecord.hasInstalledJar() ||
+                                    existingRecord?.texturePackPath?.let { File(it).isDirectory } == true
                                 val downloadedJarPaths = jarArtifacts.map { it.relativePath }
                                 var downloadedRecord = service.createInstalledRecord(details, jarArtifacts.first())
                                     .copy(localJarPaths = downloadedJarPaths)
@@ -771,18 +773,30 @@ class WorkshopDownloadProcessService : Service() {
                                         existingRecord!!.withPendingInstall(details, jarArtifacts, message)
                                     } else downloadedRecord
                                 }
-                            } else {
+                            } else if (WorkshopPackageInstall.isLooseTexturePack(WorkshopPackageInstall.source(details), outputDir, details.summary.description)) {
                                 val previewImagePath = downloadPreviewImageIfNeeded(service, metadataStore, details)
-                                val texturePackDir = TextureReplacerWorkshopInstaller.install(applicationContext, details, outputDir)
+                                val texturePackDir = WorkshopPackageInstall.installTexturePack(applicationContext, details, outputDir)
+                                installedTexturePack = texturePackDir
                                 message = "下载完成，已作为 Texture Replacer 资源包安装并启用"
                                 service.createTexturePackRecord(details, texturePackDir)
                                     .copy(localPreviewImagePath = previewImagePath)
+                            } else {
+                                message = "下载完成，未识别为 JAR 或贴图包，原文件已保留"
+                                existingRecord?.takeIf {
+                                    it.hasInstalledJar() || it.texturePackPath.takeIf(String::isNotBlank)?.let { path -> File(path).isDirectory } == true
+                                } ?: service.createNonStandardDownloadRecord(details, outputDir)
                             }
                             if (existingRecord == null) {
                                 NewlyImportedModHighlightStore.mark(applicationContext, record.newlyImportedHighlightKeys())
                             }
                             metadataStore.upsert(record)
-                            if (jarArtifacts.isNotEmpty() && record.canCleanDownloadedJars()) {
+                            if (installedTexturePack != null) {
+                                WorkshopPackageInstall.retirePreviousJarVersion(applicationContext, existingRecord, emptyList())
+                                WorkshopPackageInstall.finishTexturePackUpdate(applicationContext, details, installedTexturePack)
+                                cleanDownloadedContent(outputDir)
+                            } else if (jarArtifacts.isNotEmpty() && record.pendingInstall == null &&
+                                record.allLocalJarPaths().all { File(it).isAbsolute } && record.canCleanDownloadedJars() &&
+                                record !== existingRecord) {
                                 cleanDownloadedContent(outputDir)
                             }
                             taskStore.update(details.summary.publishedFileId) {

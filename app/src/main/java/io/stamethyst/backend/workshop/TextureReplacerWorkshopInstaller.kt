@@ -9,18 +9,24 @@ import java.io.IOException
 import java.nio.charset.StandardCharsets
 
 internal object TextureReplacerWorkshopInstaller {
+    private val orderLock = Any()
+
     fun install(context: Context, details: WorkshopItemDetails, sourceDir: File): File {
         if (!sourceDir.isDirectory) {
             throw IOException("Missing workshop content directory: ${sourceDir.absolutePath}")
         }
         val targetDir = RuntimePaths.texturePackDir(context, details.summary.publishedFileId)
         replaceDirectory(sourceDir, targetDir)
-        ensurePackEnabled(
-            file = RuntimePaths.textureReplacerPackOrderFile(context),
-            id = details.summary.publishedFileId.toString(),
-            name = details.summary.title.ifBlank { "Workshop ${details.summary.publishedFileId}" }
-        )
+        enableNewPack(context, details.summary.publishedFileId,
+            details.summary.title.ifBlank { "Workshop ${details.summary.publishedFileId}" })
         return targetDir
+    }
+
+    fun enableNewPack(context: Context, publishedFileId: ULong, title: String) {
+        val file = RuntimePaths.textureReplacerPackOrderFile(context)
+        WorkshopJsonFileStore.withFileLock(file, orderLock) {
+            ensurePackEnabled(file, publishedFileId.toString(), title)
+        }
     }
 
     fun isPackEnabled(context: Context, publishedFileId: ULong): Boolean {
@@ -35,32 +41,31 @@ internal object TextureReplacerWorkshopInstaller {
     fun setPackEnabled(context: Context, publishedFileId: ULong, enabled: Boolean) {
         val file = RuntimePaths.textureReplacerPackOrderFile(context)
         val id = publishedFileId.toString()
-        val existing = readPackOrder(file)
-        val updated = JSONArray()
-        for (index in 0 until existing.length()) {
-            val item = existing.optJSONObject(index) ?: continue
-            updated.put(
-                if (item.optString("id") == id) {
-                    JSONObject(item.toString()).put("enabled", enabled)
-                } else {
-                    item
-                }
-            )
+        WorkshopJsonFileStore.withFileLock(file, orderLock) {
+            val existing = readPackOrder(file)
+            val updated = JSONArray()
+            for (index in 0 until existing.length()) {
+                val item = existing.optJSONObject(index) ?: continue
+                if (item.optString("id") == id) item.put("enabled", enabled)
+                updated.put(item)
+            }
+            writeAtomically(file, updated.toString(2))
         }
-        writeAtomically(file, updated.toString(2))
     }
 
     fun removePack(context: Context, publishedFileId: ULong) {
         val file = RuntimePaths.textureReplacerPackOrderFile(context)
-        if (!file.isFile) return
-        val id = publishedFileId.toString()
-        val existing = readPackOrder(file)
-        val updated = JSONArray()
-        for (index in 0 until existing.length()) {
-            val item = existing.optJSONObject(index) ?: continue
-            if (item.optString("id") != id) updated.put(item)
+        WorkshopJsonFileStore.withFileLock(file, orderLock) {
+            if (!file.isFile) return@withFileLock
+            val id = publishedFileId.toString()
+            val existing = readPackOrder(file)
+            val updated = JSONArray()
+            for (index in 0 until existing.length()) {
+                val item = existing.optJSONObject(index) ?: continue
+                if (item.optString("id") != id) updated.put(item)
+            }
+            writeAtomically(file, updated.toString(2))
         }
-        writeAtomically(file, updated.toString(2))
     }
 
     private fun replaceDirectory(sourceDir: File, targetDir: File) {
@@ -124,17 +129,6 @@ internal object TextureReplacerWorkshopInstaller {
     }
 
     private fun writeAtomically(file: File, text: String) {
-        val parent = file.parentFile
-        if (parent != null && !parent.exists() && !parent.mkdirs()) {
-            throw IOException("Failed to create config directory: ${parent.absolutePath}")
-        }
-        val temp = File(parent, "${file.name}.tmp")
-        temp.writeText(text, StandardCharsets.UTF_8)
-        if (file.exists() && !file.delete()) {
-            throw IOException("Failed to replace config file: ${file.absolutePath}")
-        }
-        if (!temp.renameTo(file)) {
-            throw IOException("Failed to write config file: ${file.absolutePath}")
-        }
+        WorkshopJsonFileStore.writeAtomically(file, text)
     }
 }

@@ -159,6 +159,27 @@ internal object OptionalModMetadataIndex {
     }
 
     fun listOptionalMods(context: Context): List<OptionalModMetadata> {
+        return LegacyModLibraryMigration.withStableStorage(context) { listStable(context) }
+    }
+
+    /** Read only the requested legacy manifests; an unchanged JAR does not have to be opened. */
+    internal fun eligibleLegacyMigrationJars(
+        context: Context,
+        versions: Map<File, LegacyModLibraryMigration.SourceVersion>,
+    ): Set<File> {
+        if (versions.isEmpty()) return emptySet()
+        val normalizePath = RuntimePaths.legacyStsPathNormalizer(context)
+        val cached = readEntries(context, normalizePath).entriesByPath
+        return versions.entries.mapNotNullTo(HashSet()) { (file, version) ->
+            if (isReservedJarName(file.name)) return@mapNotNullTo null
+            val path = normalizePath(file.absolutePath) ?: file.absolutePath
+            val entry = cached[path]?.takeIf { it.lastModified == version.modifiedAt && it.length == version.size }
+                ?: buildCachedEntry(file, path)
+            file.takeIf { entry.displayable && entry.launchValidationError.isBlank() && entry.launchModId.isNotBlank() }
+        }
+    }
+
+    private fun listStable(context: Context): List<OptionalModMetadata> {
         synchronized(lock) {
             OptionalModStorageCoordinator.ensureOptionalModLibraryReady(context)
             val jarFiles = listCurrentOptionalJarFiles(context)
@@ -200,6 +221,28 @@ internal object OptionalModMetadataIndex {
             ), copyRuntimeEntries(result))
             result
             }
+        }
+    }
+
+    internal fun rebindStoragePaths(context: Context, rewrite: (String) -> String) {
+        val file = RuntimePaths.optionalModIndexFile(context)
+        WorkshopJsonFileStore.withFileLock(file, lock) {
+            runtimeCache = null
+            if (!file.isFile) return@withFileLock
+            // The index can be rebuilt if it was already unreadable; this is not user state.
+            val root = runCatching { JSONObject(file.readText()) }.getOrNull() ?: return@withFileLock
+            val entries = root.optJSONArray(JSON_KEY_ENTRIES) ?: return@withFileLock
+            var changed = false
+            for (index in 0 until entries.length()) {
+                val item = entries.optJSONObject(index) ?: continue
+                val old = item.optString(JSON_KEY_STORAGE_PATH)
+                val new = rewrite(old)
+                if (old != new) {
+                    item.put(JSON_KEY_STORAGE_PATH, new)
+                    changed = true
+                }
+            }
+            if (changed) WorkshopJsonFileStore.writeAtomically(file, root.toString())
         }
     }
 
@@ -395,7 +438,7 @@ internal object OptionalModMetadataIndex {
 
     private fun listCurrentOptionalJarFiles(context: Context): List<File> {
         val libraryDir = RuntimePaths.optionalModsLibraryDir(context)
-        val files = libraryDir.listFiles() ?: return emptyList()
+        val files = libraryDir.listFiles().orEmpty().asList() + InstalledModPackages.list(context).flatMap { it.jars }
         return files
             .asSequence()
             .filter { it.isFile }

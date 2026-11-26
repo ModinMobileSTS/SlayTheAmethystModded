@@ -38,7 +38,8 @@ internal data class PreparedImportSource(
     val uri: Uri?,
     val displayName: String,
     val mimeType: String?,
-    val file: File
+    val file: File,
+    val packageRoot: File? = null,
 )
 
 internal data class ExistingDuplicateImportSource(

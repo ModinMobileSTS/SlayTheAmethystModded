@@ -78,9 +78,20 @@ internal object ModImportPlanner {
             onProgress = onProgress
         )
         try {
-            val preparedSources = uris.mapIndexed { index, uri ->
+            val originals = uris.mapIndexed { index, uri ->
                 prepareSource(context, session, index, uri, progress)
             }
+            val preparedSources = originals.flatMap { source ->
+                if (!source.displayName.endsWith(".zip", ignoreCase = true) ||
+                    runCatching { MtsLaunchManifestValidator.resolveLaunchModId(source.file).isNotBlank() }.getOrDefault(false)) {
+                    listOf(source)
+                } else {
+                    val root = File(session.sessionDir, "archive-${source.index}")
+                    val jars = LocalModArchive.extract(source.file, root)
+                    jars.map { jar -> source.copy(displayName = jar.name, mimeType = null, file = jar, packageRoot = root) }
+                        .ifEmpty { listOf(source) }
+                }
+            }.mapIndexed { index, source -> source.copy(index = index) }
             val plannedItems = preparedSources.map { source ->
                 inspectSource(context, session, source, options, progress)
             }

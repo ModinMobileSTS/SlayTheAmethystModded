@@ -112,6 +112,21 @@ internal object ImportedModPatchRegistry {
         return normalizeStoragePath(context, storagePath)
     }
 
+    internal fun rebindStoragePaths(context: Context, rewrite: (String) -> String) {
+        val file = storageFile(context)
+        if (!file.isFile) return
+        // Keep unrecognized metadata fields as well as the current schema.
+        val root = readRoot(file) ?: return
+        val entries = root.optJSONObject(JSON_KEY_ENTRIES) ?: return
+        val updates = entries.keys().asSequence().map { it to rewrite(it) }.filter { it.first != it.second }.toList()
+        if (updates.isEmpty()) return
+        updates.forEach { (old, new) ->
+            val info = entries.remove(old)
+            if (!entries.has(new)) entries.put(new, info)
+        }
+        io.stamethyst.backend.workshop.WorkshopJsonFileStore.writeAtomically(file, root.toString())
+    }
+
     @Throws(IOException::class)
     private fun writeAll(context: Context, entries: Map<String, ImportedModPatchInfo>) {
         val file = storageFile(context)

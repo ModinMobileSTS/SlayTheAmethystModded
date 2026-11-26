@@ -6,6 +6,9 @@ import java.util.LinkedHashMap
 import org.json.JSONObject
 
 internal object ModAliasStore {
+    internal fun rebindStoragePaths(context: Context, rewrite: (String) -> String) =
+        rebindModPreferenceKeys(prefs(context), KEY_ALIASES, rewrite)
+
     fun loadAliases(context: Context): Map<String, String> {
         val raw = prefs(context).getString(KEY_ALIASES, "{}") ?: "{}"
         return try {

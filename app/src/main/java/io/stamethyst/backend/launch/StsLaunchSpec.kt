@@ -821,10 +821,11 @@ object StsLaunchSpec {
             if (mtsModFileListAudit != null) {
                 args.add("-Damethyst.mts.mod_file_list.audit=${mtsModFileListAudit.absolutePath}")
             }
+            val requiresOriginalJarLocation = WorkshopLaunchCatalog.append(context, args, modFileList)
             MtsPatchCacheCoordinator.appendRuntimeProperties(
                 context = context,
                 args = args,
-                enabled = LauncherConfig.isMtsPatchCacheEnabled(context)
+                enabled = LauncherConfig.isMtsPatchCacheEnabled(context) && !requiresOriginalJarLocation
             )
         }
         if (showPerformanceOverlay || performanceDeepDiagnostics) {

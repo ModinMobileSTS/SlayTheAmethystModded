@@ -656,6 +656,8 @@ private fun ModsHeaderPinnedContent(
     hostAvailable: Boolean,
     feedbackUnreadCount: Int,
     workshopUpdateCheckState: WorkshopUpdateCheckUiState,
+    migrationEnabled: Boolean,
+    onMigrateLegacyMods: () -> Unit,
     onToggleDragLocked: () -> Unit,
     onShowEnabledModsOnlyChange: (Boolean) -> Unit,
     onShowUpdateAvailableModsOnlyChange: (Boolean) -> Unit,
@@ -681,6 +683,7 @@ private fun ModsHeaderPinnedContent(
             enabled = folderControlsEnabled && hostAvailable,
         )
         if (batchActions == null) {
+            LegacyModMigrationAction(enabled = migrationEnabled, onClick = onMigrateLegacyMods)
             ModsActionsMenu(
                 canEditFolders = folderControlsEnabled && hostAvailable,
                 dragLocked = dragLocked,
@@ -5241,6 +5244,19 @@ private fun LauncherMainScreenContent(
                         var showEnabledModsOnly by rememberSaveable { mutableStateOf(false) }
                         var showUpdateAvailableModsOnly by rememberSaveable { mutableStateOf(false) }
                         var showModSortDialog by rememberSaveable { mutableStateOf(false) }
+                        var showLegacyModMigrationDialog by rememberSaveable { mutableStateOf(false) }
+                        val canMigrateLegacyMods = actions.isHostAvailable && uiState.controlsEnabled &&
+                            !uiState.busy && !uiState.initializing && !uiState.gameProcessRunning &&
+                            !uiState.launchInFlight && uiState.storageIssue == null
+                        if (showLegacyModMigrationDialog && canMigrateLegacyMods) {
+                            LegacyModMigrationDialog(
+                                onDismiss = { showLegacyModMigrationDialog = false },
+                                onConfirm = { plan ->
+                                    showLegacyModMigrationDialog = false
+                                    actions.onMigrateLegacyMods(plan)
+                                },
+                            )
+                        }
                         if (showModSortDialog) {
                             ModSortDialogHost(
                                 mods = uiState.optionalMods + uiState.dependencyMods,
@@ -5338,6 +5354,8 @@ private fun LauncherMainScreenContent(
                                         hostAvailable = actions.isHostAvailable,
                                         feedbackUnreadCount = feedbackUnreadCount,
                                         workshopUpdateCheckState = workshopUpdateCheckState,
+                                        migrationEnabled = canMigrateLegacyMods,
+                                        onMigrateLegacyMods = { showLegacyModMigrationDialog = true },
                                         onToggleDragLocked = actions.onToggleDragLocked,
                                         onShowEnabledModsOnlyChange = { showEnabledModsOnly = it },
                                         onShowUpdateAvailableModsOnlyChange = {

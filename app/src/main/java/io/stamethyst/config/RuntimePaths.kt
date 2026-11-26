@@ -184,6 +184,9 @@ object RuntimePaths {
     fun optionalModsLibraryDir(context: Context): File = File(stsRoot(context), "mods_library")
 
     @JvmStatic
+    fun installedModPackagesDir(context: Context): File = File(stsRoot(context), "mod_packages")
+
+    @JvmStatic
     fun agentWorkspaceRoot(context: Context): File = File(stsRoot(context), "agent_workspace")
 
     @JvmStatic

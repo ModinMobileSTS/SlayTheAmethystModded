@@ -66,6 +66,11 @@ internal class MainFolderStateStore {
         loaded = true
     }
 
+    internal fun rebindStoragePaths(context: Context, rewrite: (String) -> String) {
+        val preferences = prefs(context)
+        rebindModPreferenceKeys(preferences, KEY_ASSIGNMENTS, rewrite)
+    }
+
     fun persist(host: Context, synchronous: Boolean = false) {
         val foldersArray = JSONArray()
         modFolders.forEach { folder ->

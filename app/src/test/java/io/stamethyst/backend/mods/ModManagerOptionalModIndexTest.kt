@@ -22,6 +22,105 @@ import java.util.zip.ZipOutputStream
 
 class ModManagerOptionalModIndexTest {
     @Test
+    fun migrateLegacyLibraryPreservesUserSettingsAndWorkshopIdentity() {
+        val roots = TestRoots.create("mod-migration-integrated")
+        val context = roots.context
+        val library = RuntimePaths.optionalModsLibraryDir(context)
+        val old = writeOptionalModJar(File(library, "Old.jar"), "old-skin", "Old Skin", lastModified = 1000L)
+        val reserved = File(library, "BaseMod.jar").apply { writeText("reserved") }
+        val invalid = File(library, "Invalid.jar").apply { writeText("not a JAR") }
+        val note = File(library, "notes.txt").apply { writeText("leave in place") }
+        val oldKey = old.absolutePath
+        ModManager.replaceEnabledOptionalModIds(context, listOf(oldKey))
+        ModManager.setOptionalModPriority(context, oldKey, 7)
+        io.stamethyst.ui.main.ModAliasStore.setAlias(context, oldKey, "My skin")
+        io.stamethyst.ui.main.FavoriteModStore.setFavorite(context, oldKey, true)
+        io.stamethyst.ui.main.MainFolderStateStore().apply {
+            ensureLoaded(context)
+            assignments[oldKey] = "skin-folder"
+            persist(context, synchronous = true)
+        }
+        io.stamethyst.ui.main.NewlyImportedModHighlightStore.mark(context, listOf(oldKey))
+        val workshop = io.stamethyst.backend.workshop.WorkshopMetadataStore(context)
+        workshop.upsert(io.stamethyst.backend.workshop.WorkshopInstalledModRecord(
+            646570u, 123uL, "Workshop skin", "", "", "1", 2000L, 1000L, oldKey,
+            cardState = io.stamethyst.backend.workshop.WorkshopModCardState.ImportedPatched,
+        ))
+
+        val indexFile = RuntimePaths.optionalModIndexFile(context)
+        val previousIndex = indexFile.readText()
+        val preview = LegacyModLibraryMigration.preview(context)
+        val plannedDestination = checkNotNull(preview.files.single { it.source == old }.destination)
+        assertEquals(setOf(reserved, invalid), preview.files.filter { it.destination == null }.map { it.source }.toSet())
+        assertTrue(old.isFile)
+        assertFalse(RuntimePaths.installedModPackagesDir(context).exists())
+        assertEquals(previousIndex, indexFile.readText())
+
+        assertEquals(LegacyModLibraryMigration.Result(1, 2), LegacyModLibraryMigration.migrate(context, preview))
+        assertFalse(old.exists())
+        assertTrue(listOf(reserved, invalid, note).all(File::isFile))
+        val mod = ModManager.listInstalledMods(context).single { !it.required }
+        assertEquals(plannedDestination, mod.jarFile)
+        val newKey = mod.jarFile.absolutePath
+        assertTrue(mod.enabled)
+        assertEquals(7, mod.explicitPriority)
+        assertEquals("Old.jar", mod.jarFile.name)
+        assertEquals(123uL, InstalledModPackages.owning(context, mod.jarFile)?.workshop?.id)
+        assertEquals(newKey, workshop.findByPublishedFileId(646570u, 123uL)?.localJarPath)
+        assertEquals("My skin", io.stamethyst.ui.main.ModAliasStore.resolveAlias(context, newKey))
+        assertTrue(newKey in io.stamethyst.ui.main.FavoriteModStore.loadFavoriteKeys(context))
+        assertTrue(io.stamethyst.ui.main.NewlyImportedModHighlightStore.contains(newKey))
+        assertEquals("skin-folder", io.stamethyst.ui.main.MainFolderStateStore().apply { ensureLoaded(context) }.assignments[newKey])
+        assertEquals(newKey, ModSelectionReplacementStore(context).load()[oldKey])
+        assertEquals(LegacyModLibraryMigration.Result(0, 2), LegacyModLibraryMigration.migrate(context))
+    }
+
+    @Test
+    fun migrationDeclinesStalePreviewWithoutMovingAnything() {
+        val roots = TestRoots.create("mod-migration-stale-preview")
+        val context = roots.context
+        val library = RuntimePaths.optionalModsLibraryDir(context)
+        val jar = writeOptionalModJar(File(library, "Z.jar"), "first", "First", lastModified = 1000L)
+        val preview = LegacyModLibraryMigration.preview(context)
+        val added = writeOptionalModJar(File(library, "A.jar"), "added", "Added", lastModified = 2000L)
+        org.junit.Assert.assertThrows(LegacyModLibraryMigration.PlanChanged::class.java) {
+            LegacyModLibraryMigration.migrate(context, preview)
+        }
+        assertTrue(jar.isFile)
+        assertTrue(added.isFile)
+        assertFalse(RuntimePaths.installedModPackagesDir(context).exists())
+    }
+
+    @Test
+    fun newPackageAndLegacyJarShareIndexAndReplacementPreservesState() {
+        val roots = TestRoots.create("mod-package-legacy")
+        val context = roots.context
+        val library = RuntimePaths.optionalModsLibraryDir(context)
+        val old = writeOptionalModJar(File(library, "Old.jar"), "alpha", "Alpha", lastModified = 1000L)
+        val unrelated = writeOptionalModJar(File(library, "Beta.jar"), "beta", "Beta", lastModified = 1000L)
+        val new = writeOptionalModJar(File(roots.rootDir, "New.jar"), "alpha", "Alpha", lastModified = 2000L)
+        ModManager.replaceEnabledOptionalModIds(context, listOf(old.absolutePath, unrelated.absolutePath))
+        ModManager.setOptionalModPriority(context, old.absolutePath, 4)
+        val installed = InstalledModPackages.begin(context).use { staged ->
+            val jar = staged.putJar("mod/Nested.jar", new)
+            assertFalse(jar.exists())
+            assertEquals(setOf(old, unrelated), ModManager.listInstalledMods(context)
+                .filterNot { it.required }.map { it.jarFile }.toSet())
+            staged.publish().jars.single()
+        }
+        ModManager.removeExistingOptionalModsForImport(context, "alpha", "alpha", installed.absolutePath)
+        val indexed = ModManager.listInstalledMods(context).filterNot { it.required }
+        assertEquals(setOf(installed, unrelated), indexed.map { it.jarFile }.toSet())
+        assertEquals(setOf(installed, unrelated), indexed.filter { it.enabled }.map { it.jarFile }.toSet())
+        assertEquals(4, indexed.single { it.jarFile == installed }.explicitPriority)
+        val renamed = ModManager.renameOptionalModByStoragePath(context, installed.absolutePath, "Renamed.jar")
+        assertTrue(ModManager.listInstalledMods(context).single { it.jarFile == renamed }.enabled)
+        assertTrue(ModManager.deleteOptionalModByStoragePath(context, renamed.absolutePath))
+        assertFalse(InstalledModPackages.list(context).any { it.jars.contains(renamed) })
+        assertTrue(unrelated.isFile)
+    }
+
+    @Test
     fun replacingEnabledMod_transfersSelectionToNewPathAndPreservesOtherSelections() {
         val context = TestRoots.create("mod-manager-update-enabled").context
         val library = RuntimePaths.optionalModsLibraryDir(context)

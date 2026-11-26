@@ -72,6 +72,7 @@ import io.stamethyst.backend.launch.StsLaunchSpec
 import io.stamethyst.backend.mods.CompatibilitySettings
 import io.stamethyst.backend.mods.AgentPatchCatalogueService
 import io.stamethyst.backend.mods.ModManager
+import io.stamethyst.backend.mods.LegacyModLibraryMigration
 import io.stamethyst.backend.mods.ModSuggestionService
 import io.stamethyst.backend.mods.importing.patches.ImportPatchRegistry
 import io.stamethyst.backend.steamcloud.SteamCloudAuthStore
@@ -587,6 +588,46 @@ class MainScreenViewModel : ViewModel() {
             return
         }
         refreshNow(host)
+    }
+
+    internal fun migrateLegacyMods(host: Activity, preview: LegacyModLibraryMigration.Plan?) {
+        if (uiState.busy || uiState.initializing || uiState.gameProcessRunning ||
+            uiState.launchInFlight || uiState.storageIssue != null) return
+        setBusy(true, UiText.StringResource(R.string.main_mod_migration_running), UiBusyOperation.MOD_IMPORT)
+        val context = host.applicationContext
+        initialRefreshExecutor.execute {
+            val result = runCatching {
+                val transferring = WorkshopDownloadTaskStore(context).list().any { task ->
+                    WorkshopDownloadProcessService.isActiveDownload(context, task.publishedFileId) ||
+                        WorkshopPendingInstallOperations.isActive(task.publishedFileId)
+                }
+                if (transferring) null else LegacyModLibraryMigration.migrate(context, preview)
+            }
+            result.onFailure { Log.w("LegacyModMigration", "Could not finish mod migration", it) }
+            host.runOnUiThread {
+                setBusy(false, null)
+                refresh(host)
+                val message = result.fold(
+                    onSuccess = { outcome ->
+                        when {
+                            outcome == null -> UiText.StringResource(R.string.main_mod_migration_wait_workshop)
+                            outcome.skipped > 0 -> UiText.StringResource(
+                                R.string.main_mod_migration_partial, outcome.moved, outcome.skipped,
+                            )
+                            outcome.moved > 0 -> UiText.StringResource(R.string.main_mod_migration_success, outcome.moved)
+                            else -> UiText.StringResource(R.string.main_mod_migration_empty)
+                        }
+                    },
+                    onFailure = {
+                        UiText.StringResource(
+                            if (it is LegacyModLibraryMigration.PlanChanged) R.string.main_mod_migration_preview_changed
+                            else R.string.main_mod_migration_failed
+                        )
+                    },
+                )
+                _effects.tryEmit(Effect.ShowSnackbar(message))
+            }
+        }
     }
 
     fun setQuickRendererBackend(host: Activity, backend: RendererBackend) {

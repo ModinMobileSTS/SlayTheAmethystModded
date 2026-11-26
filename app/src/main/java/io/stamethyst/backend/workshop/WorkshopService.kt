@@ -1147,7 +1147,8 @@ internal class WorkshopService(
     suspend fun download(request: WorkshopDownloadRequest): Flow<WorkshopDownloadEvent> = flow {
         emit(WorkshopDownloadEvent.StateChanged(WorkshopDownloadState.Resolving))
         val details = request.details
-        val outputFile = File(request.outputDir, sanitizeFileName(details.summary.title) + ".jar")
+        val outputFile = File(request.outputDir,
+            WorkshopPackageInstall.directDownloadName(details) ?: (sanitizeFileName(details.summary.title) + ".jar"))
         val tempFile = File(request.outputDir, outputFile.name + ".tmp")
         request.outputDir.mkdirs()
         when {

@@ -230,7 +230,8 @@ object ModManager {
         context: Context,
         normalizedModId: String,
         launchModId: String?,
-        excludedPath: String? = null
+        excludedPath: String? = null,
+        restrictToPaths: Set<String>? = null,
     ) {
         OptionalModStorageCoordinator.ensureOptionalModLibraryReady(context)
         val targetNormalizedModId = normalizeModId(normalizedModId)
@@ -243,10 +244,13 @@ object ModManager {
         val rawSelection = readEnabledOptionalModKeysSafely(context)
         val optionalModFiles = findOptionalModFiles(context)
         val normalizedSelection = normalizeEnabledOptionalSelection(context, rawSelection, optionalModFiles)
+        val priorities = normalizeOptionalModPrioritySelection(context, readOptionalModPriorityMapSafely(context), optionalModFiles)
+        var priorityChanged = false
         var selectionChanged = rawSelection != normalizedSelection
         var deletedAny = false
 
         listJarFilesInOptionalModLibrary(context).forEach { file ->
+            if (restrictToPaths != null && file.absolutePath !in restrictToPaths) return@forEach
             if (excludedAbsolutePath.isNotEmpty() && file.absolutePath == excludedAbsolutePath) {
                 return@forEach
             }
@@ -259,10 +263,11 @@ object ModManager {
             val storageKey = resolveOptionalStorageKey(file)
             // Publish the handoff before deletion so a concurrent launcher scan cannot prune
             // the old selection in the gap. Live keys always take precedence over aliases.
-            excludedAbsolutePath.takeIf { it.isNotEmpty() && File(it).isFile }?.let {
-                ModSelectionReplacementStore(context).record(storageKey, resolveOptionalStorageKey(File(it)))
+            val successor = excludedAbsolutePath.takeIf { it.isNotEmpty() && File(it).isFile }?.let {
+                resolveOptionalStorageKey(File(it))
             }
-            if (!file.delete()) {
+            successor?.let { ModSelectionReplacementStore(context).record(storageKey, it) }
+            if (!InstalledModPackages.deleteJarOrPackage(context, file)) {
                 throw IOException("Failed to delete mod file: ${file.absolutePath}")
             }
             if (normalizedSelection.remove(storageKey)) {
@@ -273,6 +278,10 @@ object ModManager {
                 }
                 selectionChanged = true
             }
+            priorities.remove(storageKey)?.let { previous ->
+                successor?.let { priorities.putIfAbsent(it, previous) }
+                priorityChanged = true
+            }
             runCatching {
                 ImportedModPatchRegistry.remove(context, storageKey)
             }
@@ -282,6 +291,7 @@ object ModManager {
         if (deletedAny || selectionChanged) {
             writeEnabledOptionalModKeys(context, normalizedSelection)
         }
+        if (priorityChanged) writeOptionalModPriorityMap(context, priorities)
     }
 
     @JvmStatic
@@ -424,7 +434,7 @@ object ModManager {
             return false
         }
         val expectedDirPath = RuntimePaths.optionalModsLibraryDir(context).absolutePath
-        if (target.parentFile?.absolutePath != expectedDirPath) {
+        if (target.parentFile?.absolutePath != expectedDirPath && !InstalledModPackages.containsJar(context, target)) {
             return false
         }
 
@@ -438,7 +448,7 @@ object ModManager {
             writeEnabledOptionalModKeys(context, normalizedSelection)
         }
 
-        if (!target.delete()) {
+        if (!InstalledModPackages.deleteJarOrPackage(context, target)) {
             throw IOException("Failed to delete mod file: ${target.absolutePath}")
         }
         runCatching {
@@ -462,7 +472,10 @@ object ModManager {
 
         val libraryDir = RuntimePaths.optionalModsLibraryDir(context)
         var source = File(normalizedPath)
+        val pkg = InstalledModPackages.owning(context, source)
+        val inPackage = pkg != null
         if (
+            !inPackage &&
             source.parentFile?.absolutePath != libraryDir.absolutePath &&
             !isReservedJarName(source.name)
         ) {
@@ -475,7 +488,7 @@ object ModManager {
             throw IOException("Mod file missing: ${source.absolutePath}")
         }
         val expectedDirPath = libraryDir.absolutePath
-        if (source.parentFile?.absolutePath != expectedDirPath) {
+        if (source.parentFile?.absolutePath != expectedDirPath && !inPackage) {
             throw IOException("Only optional library mods can be renamed: ${source.absolutePath}")
         }
 
@@ -494,22 +507,23 @@ object ModManager {
         val optionalModFiles = findOptionalModFiles(context)
         val sourceKey = resolveSelectionKey(context, source.absolutePath, optionalModFiles)
             ?: resolveOptionalStorageKey(source)
-        moveFileReplacing(source, target)
-
         val targetKey = resolveOptionalStorageKey(target)
-        rewriteRenamedOptionalSelection(
-            context = context,
-            sourceKey = sourceKey,
-            targetKey = targetKey,
-            readSelection = ::readEnabledOptionalModKeysSafely,
-            normalizeSelection = ::normalizeEnabledOptionalSelection,
-            writeSelection = ::writeEnabledOptionalModKeys
-        )
-        rewriteRenamedOptionalPrioritySelection(
-            context = context,
-            sourceKey = sourceKey,
-            targetKey = targetKey
-        )
+        val enabled = normalizeEnabledOptionalSelection(context, readEnabledOptionalModKeysSafely(context), optionalModFiles)
+        val priorities = normalizeOptionalModPrioritySelection(context, readOptionalModPriorityMapSafely(context), optionalModFiles)
+        try {
+            moveFileReplacing(source, target)
+            if (pkg != null) InstalledModPackages.renameJar(pkg, source, target)
+        } catch (error: IOException) {
+            if (!source.exists() && target.isFile) runCatching { moveFileReplacing(target, source) }
+            throw error
+        }
+
+        ModSelectionReplacementStore(context).record(sourceKey, targetKey)
+        if (enabled.remove(sourceKey)) writeEnabledOptionalModKeys(context, enabled.apply { add(targetKey) })
+        priorities.remove(sourceKey)?.let {
+            priorities[targetKey] = it
+            writeOptionalModPriorityMap(context, priorities)
+        }
         runCatching {
             ImportedModPatchRegistry.rename(context, sourceKey, targetKey)
         }
@@ -517,7 +531,7 @@ object ModManager {
     }
 
     @JvmStatic
-    fun listInstalledMods(context: Context): List<InstalledMod> {
+    fun listInstalledMods(context: Context): List<InstalledMod> = LegacyModLibraryMigration.withStableStorage(context) {
         val result = ArrayList<InstalledMod>()
         result.add(
             buildRequiredEntry(
@@ -614,7 +628,7 @@ object ModManager {
                 )
             )
         }
-        return result
+        result
     }
 
     @JvmStatic
@@ -623,7 +637,7 @@ object ModManager {
     fun buildLaunchModSnapshot(
         context: Context,
         performanceDeepDiagnosticsOverride: Boolean? = null
-    ): LaunchModSnapshot {
+    ): LaunchModSnapshot = LegacyModLibraryMigration.withStableStorage(context) {
         val requiredEntries = ArrayList<RequiredLaunchModEntry>()
         requiredEntries.add(
             resolveRequiredLaunchModEntry(
@@ -716,7 +730,7 @@ object ModManager {
             filesByModId.putIfAbsent(patch.patchModId, patch.jarFile)
             enabledOptionalModIds.add(patch.patchModId)
         }
-        return LaunchModSnapshot(
+        LaunchModSnapshot(
             enabledLibraryFiles = ArrayList(optionalSelection.enabledLibraryFiles),
             launchModFiles = ArrayList(launchModFiles),
             launchModIds = ArrayList(launchModIds),
@@ -1076,7 +1090,7 @@ object ModManager {
     private fun listJarFilesInOptionalModLibrary(context: Context): List<File> {
         OptionalModStorageCoordinator.ensureOptionalModLibraryReady(context)
         val modsDir = RuntimePaths.optionalModsLibraryDir(context)
-        val files = modsDir.listFiles() ?: return emptyList()
+        val files = modsDir.listFiles().orEmpty().asList() + InstalledModPackages.list(context).flatMap { it.jars }
         return files
             .asSequence()
             .filter { it.isFile }
@@ -1675,52 +1689,11 @@ object ModManager {
         }
     }
 
-    @Throws(IOException::class)
-    private fun rewriteRenamedOptionalSelection(
-        context: Context,
-        sourceKey: String,
-        targetKey: String,
-        readSelection: (Context) -> MutableSet<String>,
-        normalizeSelection: (Context, Collection<String>, List<OptionalModFileEntry>) -> MutableSet<String>,
-        writeSelection: (Context, Set<String>) -> Unit
-    ) {
-        val rawSelection = readSelection(context)
-        val normalizedSelection = normalizeSelection(context, rawSelection, findOptionalModFiles(context))
-        val changed = normalizedSelection.remove(sourceKey)
-        if (changed) {
-            normalizedSelection.add(targetKey)
-        }
-        if (changed || rawSelection != normalizedSelection) {
-            writeSelection(context, normalizedSelection)
-        }
-    }
-
-    @Throws(IOException::class)
-    private fun rewriteRenamedOptionalPrioritySelection(
-        context: Context,
-        sourceKey: String,
-        targetKey: String
-    ) {
-        val rawSelection = readOptionalModPriorityMapSafely(context)
-        val normalizedSelection = normalizeOptionalModPrioritySelection(
-            context = context,
-            selection = rawSelection,
-            optionalModFiles = findOptionalModFiles(context)
-        )
-        val priority = normalizedSelection.remove(sourceKey)
-        if (priority != null) {
-            normalizedSelection[targetKey] = priority
-        }
-        if (priority != null || rawSelection != normalizedSelection) {
-            writeOptionalModPriorityMap(context, normalizedSelection)
-        }
-    }
-
     private fun resolveOptionalStorageKey(file: File): String {
         return file.absolutePath
     }
 
-    private fun sanitizeImportedJarFileName(requestedFileName: String?): String {
+    internal fun sanitizeImportedJarFileName(requestedFileName: String?): String {
         val raw = requestedFileName?.trim().orEmpty()
         val leafName = if (raw.isEmpty()) {
             "mod.jar"

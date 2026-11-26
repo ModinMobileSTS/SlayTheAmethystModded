@@ -8,6 +8,18 @@ internal object NewlyImportedModHighlightStore {
     private val storagePaths = LinkedHashSet<String>()
 
     @Synchronized
+    internal fun rebindStoragePaths(context: Context, rewrite: (String) -> String) {
+        val file = storeFile(context)
+        if (!file.isFile) return
+        val old = file.readLines()
+        val next = old.map { rewrite(it.trim()) }
+        if (old != next) {
+            io.stamethyst.backend.workshop.WorkshopJsonFileStore.writeAtomically(file, next.distinct().joinToString("\n", postfix = "\n"))
+        }
+        replaceWith(next.filter(String::isNotBlank))
+    }
+
+    @Synchronized
     fun reload(context: Context) {
         replaceWith(readStoragePaths(context))
     }

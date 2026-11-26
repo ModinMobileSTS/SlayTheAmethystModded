@@ -277,6 +277,7 @@ internal object MtsLoaderCrashPatcher {
             SWALLOWED_FAILURE_TYPES.contains(tryCatch.type)
         }
         return startupFailuresAreNotSwallowed &&
+            hasWorkshopCatalogHook(runModsMethod) &&
             hasFileListOverrideCall(runModsMethod) &&
             hasPatchCacheLaunchHook(runModsMethod) &&
             hasOutJarPrimingHook(runModsMethod) &&
@@ -383,6 +384,15 @@ internal object MtsLoaderCrashPatcher {
         if (!alreadyOverridesFileList) {
             insertFileListOverride(runModsMethod)
         }
+        val alreadyHasWorkshopCatalog = hasWorkshopCatalogHook(runModsMethod)
+        if (!alreadyHasWorkshopCatalog) {
+            val hook = InsnList()
+            hook.add(LdcInsnNode(org.objectweb.asm.Type.getObjectType(LOADER_OWNER)))
+            hook.add(MethodInsnNode(Opcodes.INVOKESTATIC, "io/stamethyst/bridge/MtsWorkshopCatalog",
+                "install", "(Ljava/lang/Class;)V", false))
+            runModsMethod.instructions.insert(hook)
+            runModsMethod.maxStack = maxOf(runModsMethod.maxStack, 1)
+        }
         val alreadyHasPatchCacheLaunchHook = hasPatchCacheLaunchHook(runModsMethod)
         if (!alreadyHasPatchCacheLaunchHook) {
             insertPatchCacheLaunchHook(runModsMethod)
@@ -411,6 +421,7 @@ internal object MtsLoaderCrashPatcher {
             insertCurrentPatchMarker(classNode)
         }
         if (!removedSwallowedFailures &&
+            alreadyHasWorkshopCatalog &&
             alreadyOverridesFileList &&
             alreadyHasPatchCacheLaunchHook &&
             alreadyHasOutJarPrimingHook &&
@@ -592,6 +603,11 @@ internal object MtsLoaderCrashPatcher {
         classNode.accept(classWriter)
         return classWriter.toByteArray()
     }
+
+    private fun hasWorkshopCatalogHook(method: MethodNode): Boolean =
+        method.instructions.iterator().asSequence().any {
+            it is MethodInsnNode && it.owner == "io/stamethyst/bridge/MtsWorkshopCatalog" && it.name == "install"
+        }
 
     private fun insertFileListOverride(runModsMethod: MethodNode) {
         val instructions = InsnList()

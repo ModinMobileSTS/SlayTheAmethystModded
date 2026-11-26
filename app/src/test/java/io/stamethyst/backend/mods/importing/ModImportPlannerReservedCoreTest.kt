@@ -33,6 +33,110 @@ import org.objectweb.asm.Opcodes
 
 class ModImportPlannerReservedCoreTest {
     @Test
+    fun steamCorpusKeepsOriginalPathsAndIndexesOnlyModJars() {
+        val corpus = System.getenv("STS_WORKSHOP_TEST_CORPUS")?.let(::File)
+        org.junit.Assume.assumeTrue("Opt-in Steam corpus not supplied", corpus?.isDirectory == true)
+        checkNotNull(corpus)
+        val roots = TestRoots.create("workshop-package-corpus")
+        val report = File(corpus, "package-test-results.tsv")
+        val failures = mutableListOf<String>()
+        try {
+            report.writeText("id\ttitle\tkind\tjars\tfiles\tstatus\tdetail\n")
+            val results = corpus.listFiles().orEmpty().filter { it.name.endsWith(".cli.log") }.sortedBy { it.name }
+            check(results.isNotEmpty())
+            var executed = 0
+            for (log in results) {
+                val json = log.useLines { lines -> lines.lastOrNull { it.startsWith("{\"type\":\"result\"") } }
+                    ?.let { org.json.JSONObject(it) } ?: continue
+                if (!json.optBoolean("success")) continue
+                val item = json.getJSONObject("result")
+                val id = item.getString("publishedFileId")
+                val title = item.getString("title").replace(Regex("[\\t\\r\\n]+"), " ")
+                val paths = item.getJSONArray("files")
+                val original = File(item.getString("outputDir"))
+                val raw = File(original, "metadata.json").readText()
+                val api = org.json.JSONObject(raw).getJSONObject("response").getJSONArray("publishedfiledetails").getJSONObject(0)
+                val details = io.stamethyst.backend.workshop.WorkshopItemDetails(
+                    summary = io.stamethyst.backend.workshop.WorkshopItemSummary(publishedFileId = id.toULong(), appId = 646570u,
+                        title = title, previewUrl = "", description = api.optString("description"), updatedAtMillis = api.optLong("time_updated") * 1000),
+                    jsonMetadata = raw,
+                )
+                val context = roots.context
+                val source = io.stamethyst.config.RuntimePaths.workshopItemDir(context, 646570u, id.toULong())
+                val store = io.stamethyst.backend.workshop.WorkshopMetadataStore(context)
+                var kind = "unknown"
+                var jarCount = 0
+                val check = runCatching {
+                    val relative = (0 until paths.length()).map { paths.getJSONObject(it).getString("relativePath") }
+                    val jars = relative.filter { it.endsWith(".jar", ignoreCase = true) }
+                    jarCount = jars.size
+                    val modSource = io.stamethyst.backend.workshop.WorkshopPackageInstall.source(details)
+                    relative.forEach { name -> File(original, name).copyTo(File(source, name)) }
+                    val installed = if (jars.isNotEmpty()) {
+                        kind = if (jars.size == relative.size) "jar" else if (modSource.texturePack) "jar+texture" else "jar+sidecar"
+                        val plan = ModImportPlanner.planLocalFiles(context, jars.map { File(source, it) },
+                            ModImportPlanningOptions(includeUserConfigurablePatches = false))
+                        val result = try {
+                            ModImportExecutor.execute(context, plan, ModImportDecisions(), packageRoot = source, workshop = modSource)
+                        } finally {
+                            ModImportPlanner.cleanup(plan.session)
+                        }
+                        assertEquals(result.results.joinToString { it.message }, jars.size, result.importedResults.size)
+                        val installedJars = result.importedResults.map { File(checkNotNull(it.storagePath)) }
+                        val indexed = io.stamethyst.backend.mods.OptionalModMetadataIndex.listOptionalMods(context)
+                        assertTrue(indexed.map { it.jarFile }.containsAll(installedJars))
+                        io.stamethyst.backend.mods.InstalledModPackages.owning(context, installedJars.first())!!
+                    } else {
+                        val install = io.stamethyst.backend.workshop.WorkshopPackageInstall
+                        if (!install.isLooseTexturePack(modSource, source, details.summary.description)) {
+                            kind = "unrecognized"
+                            return@runCatching
+                        }
+                        kind = "texture"
+                        val content = install.installTexturePack(context, details, source)
+                        store.upsert(io.stamethyst.backend.workshop.WorkshopInstalledModRecord(
+                            646570u, id.toULong(), title, "", "", "", 0, 0, content.absolutePath,
+                            contentKind = io.stamethyst.backend.workshop.WorkshopInstalledContentKind.TexturePack,
+                            texturePackPath = content.absolutePath,
+                        ))
+                        io.stamethyst.backend.mods.InstalledModPackages.list(context).single { it.content == content }
+                    }
+                    source.deleteRecursively()
+                    assertEquals(relative.toSet(), installed.content.walkTopDown().filter { it.isFile }
+                        .map { it.relativeTo(installed.content).invariantSeparatorsPath }.toSet())
+                    relative.filter { it !in jars }.forEach { name ->
+                        assertArrayEquals(File(original, name).readBytes(), File(installed.content, name).readBytes())
+                    }
+                    val mods = File(roots.rootDir, "launch-list").apply { writeText(installed.jars.joinToString("\n")) }
+                    val args = mutableListOf<String>()
+                    val normal = io.stamethyst.backend.launch.WorkshopLaunchCatalog.append(context, args, mods)
+                    assertEquals(jars.isNotEmpty() && relative.size > jars.size, normal)
+                    val info = File(mods.parentFile, mods.name + ".workshop").readText().split('\t').map {
+                        String(java.util.Base64.getDecoder().decode(it))
+                    }
+                    assertEquals(id, info[0])
+                    assertEquals(title, info[1])
+                    assertEquals(installed.content.absolutePath, info[2])
+                    installed.jars.forEach { jar ->
+                        assertTrue(io.stamethyst.backend.mods.ModManager.deleteOptionalModByStoragePath(context, jar.absolutePath))
+                    }
+                    io.stamethyst.backend.mods.InstalledModPackages.deleteWorkshop(context, 646570u, id.toULong())
+                }
+                executed++
+                val status = if (check.isFailure) "FAIL" else if (kind == "unrecognized") "NOT_MOUNTED" else "PASS"
+                val detail = check.exceptionOrNull()?.let { "${it.javaClass.simpleName}: ${it.message}" }
+                    .orEmpty().replace(Regex("[\\t\\r\\n]+"), " ")
+                report.appendText("$id\t$title\t$kind\t$jarCount\t${paths.length()}\t$status\t$detail\n")
+                if (check.isFailure) failures.add("$id $detail")
+                source.deleteRecursively()
+            }
+            assertTrue("No Steam samples checked", executed > 0)
+            assertTrue(failures.joinToString("\n"), failures.isEmpty())
+        } finally {
+            roots.rootDir.deleteRecursively()
+        }
+    }
+    @Test
     fun planLocalFiles_addsChaofanModCompatPatchWhenEnabled() {
         val roots = TestRoots.create("mod-import-planner-chaofanmod")
         val jarFile = File(roots.rootDir, "chaofanmod.jar")
