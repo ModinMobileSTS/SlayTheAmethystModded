@@ -5251,10 +5251,6 @@ private fun LauncherMainScreenContent(
                         if (showLegacyModMigrationDialog && canMigrateLegacyMods) {
                             LegacyModMigrationDialog(
                                 onDismiss = { showLegacyModMigrationDialog = false },
-                                onConfirm = { plan ->
-                                    showLegacyModMigrationDialog = false
-                                    actions.onMigrateLegacyMods(plan)
-                                },
                             )
                         }
                         if (showModSortDialog) {

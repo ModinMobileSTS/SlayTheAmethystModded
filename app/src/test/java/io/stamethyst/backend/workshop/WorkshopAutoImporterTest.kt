@@ -166,10 +166,6 @@ class WorkshopAutoImporterTest {
     @Test
     fun importDownloadedJarsImportsEveryJarInBatch() {
         val roots = TestRoots.create("workshop-multi-jar-auto-import")
-        val firstJar = File(roots.rootDir, "First.jar")
-        val secondJar = File(roots.rootDir, "Second.jar")
-        writeSimpleModJar(firstJar, modId = "firstmod", name = "First Mod")
-        writeSimpleModJar(secondJar, modId = "secondmod", name = "Second Mod")
         val details = WorkshopItemDetails(
             summary = WorkshopItemSummary(
                 publishedFileId = 223344uL,
@@ -179,6 +175,12 @@ class WorkshopAutoImporterTest {
                 description = "",
             )
         )
+        val download = RuntimePaths.workshopItemDir(roots.context, details.summary.appId, details.summary.publishedFileId)
+            .apply { mkdirs() }
+        val firstJar = File(download, "First.jar")
+        val secondJar = File(download, "Second.jar")
+        writeSimpleModJar(firstJar, modId = "firstmod", name = "First Mod")
+        writeSimpleModJar(secondJar, modId = "secondmod", name = "Second Mod")
 
         val result = WorkshopAutoImporter.importDownloadedJars(
             context = roots.context,

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.content.res.Resources
 import io.stamethyst.config.LauncherConfig
 import io.stamethyst.config.RuntimePaths
 import io.stamethyst.config.SpecialKeyInputMode
@@ -12,6 +13,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -22,11 +24,197 @@ import java.util.zip.ZipOutputStream
 
 class ModManagerOptionalModIndexTest {
     @Test
+    fun onlineMigrationAcceptsKnownIdWithoutOldReceiptAndInstallsLatestExactTree() {
+        val context = TestRoots.create("online-migration").context
+        val library = RuntimePaths.optionalModsLibraryDir(context)
+        val old = writeOptionalModJar(File(library, "Renamed.jar"), "example", "Old name", lastModified = 1000L)
+        val local = writeOptionalModJar(File(library, "Local.jar"), "local", "Local", lastModified = 1000L)
+        val blocked = writeOptionalModJar(File(library, "Conflict.jar"), "other", "Other", lastModified = 1000L)
+        ModManager.replaceEnabledOptionalModIds(context, listOf(old.absolutePath))
+        ModManager.setOptionalModPriority(context, old.absolutePath, 7)
+        io.stamethyst.ui.main.ModAliasStore.setAlias(context, old.absolutePath, "My alias")
+        io.stamethyst.ui.main.FavoriteModStore.setFavorite(context, old.absolutePath, true)
+        val store = io.stamethyst.backend.workshop.WorkshopMetadataStore(context)
+        store.save(listOf(123uL to old, 456uL to blocked).map { (id, file) ->
+            io.stamethyst.backend.workshop.WorkshopInstalledModRecord(
+                646570u, id, "Known item", "", "", "2000", 2000, 1000, file.absolutePath,
+            )
+        })
+        val unowned = File(RuntimePaths.steamWorkshopContentDir(context), "646570/456/Existing.txt").apply {
+            parentFile!!.mkdirs()
+            writeText("Do not overwrite")
+        }
+        val list = WorkshopLegacyMigration.list(context)
+        val entry = list.single { it.jars == listOf(old) }
+        assertNull(entry.skip)
+        assertEquals(WorkshopLegacyMigration.Skip.NoWorkshopId, list.single { it.jars == listOf(local) }.skip)
+        assertEquals(WorkshopLegacyMigration.Skip.Conflict, list.single { it.jars == listOf(blocked) }.skip)
+
+        val stage = File(RuntimePaths.installedModPackagesDir(context), ".test-online")
+        val payload = File(stage, "payload")
+        val jar = writeOptionalModJar(File(payload, "Nested/Exact Case.jar"), "example", "Latest name", lastModified = 3000L)
+        val asset = File(payload, "download.log").apply { writeText("actual publisher file") }
+        val empty = File(payload, "EMPTY").apply { mkdir() }
+        val download = top.apricityx.workshop.workshop.DownloadEvent.Completed(listOf(jar, asset).map {
+            top.apricityx.workshop.workshop.DownloadedFileInfo(it.relativeTo(payload).path, it.length(), it.lastModified())
+        }, listOf("EMPTY/", "Nested"))
+        WorkshopLegacyMigration.verifyPayload(payload, download)
+        File(payload, ".chunks").mkdir()
+        assertThrows(java.io.IOException::class.java) { WorkshopLegacyMigration.verifyPayload(payload, download) }
+        File(payload, ".chunks").delete()
+        assertTrue(empty.isDirectory)
+        val details = io.stamethyst.backend.workshop.WorkshopItemDetails(
+            io.stamethyst.backend.workshop.WorkshopItemSummary(
+                123uL, 646570u, "New title", "", "", updatedAtMillis = 4000L,
+            ),
+        )
+        val plan = io.stamethyst.backend.mods.importing.ModImportPlanner.planWorkshopMigration(context, listOf(jar))
+        assertTrue(plan.duplicateConflicts.isEmpty())
+        assertEquals("example", plan.importableItems.single().launchModId)
+        val patches = try {
+            io.stamethyst.backend.mods.importing.ModImportExecutor.prepareMigrationJars(context, plan) {}
+        } finally {
+            io.stamethyst.backend.mods.importing.ModImportPlanner.cleanup(plan.session)
+        }
+        val target = entry.destination!!
+        File(target, "Unrelated.txt").apply { parentFile!!.mkdirs(); writeText("conflict appeared after planning") }
+        assertThrows(LegacyModLibraryMigration.PlanChanged::class.java) {
+            WorkshopLegacyMigration.publish(context, entry, details, stage, payload, patches, mapOf("example" to jar), true, checkIdle = {})
+        }
+        assertTrue(old.isFile)
+        assertTrue(File(target, "Unrelated.txt").isFile)
+        File(target, "Unrelated.txt").delete()
+        target.delete()
+        assertThrows(java.io.IOException::class.java) {
+            WorkshopLegacyMigration.publish(context, entry, details, stage, payload, patches, mapOf("different-mod" to jar), true, checkIdle = {})
+        }
+        assertTrue(old.isFile)
+        WorkshopLegacyMigration.publish(context, entry, details, stage, payload, patches, mapOf("example" to jar), true, checkIdle = {})
+        val expected = File(target, "Nested/Exact Case.jar")
+        assertFalse(old.exists())
+        assertFalse(stage.exists())
+        assertTrue(local.isFile)
+        assertEquals("Do not overwrite", unowned.readText())
+        assertEquals("actual publisher file", File(target, "download.log").readText())
+        assertTrue(File(target, "EMPTY").isDirectory)
+        assertFalse(File(target, "package.json").exists())
+        val installed = ModManager.listInstalledMods(context).single { it.jarFile == expected }
+        assertTrue(installed.enabled)
+        assertEquals(7, installed.explicitPriority)
+        assertEquals(4000L, store.findByPublishedFileId(646570u, 123uL)?.updatedAtMillis)
+        assertEquals("My alias", io.stamethyst.ui.main.ModAliasStore.resolveAlias(context, expected.absolutePath))
+        assertTrue(expected.absolutePath in io.stamethyst.ui.main.FavoriteModStore.loadFavoriteKeys(context))
+
+        // If a known legacy copy and a launcher-managed destination coexist, replace only
+        // a verified target tree. Never delete a file subsequently added by someone else.
+        val legacyAgain = writeOptionalModJar(old, "example", "Legacy copy", lastModified = 5000L)
+        val installedRecord = store.findByPublishedFileId(646570u, 123uL)!!
+        store.upsert(installedRecord.copy(localJarPath = old.absolutePath, localJarPaths = listOf(old.absolutePath)))
+        val extra = File(target, "manual-notes.txt").apply { writeText("user file") }
+        assertEquals(WorkshopLegacyMigration.Skip.Conflict, WorkshopLegacyMigration.list(context).single { it.jars == listOf(old) }.skip)
+        extra.delete()
+        val replacementEntry = WorkshopLegacyMigration.list(context).single { it.jars == listOf(old) }
+        assertNull(replacementEntry.skip)
+        val replacement = writeOptionalModJar(File(payload, "Next.jar"), "example", "Next", lastModified = 7000L)
+        WorkshopLegacyMigration.publish(context, replacementEntry, details.copy(summary = details.summary.copy(updatedAtMillis = 6000L)),
+            stage, payload, mapOf(replacement to patches.getValue(jar)), mapOf("example" to replacement),
+            false, checkIdle = {})
+        assertFalse(legacyAgain.exists())
+        assertFalse(expected.exists())
+        assertFalse(File(target, "download.log").exists())
+        assertTrue(File(target, "Next.jar").isFile)
+        assertFalse(stage.exists())
+    }
+
+    @Test
+    fun onlineMigrationRevalidatesOnlyItsOwnSourcesAndRejectsNewClaims() {
+        val context = TestRoots.create("migration-batch-targeted-check").context
+        val library = RuntimePaths.optionalModsLibraryDir(context)
+        val oldFiles = (1..50).map { id ->
+            writeOptionalModJar(File(library, "Old-$id.jar"), "mod-$id", "Old $id", lastModified = 1000L)
+        }
+        val records = oldFiles.mapIndexed { index, file ->
+            io.stamethyst.backend.workshop.WorkshopInstalledModRecord(
+                646570u, (index + 1).toULong(), "Workshop ${index + 1}", "", "", "2000", 2000, 1000, file.absolutePath,
+            )
+        }
+        val store = io.stamethyst.backend.workshop.WorkshopMetadataStore(context)
+        store.save(records)
+        val entries = WorkshopLegacyMigration.list(context)
+        assertEquals(50, entries.count { it.skip == null })
+        val old = oldFiles.first()
+        val entry = entries.single { it.jars == listOf(old) }
+        val details = io.stamethyst.backend.workshop.WorkshopItemDetails(
+            io.stamethyst.backend.workshop.WorkshopItemSummary(
+                1uL, 646570u, "New title", "", "", updatedAtMillis = 4000L,
+            ),
+        )
+        val stage = File(RuntimePaths.installedModPackagesDir(context), ".targeted-test")
+        val payload = File(stage, "payload")
+        val newJar = writeOptionalModJar(File(payload, "Replacement.jar"), "mod-1", "New 1", lastModified = 3000L)
+        val plan = io.stamethyst.backend.mods.importing.ModImportPlanner.planWorkshopMigration(context, listOf(newJar))
+        val patches = try {
+            io.stamethyst.backend.mods.importing.ModImportExecutor.prepareMigrationJars(context, plan) {}
+        } finally {
+            io.stamethyst.backend.mods.importing.ModImportPlanner.cleanup(plan.session)
+        }
+        val target = entry.destination!!
+        fun publish() = WorkshopLegacyMigration.publish(
+            context, entry, details, stage, payload, patches, mapOf("mod-1" to newJar), false, checkIdle = {},
+        )
+
+        assertTrue(old.setLastModified(6000))
+        assertThrows(LegacyModLibraryMigration.PlanChanged::class.java) { publish() }
+        assertTrue(old.setLastModified(1000))
+        store.save(records + records[1].copy(publishedFileId = 99uL, localJarPath = old.absolutePath))
+        assertThrows(LegacyModLibraryMigration.PlanChanged::class.java) { publish() }
+        store.save(records + records[1].copy(publishedFileId = 99uL, localJarPath = File(target, "Other.jar").absolutePath))
+        assertThrows(LegacyModLibraryMigration.PlanChanged::class.java) { publish() }
+        store.save(records + records[1].copy(publishedFileId = records.first().publishedFileId))
+        assertEquals(WorkshopLegacyMigration.Skip.Ambiguous,
+            WorkshopLegacyMigration.list(context).single { it.workshop == entry.workshop }.skip)
+        assertThrows(LegacyModLibraryMigration.PlanChanged::class.java) { publish() }
+        assertTrue(old.isFile)
+        assertFalse(target.exists())
+
+        // Unrelated changes must not invalidate this entry's snapshot.
+        store.save(records.dropLast(1))
+        assertTrue(oldFiles.last().delete())
+        publish()
+        assertFalse(old.exists())
+        assertTrue(File(target, "Replacement.jar").isFile)
+        assertTrue(oldFiles.drop(1).dropLast(1).all(File::isFile))
+    }
+
+    @Test
+    fun batchInvalidationPreservesUnrelatedEntriesAndDoesNotRewriteAnUnchangedIndex() {
+        val context = TestRoots.create("migration-index-batch").context
+        val library = RuntimePaths.optionalModsLibraryDir(context)
+        val jars = (1..3).map { id ->
+            writeOptionalModJar(File(library, "Mod-$id.jar"), "mod-$id", "Mod $id", lastModified = 1000L)
+        }
+        ModManager.listInstalledMods(context)
+        val index = RuntimePaths.optionalModIndexFile(context)
+        fun paths(): Set<String> {
+            val entries = JSONObject(index.readText()).getJSONArray("entries")
+            return (0 until entries.length()).map { entries.getJSONObject(it).getString("storagePath") }.toSet()
+        }
+        assertEquals(jars.map(File::getAbsolutePath).toSet(), paths())
+        OptionalModMetadataIndex.invalidateFiles(context, jars.take(2))
+        assertEquals(setOf(jars.last().absolutePath), paths())
+        assertTrue(index.setLastModified(5000))
+        OptionalModMetadataIndex.invalidateFiles(context, jars.take(2))
+        assertEquals(5000L, index.lastModified())
+    }
+
+    @Test
     fun migrateLegacyLibraryPreservesUserSettingsAndWorkshopIdentity() {
         val roots = TestRoots.create("mod-migration-integrated")
         val context = roots.context
         val library = RuntimePaths.optionalModsLibraryDir(context)
         val old = writeOptionalModJar(File(library, "Old.jar"), "old-skin", "Old Skin", lastModified = 1000L)
+        val local = writeOptionalModJar(File(library, "Local.jar"), "local-only", "Local", lastModified = 1000L)
+        val missingLayout = writeOptionalModJar(File(library, "MissingLayout.jar"), "unknown-layout", "Unknown", lastModified = 1000L)
         val reserved = File(library, "BaseMod.jar").apply { writeText("reserved") }
         val invalid = File(library, "Invalid.jar").apply { writeText("not a JAR") }
         val note = File(library, "notes.txt").apply { writeText("leave in place") }
@@ -46,25 +234,52 @@ class ModManagerOptionalModIndexTest {
             646570u, 123uL, "Workshop skin", "", "", "1", 2000L, 1000L, oldKey,
             cardState = io.stamethyst.backend.workshop.WorkshopModCardState.ImportedPatched,
         ))
+        workshop.upsert(io.stamethyst.backend.workshop.WorkshopInstalledModRecord(
+            646570u, 456uL, "Workshop item without receipt", "", "", "1", 2000L, 1000L, missingLayout.absolutePath,
+        ))
+        val details = io.stamethyst.backend.workshop.WorkshopItemDetails(
+            summary = io.stamethyst.backend.workshop.WorkshopItemSummary(
+                publishedFileId = 123uL, appId = 646570u, title = "Workshop skin", previewUrl = "",
+                description = "", updatedAtMillis = 2000L,
+            ),
+        )
+        val downloaded = RuntimePaths.workshopItemDir(context, 646570u, 123uL)
+        val sidecar = File(downloaded, "images/char/skin.png").apply {
+            parentFile?.mkdirs()
+            writeText("test asset")
+        }
+        io.stamethyst.backend.workshop.WorkshopPayloadReceipt.remember(context, details, listOf(
+            io.stamethyst.backend.workshop.WorkshopDownloadedArtifact("nested/Original.jar", old.length(), 0L),
+            io.stamethyst.backend.workshop.WorkshopDownloadedArtifact("images/char/skin.png", sidecar.length(), 0L),
+        ), listOf("empty"))
 
         val indexFile = RuntimePaths.optionalModIndexFile(context)
         val previousIndex = indexFile.readText()
         val preview = LegacyModLibraryMigration.preview(context)
         val plannedDestination = checkNotNull(preview.files.single { it.source == old }.destination)
-        assertEquals(setOf(reserved, invalid), preview.files.filter { it.destination == null }.map { it.source }.toSet())
+        val exactRoot = File(RuntimePaths.stsRoot(context), "steamapps/workshop/content/646570/123")
+        assertEquals(File(exactRoot, "nested/Original.jar"), plannedDestination)
+        assertEquals(File(exactRoot, "images/char/skin.png"), preview.files.single { it.source == sidecar }.destination)
+        assertEquals(setOf(reserved, invalid, local, missingLayout),
+            preview.files.filter { it.destination == null }.map { it.source }.toSet())
         assertTrue(old.isFile)
         assertFalse(RuntimePaths.installedModPackagesDir(context).exists())
         assertEquals(previousIndex, indexFile.readText())
 
-        assertEquals(LegacyModLibraryMigration.Result(1, 2), LegacyModLibraryMigration.migrate(context, preview))
+        assertEquals(LegacyModLibraryMigration.Result(1, 4), LegacyModLibraryMigration.migrate(context, preview))
         assertFalse(old.exists())
-        assertTrue(listOf(reserved, invalid, note).all(File::isFile))
-        val mod = ModManager.listInstalledMods(context).single { !it.required }
+        assertTrue(listOf(reserved, invalid, note, local, missingLayout).all(File::isFile))
+        assertFalse(sidecar.exists())
+        assertEquals("test asset", File(exactRoot, "images/char/skin.png").readText())
+        assertTrue(File(exactRoot, "empty").isDirectory)
+        assertFalse(File(exactRoot, "package.json").exists())
+        val mod = ModManager.listInstalledMods(context).single { it.jarFile == plannedDestination }
         assertEquals(plannedDestination, mod.jarFile)
         val newKey = mod.jarFile.absolutePath
         assertTrue(mod.enabled)
         assertEquals(7, mod.explicitPriority)
-        assertEquals("Old.jar", mod.jarFile.name)
+        assertEquals("Original.jar", mod.jarFile.name)
+        assertEquals(exactRoot, InstalledModPackages.owning(context, mod.jarFile)?.content)
         assertEquals(123uL, InstalledModPackages.owning(context, mod.jarFile)?.workshop?.id)
         assertEquals(newKey, workshop.findByPublishedFileId(646570u, 123uL)?.localJarPath)
         assertEquals("My skin", io.stamethyst.ui.main.ModAliasStore.resolveAlias(context, newKey))
@@ -72,7 +287,40 @@ class ModManagerOptionalModIndexTest {
         assertTrue(io.stamethyst.ui.main.NewlyImportedModHighlightStore.contains(newKey))
         assertEquals("skin-folder", io.stamethyst.ui.main.MainFolderStateStore().apply { ensureLoaded(context) }.assignments[newKey])
         assertEquals(newKey, ModSelectionReplacementStore(context).load()[oldKey])
-        assertEquals(LegacyModLibraryMigration.Result(0, 2), LegacyModLibraryMigration.migrate(context))
+        assertEquals(LegacyModLibraryMigration.Result(0, 4), LegacyModLibraryMigration.migrate(context))
+        assertEquals(LegacyModLibraryMigration.Result(0, 0), LegacyModLibraryMigration.rollbackIncorrectMigration(context))
+        assertTrue(plannedDestination.isFile)
+    }
+
+    @Test
+    fun developerRollbackReturnsOnlyOldMigrationAndNeverOverwrites() {
+        val roots = TestRoots.create("mod-migration-roll-back")
+        val context = roots.context
+        val library = RuntimePaths.optionalModsLibraryDir(context)
+        val packages = RuntimePaths.installedModPackagesDir(context)
+        val a = writeOptionalModJar(File(library, "A.jar"), "alpha", "Alpha", lastModified = 1000L)
+        val b = writeOptionalModJar(File(library, "B.jar"), "beta", "Beta", lastModified = 2000L)
+        ModManager.replaceEnabledOptionalModIds(context, listOf(a.absolutePath))
+        LegacyModLibraryMigration.Transaction(library, packages).execute(
+            listOf(a, b).map { LegacyModLibraryMigration.Candidate(it) },
+        ) { moves ->
+            ModSelectionReplacementStore(context).recordAll(moves)
+            RuntimePaths.enabledModsConfig(context).writeText(moves.getValue(a.absolutePath))
+        }
+        val oldDest = InstalledModPackages.list(packages).single { it.jars.single().name == "A.jar" }.jars.single()
+        val newSource = writeOptionalModJar(File(roots.rootDir, "New.jar"), "new-local", "New", lastModified = 3000L)
+        val newImport = InstalledModPackages.begin(context).use { stage ->
+            stage.putJar("New.jar", newSource)
+            stage.publish().jars.single()
+        }
+        b.writeText("existing file must not be overwritten")
+        assertEquals(LegacyModLibraryMigration.Result(1, 1), LegacyModLibraryMigration.rollbackIncorrectMigration(context))
+        assertTrue(a.isFile)
+        assertFalse(oldDest.exists())
+        assertEquals("existing file must not be overwritten", b.readText())
+        assertTrue(newImport.isFile)
+        assertTrue(ModManager.listInstalledMods(context).single { it.jarFile == a }.enabled)
+        assertEquals(LegacyModLibraryMigration.Result(0, 1), LegacyModLibraryMigration.rollbackIncorrectMigration(context))
     }
 
     @Test
@@ -89,6 +337,37 @@ class ModManagerOptionalModIndexTest {
         assertTrue(jar.isFile)
         assertTrue(added.isFile)
         assertFalse(RuntimePaths.installedModPackagesDir(context).exists())
+    }
+
+    @Test
+    fun migrationUsesCachedSteamFilenameForADirectSingleFileDownload() {
+        val context = TestRoots.create("mod-migration-direct-file").context
+        val library = RuntimePaths.optionalModsLibraryDir(context)
+        val jar = writeOptionalModJar(File(library, "Launcher Alias.jar"), "direct", "Direct", lastModified = 1000L)
+        val details = io.stamethyst.backend.workshop.WorkshopItemDetails(
+            summary = io.stamethyst.backend.workshop.WorkshopItemSummary(
+                publishedFileId = 456uL, appId = 646570u, title = "Direct", previewUrl = "",
+                description = "", updatedAtMillis = 2000L,
+            ),
+            fileUrl = "https://example.invalid/original",
+            jsonMetadata = """{"response":{"publishedfiledetails":[{"publishedfileid":"456","filename":"Original Case.jar"}]}}""",
+        )
+        io.stamethyst.backend.workshop.WorkshopDownloadTaskStore(context).save(listOf(
+            io.stamethyst.backend.workshop.WorkshopDownloadTaskRecord(
+                456uL, "Direct", io.stamethyst.backend.workshop.WorkshopDownloadTaskStatus.Completed, "", details = details,
+            ),
+        ))
+        io.stamethyst.backend.workshop.WorkshopMetadataStore(context).upsert(
+            io.stamethyst.backend.workshop.WorkshopInstalledModRecord(
+                646570u, 456uL, "Direct", "", "", "1", 2000L, 1000L, jar.absolutePath,
+            ),
+        )
+        val plan = LegacyModLibraryMigration.preview(context)
+        val target = File(RuntimePaths.steamWorkshopContentDir(context), "646570/456/Original Case.jar")
+        assertEquals(target, plan.files.single().destination)
+        assertEquals(LegacyModLibraryMigration.Result(1, 0), LegacyModLibraryMigration.migrate(context, plan))
+        assertEquals("direct", MtsLaunchManifestValidator.resolveLaunchModId(target))
+        assertFalse(jar.exists())
     }
 
     @Test
@@ -536,10 +815,19 @@ class ModManagerOptionalModIndexTest {
                 val filesDir = File(rootDir, "internal-files").apply { mkdirs() }
                 val externalFilesDir = File(rootDir, "external-files").apply { mkdirs() }
                 val prefs = LinkedHashMap<String, InMemorySharedPreferences>()
+                @Suppress("DEPRECATION")
+                val testResources = object : Resources(null, null, null) {
+                    override fun getString(id: Int): String = "res-$id"
+                    override fun getString(id: Int, vararg formatArgs: Any?): String = "res-$id ${formatArgs.joinToString()}"
+                }
                 return TestRoots(
                     rootDir = rootDir,
                     context = object : ContextWrapper(Application()) {
                         override fun getFilesDir(): File = filesDir
+
+                        override fun getApplicationContext(): Context = this
+
+                        override fun getResources(): Resources = testResources
 
                         override fun getExternalFilesDir(type: String?): File = externalFilesDir
 

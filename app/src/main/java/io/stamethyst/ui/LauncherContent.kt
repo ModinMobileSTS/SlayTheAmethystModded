@@ -89,6 +89,7 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import io.stamethyst.R
 import io.stamethyst.BuildConfig
+import io.stamethyst.backend.mods.WorkshopMigrationQueue
 import io.stamethyst.config.SteamCloudSaveMode
 import io.stamethyst.model.ModItemUi
 import io.stamethyst.backend.workshop.WorkshopItemSummary
@@ -430,6 +431,17 @@ fun LauncherContent(
     LaunchedEffect(Unit) {
         LauncherNavigationRequestBus.modsRefreshRequests.collect {
             mainViewModel.refresh(activity)
+        }
+    }
+
+    LaunchedEffect(activity, mainViewModel) {
+        WorkshopMigrationQueue.get(activity).collectRefreshRequests {
+            if (activity.isFinishing || activity.isDestroyed) {
+                false
+            } else {
+                mainViewModel.refresh(activity)
+                true
+            }
         }
     }
 

@@ -127,6 +127,19 @@ internal object ImportedModPatchRegistry {
         io.stamethyst.backend.workshop.WorkshopJsonFileStore.writeAtomically(file, root.toString())
     }
 
+    internal fun encodeInstallPatches(entries: Map<String, ImportedModPatchInfo>): JSONObject =
+        JSONObject().also { json -> entries.forEach { (path, info) -> json.put(path, info.toJson()) } }
+
+    internal fun applyInstallPatches(context: Context, json: JSONObject) {
+        val entries = LinkedHashMap(readAll(context))
+        json.keys().forEach { raw ->
+            val path = normalizeStoragePath(context, raw) ?: return@forEach
+            val info = json.getJSONObject(raw).toImportedModPatchInfo()
+            if (info.hasCompatibilityPatches) entries[path] = info else entries.remove(path)
+        }
+        writeAll(context, entries)
+    }
+
     @Throws(IOException::class)
     private fun writeAll(context: Context, entries: Map<String, ImportedModPatchInfo>) {
         val file = storageFile(context)

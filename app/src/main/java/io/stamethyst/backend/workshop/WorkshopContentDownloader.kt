@@ -25,13 +25,14 @@ internal class SteamPipeWorkshopContentDownloader(
             when (event) {
                 is DownloadEvent.StateChanged -> WorkshopDownloadEvent.StateChanged(event.state.toLauncherState())
                 is DownloadEvent.Completed -> WorkshopDownloadEvent.Completed(
-                    event.files.map { file ->
+                    files = event.files.map { file ->
                         WorkshopDownloadedArtifact(
                             relativePath = file.relativePath,
                             sizeBytes = file.sizeBytes,
                             modifiedAtMillis = file.modifiedEpochMillis,
                         )
-                    }
+                    },
+                    originalDirectories = event.originalDirectories,
                 )
                 is DownloadEvent.Failed -> WorkshopDownloadEvent.Failed(
                     WorkshopDownloadFailure(message = event.message)

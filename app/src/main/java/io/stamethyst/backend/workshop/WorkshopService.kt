@@ -51,6 +51,7 @@ import top.apricityx.workshop.steam.protocol.SteamPublishedFileClient
 import top.apricityx.workshop.steam.protocol.SteamPublishedFileQuery
 import top.apricityx.workshop.steam.protocol.SteamPublishedFileQueryResult
 import top.apricityx.workshop.workshop.WorkshopDownloadEngine
+import top.apricityx.workshop.workshop.WorkshopBatchTransfer
 
 internal class WorkshopService(
     private val context: Context,
@@ -1198,7 +1199,10 @@ internal class WorkshopService(
                     tempFile.delete()
                     throw throwable
                 }
-                emit(WorkshopDownloadEvent.Completed(listOf(WorkshopDownloadedArtifact(outputFile.name, outputFile.length(), outputFile.lastModified()))))
+                emit(WorkshopDownloadEvent.Completed(
+                    listOf(WorkshopDownloadedArtifact(outputFile.name, outputFile.length(), outputFile.lastModified())),
+                    emptyList<String>().takeIf { WorkshopPackageInstall.directDownloadName(details) != null },
+                ))
                 emit(WorkshopDownloadEvent.StateChanged(WorkshopDownloadState.Success))
             }
             details.hcontentFile != null -> {
@@ -1213,11 +1217,31 @@ internal class WorkshopService(
         }
     }
 
+    private val migrationTransfer by lazy {
+        WorkshopBatchTransfer(maxConcurrentRequests = 8)
+    }
+
+    internal fun downloadForMigration(appId: UInt, id: ULong, payload: File, workDir: File) =
+        createEngine(migrationTransfer).download(
+            top.apricityx.workshop.workshop.WorkshopDownloadRequest(appId, id, payload, workDir, writeChunksDirectly = true),
+        )
+
+    internal fun migrationDetails(appId: UInt, id: ULong, metadata: String): WorkshopItemDetails {
+        val detail = json.decodeFromString<PublishedFileDetailsEnvelope>(metadata).response.publishedFileDetails
+            .single { it.publishedFileId.toULongOrNull() == id }
+        require(detail.consumerAppId == appId.toLong() && (detail.timeUpdated ?: 0L) > 0L) {
+            "Steam metadata does not identify the expected Workshop version"
+        }
+        return buildItemDetails(appId, id, null, steamLanguagePreference.requestValue, detail, metadata, null, true, emptyMap())
+    }
+
     private fun contentDownloader(): WorkshopContentDownloader =
         contentDownloaderFactory?.invoke(this)
             ?: SteamPipeWorkshopContentDownloader(::createEngine)
 
-    private fun createEngine(): WorkshopDownloadEngine {
+    private fun createEngine(): WorkshopDownloadEngine = createEngine(null)
+
+    private fun createEngine(batchTransfer: WorkshopBatchTransfer?): WorkshopDownloadEngine {
         return WorkshopDownloadEngine.createDefault(
             client = workshopClient,
             // Downloads must stay anonymous even when browsing/cloud sync is logged in.
@@ -1228,6 +1252,7 @@ internal class WorkshopService(
             maxConcurrentChunks = LauncherPreferences.readWorkshopDownloadThreads(context),
             allowPublicCdnFallbackOnSessionFailure = true,
             publishedFileLanguage = steamLanguagePreference.requestValue,
+            batchTransfer = batchTransfer,
         )
     }
 
@@ -2307,7 +2332,10 @@ internal sealed interface WorkshopDownloadEvent {
     data class StateChanged(val state: WorkshopDownloadState) : WorkshopDownloadEvent
     data class Log(val message: String) : WorkshopDownloadEvent
     data class Progress(val progress: WorkshopDownloadProgress) : WorkshopDownloadEvent
-    data class Completed(val files: List<WorkshopDownloadedArtifact>) : WorkshopDownloadEvent
+    data class Completed(
+        val files: List<WorkshopDownloadedArtifact>,
+        val originalDirectories: List<String>? = null,
+    ) : WorkshopDownloadEvent
     data class Failed(val failure: WorkshopDownloadFailure) : WorkshopDownloadEvent
 }
 

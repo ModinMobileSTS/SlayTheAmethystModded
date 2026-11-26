@@ -7,6 +7,7 @@ import android.content.SharedPreferences
 import android.content.res.Resources
 import io.stamethyst.backend.mods.CompatibilitySettings
 import io.stamethyst.backend.mods.ImportedModPatchRegistry
+import io.stamethyst.backend.mods.MtsLaunchManifestValidator
 import io.stamethyst.backend.mods.ReservedCoreModComponents
 import io.stamethyst.backend.mods.importing.patches.ImportPatchRegistry
 import io.stamethyst.backend.mods.importing.patches.mods.chaofanmod.ChaofanModImportPatchModule
@@ -16,6 +17,7 @@ import io.stamethyst.backend.mods.importing.patches.texture.AtlasOfflineDownscal
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.LinkedHashMap
 import java.util.LinkedHashSet
 import java.util.zip.ZipEntry
@@ -26,12 +28,73 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.objectweb.asm.ClassWriter
 import org.objectweb.asm.Opcodes
 
 class ModImportPlannerReservedCoreTest {
+    @Test
+    fun migrationKeepsVerifiedJarInPlaceWhenNoPatchRuns() {
+        val roots = TestRoots.create("migration-without-jar-rewrite")
+        val jar = File(roots.rootDir, "Original Case.jar")
+        writeModJar(jar, "untouched", "Untouched")
+        assertTrue(jar.setLastModified(123_000L))
+        val original = jar.readBytes()
+        val originalKey = fileKey(jar)
+        val plan = ModImportPlanner.planWorkshopMigration(roots.context, listOf(jar))
+        try {
+            assertTrue(plan.importableItems.single().patchPlans.isEmpty())
+            val patches = ModImportExecutor.prepareMigrationJars(roots.context, plan) {
+                assertFalse(File(plan.session.sessionDir, "working-0.jar").exists())
+            }
+            assertFalse(patches.getValue(jar).hasCompatibilityPatches)
+            assertArrayEquals(original, jar.readBytes())
+            assertEquals(123_000L, jar.lastModified())
+            assertEquals(originalKey, fileKey(jar))
+        } finally {
+            ModImportPlanner.cleanup(plan.session)
+        }
+    }
+
+    @Test
+    fun migrationPublishesValidatedWorkingCopyByRenameAndHonorsCancellation() {
+        val roots = TestRoots.create("migration-atomic-jar-rewrite")
+        val jar = File(roots.rootDir, "Nested Manifest.jar")
+        writeNestedManifestJar(jar)
+        val original = jar.readBytes()
+        val plan = ModImportPlanner.planWorkshopMigration(roots.context, listOf(jar))
+        try {
+            assertTrue(plan.importableItems.single().patchPlans.any { it.moduleId == ManifestRootPatchModule.id })
+            val working = File(plan.session.sessionDir, "working-0.jar")
+            assertThrows(kotlinx.coroutines.CancellationException::class.java) {
+                ModImportExecutor.prepareMigrationJars(roots.context, plan) {
+                    if (working.isFile && runCatching { MtsLaunchManifestValidator.resolveLaunchModId(working) }.getOrNull() == "nestedmanifest") {
+                        throw kotlinx.coroutines.CancellationException("Cancelled before replacing the payload")
+                    }
+                }
+            }
+            assertArrayEquals(original, jar.readBytes())
+            assertFalse(working.exists())
+
+            var patchedFileKey: Any? = null
+            val patches = ModImportExecutor.prepareMigrationJars(roots.context, plan) {
+                if (working.isFile) patchedFileKey = fileKey(working)
+            }
+            assertNotNull(patchedFileKey)
+            assertEquals(patchedFileKey, fileKey(jar))
+            assertEquals("nestedmanifest", MtsLaunchManifestValidator.resolveLaunchModId(jar))
+            assertTrue(patches.getValue(jar).appliedPatches.any { it.moduleId == ManifestRootPatchModule.id })
+            assertFalse(working.exists())
+        } finally {
+            ModImportPlanner.cleanup(plan.session)
+        }
+    }
+
+    private fun fileKey(file: File): Any =
+        checkNotNull(Files.readAttributes(file.toPath(), BasicFileAttributes::class.java).fileKey())
+
     @Test
     fun steamCorpusKeepsOriginalPathsAndIndexesOnlyModJars() {
         val corpus = System.getenv("STS_WORKSHOP_TEST_CORPUS")?.let(::File)

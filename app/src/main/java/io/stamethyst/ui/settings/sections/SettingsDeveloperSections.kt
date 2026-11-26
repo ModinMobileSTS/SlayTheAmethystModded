@@ -155,6 +155,7 @@ internal fun LauncherDeveloperSettingsScreenContent(
     onGlBridgeSwapHeartbeatDebugChanged: (Boolean) -> Unit = {},
     onClearJunkFiles: () -> Unit = {},
     onExportAgentWorkspace: () -> Unit = {},
+    onRollbackLegacyModMigration: () -> Unit = {},
     onResetLauncherSettingsToDefaults: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -173,11 +174,29 @@ internal fun LauncherDeveloperSettingsScreenContent(
     }
     var localTestEndpointInputInvalid by rememberSaveable { mutableStateOf(false) }
     var showModConfigDialog by rememberSaveable { mutableStateOf(false) }
+    var showModMigrationRollback by rememberSaveable { mutableStateOf(false) }
 
     if (showModConfigDialog) {
         DeveloperModConfigDialog(
             controlsEnabled = !uiState.busy,
             onDismiss = { showModConfigDialog = false },
+        )
+    }
+
+    if (showModMigrationRollback) {
+        AlertDialog(
+            onDismissRequest = { showModMigrationRollback = false },
+            title = { Text(stringResource(R.string.settings_mod_migration_rollback_title)) },
+            text = { Text(stringResource(R.string.settings_mod_migration_rollback_description)) },
+            confirmButton = {
+                TextButton(enabled = !uiState.busy, onClick = {
+                    showModMigrationRollback = false
+                    onRollbackLegacyModMigration()
+                }) { Text(stringResource(R.string.common_action_confirm)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showModMigrationRollback = false }) { Text(stringResource(android.R.string.cancel)) }
+            },
         )
     }
 
@@ -407,6 +426,12 @@ internal fun LauncherDeveloperSettingsScreenContent(
                     supportingText = stringResource(R.string.mod_config_developer_description),
                     enabled = !uiState.busy,
                     onClick = { showModConfigDialog = true },
+                )
+                SettingsActionListItem(
+                    title = stringResource(R.string.settings_mod_migration_rollback_title),
+                    supportingText = stringResource(R.string.settings_mod_migration_rollback_description),
+                    enabled = !uiState.busy,
+                    onClick = { showModMigrationRollback = true },
                 )
 
                 SettingsActionListItem(

@@ -109,10 +109,22 @@ internal object ModImportPlanner {
         files: List<File>,
         options: ModImportPlanningOptions = ModImportPlanningOptions(),
         onProgress: (ModImportPlanningProgress) -> Unit = {},
+    ): ModImportPlan = planLocalFiles(context, files, options, onProgress, checkDuplicates = true)
+
+    /** Migration matches verified Workshop paths and launch IDs at commit, not import-wizard choices. */
+    fun planWorkshopMigration(context: Context, files: List<File>): ModImportPlan =
+        planLocalFiles(context, files, ModImportPlanningOptions(), {}, checkDuplicates = false)
+
+    private fun planLocalFiles(
+        context: Context,
+        files: List<File>,
+        options: ModImportPlanningOptions,
+        onProgress: (ModImportPlanningProgress) -> Unit,
+        checkDuplicates: Boolean,
     ): ModImportPlan {
         val session = createSession(context)
         val progress = PlanningProgressReporter(
-            totalSteps = files.size * PLANNING_INSPECTION_STEPS_PER_SOURCE + 1,
+            totalSteps = files.size * PLANNING_INSPECTION_STEPS_PER_SOURCE + if (checkDuplicates) 1 else 0,
             onProgress = onProgress
         )
         try {
@@ -128,6 +140,7 @@ internal object ModImportPlanner {
             val plannedItems = preparedSources.map { source ->
                 inspectSource(context, session, source, options, progress)
             }
+            if (!checkDuplicates) return ModImportPlan(session, plannedItems, emptyList())
             return progress.runStep("正在检查已安装模组冲突", "") {
                 applyDuplicateConflicts(context, session, plannedItems)
             }
@@ -146,12 +159,17 @@ internal object ModImportPlanner {
     }
 
     private fun createSession(context: Context): ModImportSession {
-        val id = System.currentTimeMillis().coerceAtLeast(1L) * 1000L + (System.nanoTime() and 999L)
-        val dir = File(RuntimePaths.workshopImportSessionsRoot(context), id.toString())
-        if (!dir.exists() && !dir.mkdirs()) {
-            throw IOException("Failed to create mod import session directory: ${dir.absolutePath}")
+        val root = RuntimePaths.workshopImportSessionsRoot(context)
+        if (!root.isDirectory && !root.mkdirs() && !root.isDirectory) {
+            throw IOException("Failed to create mod import sessions directory: $root")
         }
-        return ModImportSession(id = id, sessionDir = dir)
+        var id = System.currentTimeMillis().coerceAtLeast(1L) * 1000L + (System.nanoTime() and 999L)
+        while (true) {
+            val dir = File(root, id.toString())
+            if (dir.mkdir()) return ModImportSession(id, dir)
+            if (!dir.exists()) throw IOException("Failed to create mod import session directory: $dir")
+            id++
+        }
     }
 
     private fun prepareSource(

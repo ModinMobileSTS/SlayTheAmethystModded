@@ -11,9 +11,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
 import io.stamethyst.R
-import io.stamethyst.backend.mods.LegacyModLibraryMigration
+import io.stamethyst.backend.mods.WorkshopLegacyMigration
+import io.stamethyst.backend.mods.WorkshopMigrationQueue
 import java.io.File
-import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -21,53 +25,59 @@ import org.junit.Test
 class LegacyModMigrationInstrumentedTest {
     @get:Rule val compose = createComposeRule()
 
-    @Test fun confirmationIsRequiredAndCancelDoesNotMigrate() {
+    @Test fun openingAndClosingTheListDoesNotStartMigration() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        var confirmed = 0
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        var submitted = 0
+        val queue = WorkshopMigrationQueue(scope) { _, _, _, _ -> submitted++ }
         compose.setContent {
             MaterialTheme {
                 var dialog by remember { mutableStateOf(false) }
                 LegacyModMigrationAction(enabled = true) { dialog = true }
                 if (dialog) LegacyModMigrationDialog(
                     onDismiss = { dialog = false },
-                    onConfirm = { confirmed++; dialog = false },
+                    queueOverride = queue,
+                    entryLoader = { listOf(entry(1uL)) },
                 )
             }
         }
         val icon = compose.onNodeWithContentDescription(context.getString(R.string.main_mod_migration_title))
-        val description = compose.onNodeWithText(context.getString(R.string.main_mod_migration_description))
+        val description = compose.onNodeWithText(context.getString(R.string.main_mod_migration_description, 5))
         icon.performClick()
         description.assertExists()
-        compose.onNodeWithText(context.getString(android.R.string.cancel)).performClick()
+        compose.onNodeWithText(context.getString(R.string.common_content_desc_back)).performClick()
         description.assertDoesNotExist()
-        compose.runOnIdle { assertEquals(0, confirmed) }
+        compose.runOnIdle { assertEquals(0, submitted) }
         icon.performClick()
         compose.onNodeWithText(context.getString(R.string.main_mod_migration_confirm)).performClick()
-        description.assertDoesNotExist()
-        compose.runOnIdle { assertEquals(1, confirmed) }
+        description.assertExists()
+        compose.runOnIdle { assertEquals(1, submitted) }
+        scope.cancel()
     }
 
-    @Test fun detailsShowBothPathsAndPassThePreviewOnConfirmationOnly() {
+    @Test fun migrateAllShowsPathsAndOnlySchedulesEligibleWorkshopItems() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val source = File("/sts/mods_library/Example.jar")
-        val destination = File("/sts/mod_packages/migrated/batch/0/content/Example.jar")
-        val plan = LegacyModLibraryMigration.Plan(UUID.randomUUID(), listOf(
-            LegacyModLibraryMigration.PlannedFile(source, destination, null),
-            LegacyModLibraryMigration.PlannedFile(File("/sts/mods_library/Invalid.jar"), null, null),
-        ))
-        var confirmed: LegacyModLibraryMigration.Plan? = null
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val eligible = entry(1uL)
+        val local = WorkshopLegacyMigration.Entry("local", "Local", listOf(File("/sts/mods_library/Local.jar")),
+            skip = WorkshopLegacyMigration.Skip.NoWorkshopId)
+        val submitted = mutableListOf<WorkshopLegacyMigration.Entry>()
+        val queue = WorkshopMigrationQueue(scope) { entry, _, _, _ -> submitted.add(entry) }
         compose.setContent {
             MaterialTheme {
-                LegacyModMigrationDialog(onDismiss = {}, onConfirm = { confirmed = it }, previewLoader = { plan })
+                LegacyModMigrationDialog(onDismiss = {}, queueOverride = queue, entryLoader = { listOf(eligible, local) })
             }
         }
-        compose.onNodeWithContentDescription(context.getString(R.string.main_mod_migration_view_details)).performClick()
-        compose.onNodeWithText(source.absolutePath).assertExists()
-        compose.onNodeWithText(destination.absolutePath).assertExists()
-        compose.onNodeWithText(context.getString(R.string.main_mod_migration_keep_in_place)).assertExists()
-        compose.runOnIdle { assertEquals(null, confirmed) }
-        compose.onNodeWithText(context.getString(R.string.common_content_desc_back)).performClick()
-        compose.onNodeWithText(context.getString(R.string.main_mod_migration_confirm)).performClick()
-        compose.runOnIdle { assertEquals(plan, confirmed) }
+        compose.onNodeWithText(eligible.jars.single().absolutePath).assertExists()
+        compose.onNodeWithText(eligible.destination!!.absolutePath).assertExists()
+        compose.runOnIdle { assertEquals(emptyList<WorkshopLegacyMigration.Entry>(), submitted) }
+        compose.onNodeWithText(context.getString(R.string.main_mod_migration_all)).performClick()
+        compose.runOnIdle { assertEquals(listOf(eligible), submitted) }
+        scope.cancel()
     }
+
+    private fun entry(id: ULong) = WorkshopLegacyMigration.Entry(
+        "$id", "Example", listOf(File("/sts/mods_library/Example.jar")),
+        WorkshopLegacyMigration.WorkshopKey(646570u, id), File("/sts/steamapps/workshop/content/646570/$id"),
+    )
 }

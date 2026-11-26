@@ -515,6 +515,7 @@ fun LauncherDeveloperSettingsScreen(
             viewModel.onClearJunkFiles(activity)
         },
         onExportAgentWorkspace = viewModel::onExportAgentWorkspaceToFile,
+        onRollbackLegacyModMigration = { viewModel.rollbackLegacyModMigration(activity) },
         onResetLauncherSettingsToDefaults = {
             viewModel.onResetLauncherSettingsToDefaults(activity)
         },

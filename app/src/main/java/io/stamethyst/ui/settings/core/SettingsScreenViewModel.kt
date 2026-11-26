@@ -4286,6 +4286,36 @@ class SettingsScreenViewModel : ViewModel() {
         _effects.tryEmit(Effect.OpenFeedback)
     }
 
+    fun rollbackLegacyModMigration(host: Activity) {
+        if (uiState.busy) return
+        setBusy(true, UiText.StringResource(R.string.settings_mod_migration_rollback_title), UiBusyOperation.MOD_IMPORT)
+        val context = host.applicationContext
+        executor.execute {
+            val result = runCatching {
+                val workshopBusy = io.stamethyst.backend.workshop.WorkshopDownloadTaskStore(context).list().any {
+                    io.stamethyst.backend.workshop.WorkshopDownloadProcessService.isActiveDownload(context, it.publishedFileId) ||
+                        io.stamethyst.backend.workshop.WorkshopPendingInstallOperations.isActive(it.publishedFileId)
+                }
+                if (io.stamethyst.backend.launch.GameLaunchReturnTracker.isGameProcessRunning(context, includeCached = true) ||
+                    workshopBusy) null else io.stamethyst.backend.mods.LegacyModLibraryMigration.rollbackIncorrectMigration(context)
+            }
+            result.onFailure { Log.w("ModStorageRollback", "Could not roll back obsolete migration", it) }
+            host.runOnUiThread {
+                setBusy(false, null)
+                result.getOrNull()?.takeIf { it.moved > 0 }?.let {
+                    io.stamethyst.ui.LauncherNavigationRequestBus.requestModsRefresh()
+                }
+                showToast(host, result.fold(onSuccess = {
+                    when {
+                        it == null -> UiText.StringResource(R.string.settings_mod_migration_rollback_busy)
+                        it.moved == 0 && it.skipped == 0 -> UiText.StringResource(R.string.settings_mod_migration_rollback_empty)
+                        else -> UiText.StringResource(R.string.settings_mod_migration_rollback_result, it.moved, it.skipped)
+                    }
+                }, onFailure = { UiText.StringResource(R.string.main_mod_migration_failed) }))
+            }
+        }
+    }
+
     fun onResetLauncherSettingsToDefaults(host: Activity) {
         if (uiState.busy) {
             return

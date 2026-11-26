@@ -24,9 +24,9 @@ internal object InstalledModPackages {
         val jars: List<File>,
         val workshop: WorkshopSource?,
         val hasSidecars: Boolean,
-    ) {
-        val content: File get() = File(directory, CONTENT)
-    }
+        val content: File = File(directory, CONTENT),
+        val payloadEntries: Set<String>? = null,
+    )
 
     fun begin(context: Context, workshop: WorkshopSource? = null): Staged =
         begin(RuntimePaths.installedModPackagesDir(context), workshop)
@@ -98,7 +98,25 @@ internal object InstalledModPackages {
         }
     }
 
-    fun list(context: Context): List<Installed> = list(RuntimePaths.installedModPackagesDir(context))
+    fun list(context: Context): List<Installed> =
+        list(RuntimePaths.installedModPackagesDir(context)) + listSteamLayouts(context)
+
+    private fun listSteamLayouts(context: Context): List<Installed> {
+        val content = RuntimePaths.steamWorkshopContentDir(context)
+        val records = File(RuntimePaths.installedModPackagesDir(context), "steam-layout")
+        return records.listFiles().orEmpty().filter { it.name.toUIntOrNull() != null && it.isDirectory }
+            .flatMap { app ->
+                app.listFiles().orEmpty().filter { it.name.toULongOrNull() != null && it.isDirectory }
+                    .mapNotNull { item -> read(item, File(content, "${app.name}/${item.name}")) }
+            }
+    }
+
+    internal fun steamLayout(context: Context, appId: UInt, id: ULong): Installed? {
+        val record = File(RuntimePaths.installedModPackagesDir(context), "steam-layout/$appId/$id")
+        if (!Files.isDirectory(record.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null
+        val content = File(RuntimePaths.steamWorkshopContentDir(context), "$appId/$id")
+        return read(record, content)?.takeIf { it.workshop?.let { source -> source.appId == appId && source.id == id } == true }
+    }
 
     internal fun list(root: File): List<Installed> {
         fun dirs(parent: File) = parent.listFiles().orEmpty().filter {
@@ -115,17 +133,22 @@ internal object InstalledModPackages {
 
     fun owning(context: Context, jar: File): Installed? {
         val root = RuntimePaths.installedModPackagesDir(context)
-        if (!jar.absolutePath.startsWith(root.absolutePath + File.separator)) return null
-        return list(root).firstOrNull { jar.absoluteFile in it.jars }
+        val path = jar.absolutePath
+        if (!path.startsWith(root.absolutePath + File.separator) &&
+            !path.startsWith(RuntimePaths.steamWorkshopContentDir(context).absolutePath + File.separator)) return null
+        return list(context).firstOrNull { jar.absoluteFile in it.jars }
     }
 
     fun deleteJarOrPackage(context: Context, jar: File): Boolean {
         val pkg = owning(context, jar) ?: return jar.delete()
-        if (pkg.jars.size == 1) return pkg.directory.deleteRecursively()
+        if (pkg.jars.size == 1) {
+            if (pkg.content.parentFile != pkg.directory && !pkg.content.deleteRecursively()) return false
+            return pkg.directory.deleteRecursively()
+        }
         // The original path may still be useful to the remaining modules in the same package.
         // Remove it from the launch index, not from the published payload.
         writeManifest(pkg.directory, pkg.jars.filterNot { it == jar }.map { it.relativeTo(pkg.content).invariantSeparatorsPath },
-            pkg.workshop, pkg.hasSidecars)
+            pkg.workshop, pkg.hasSidecars, pkg.payloadEntries)
         return true
     }
 
@@ -143,10 +166,9 @@ internal object InstalledModPackages {
         }.forEach { it.deleteRecursively() }
     }
 
-    private fun read(directory: File): Installed? = runCatching {
+    private fun read(directory: File, content: File = File(directory, CONTENT)): Installed? = runCatching {
         val json = JSONObject(File(directory, MANIFEST).readText())
         val paths = json.getJSONArray("jars")
-        val content = File(directory, CONTENT)
         if (!content.isDirectory || Files.isSymbolicLink(content.toPath())) return null
         val jars = (0 until paths.length()).map { child(content, paths.getString(it)) }.filter(File::isFile)
         val workshop = json.optJSONObject("workshop")?.let { info ->
@@ -156,11 +178,19 @@ internal object InstalledModPackages {
                 (0 until tags.length()).map(tags::getString), info.getLong("updatedAt"),
             )
         }
-        Installed(directory, jars, workshop, json.optBoolean("sidecars"))
+        val entries = json.optJSONArray("payloadEntries")?.let { array -> (0 until array.length()).map(array::getString).toSet() }
+        Installed(directory, jars, workshop, json.optBoolean("sidecars"), content, entries)
     }.getOrNull()
 
-    internal fun writeManifest(directory: File, jars: List<String>, workshop: WorkshopSource?, sidecars: Boolean) {
+    internal fun writeManifest(
+        directory: File,
+        jars: List<String>,
+        workshop: WorkshopSource?,
+        sidecars: Boolean,
+        payloadEntries: Set<String>? = null,
+    ) {
         val json = JSONObject().put("jars", JSONArray(jars)).put("sidecars", sidecars)
+        payloadEntries?.let { json.put("payloadEntries", JSONArray(it.sorted())) }
         workshop?.let {
             json.put("workshop", JSONObject().put("appId", it.appId.toString()).put("id", it.id.toString())
                 .put("title", it.title).put("tags", JSONArray(it.tags)).put("updatedAt", it.updatedAt))

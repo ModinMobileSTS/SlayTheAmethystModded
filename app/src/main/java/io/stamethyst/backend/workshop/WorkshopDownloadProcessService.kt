@@ -658,6 +658,8 @@ class WorkshopDownloadProcessService : Service() {
                                 details.summary.appId,
                                 details.summary.publishedFileId,
                             )
+                            runCatching { WorkshopPayloadReceipt.remember(applicationContext, details, event.files, event.originalDirectories) }
+                                .onFailure { Log.w("WorkshopDownload", "Could not retain Workshop layout receipt", it) }
                             val jarArtifacts = findDownloadedJars(outputDir)
                             var installedTexturePack: File? = null
                             val message: String

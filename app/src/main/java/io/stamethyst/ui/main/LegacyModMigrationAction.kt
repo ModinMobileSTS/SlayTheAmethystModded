@@ -9,24 +9,26 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Card
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,7 +41,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.stamethyst.R
-import io.stamethyst.backend.mods.LegacyModLibraryMigration
+import io.stamethyst.backend.mods.WorkshopLegacyMigration
+import io.stamethyst.backend.mods.WorkshopMigrationQueue
 import io.stamethyst.ui.LauncherAlertDialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -86,103 +89,110 @@ internal fun LegacyModMigrationAction(enabled: Boolean, onClick: () -> Unit) {
 @Composable
 internal fun LegacyModMigrationDialog(
     onDismiss: () -> Unit,
-    onConfirm: (LegacyModLibraryMigration.Plan?) -> Unit,
-    previewLoader: (suspend () -> LegacyModLibraryMigration.Plan)? = null,
+    queueOverride: WorkshopMigrationQueue? = null,
+    entryLoader: (suspend () -> List<WorkshopLegacyMigration.Entry>)? = null,
 ) {
     val context = LocalContext.current.applicationContext
-    var showDetails by rememberSaveable { mutableStateOf(false) }
-    var requestedPreview by rememberSaveable { mutableStateOf(false) }
-    var preview by remember { mutableStateOf<Result<LegacyModLibraryMigration.Plan>?>(null) }
-    LaunchedEffect(showDetails) {
-        if (showDetails && preview == null) {
-            preview = try {
-                Result.success(previewLoader?.invoke() ?: withContext(Dispatchers.IO) {
-                    LegacyModLibraryMigration.preview(context)
-                })
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (error: Exception) {
-                Result.failure(error)
-            }
+    val queue = remember(context, queueOverride) { queueOverride ?: WorkshopMigrationQueue.get(context) }
+    val tasks by queue.tasks.collectAsState()
+    var entries by remember { mutableStateOf<Result<List<WorkshopLegacyMigration.Entry>>?>(null) }
+    val files = entries?.getOrNull().orEmpty()
+    val rows = (files + tasks.values.filter { it.phase == WorkshopMigrationQueue.Phase.Succeeded }.map { it.entry })
+        .distinctBy { it.id }
+    val eligible = files.filter { it.skip == null && tasks[it.id]?.let { task ->
+        task.active || task.phase == WorkshopMigrationQueue.Phase.Succeeded
+    } != true }
+    LaunchedEffect(Unit) {
+        entries = try {
+            Result.success(entryLoader?.invoke() ?: withContext(Dispatchers.IO) { WorkshopLegacyMigration.list(context) })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
         }
-    }
-    if (showDetails) {
-        LegacyMigrationDetailsDialog(preview) {
-            if (preview?.isFailure == true) preview = null
-            showDetails = false
-        }
-        return
     }
     LauncherAlertDialog(
         onDismissRequest = onDismiss,
+        scrollableText = false,
         title = {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(stringResource(R.string.main_mod_migration_title), Modifier.weight(1f))
-                IconButton(onClick = {
-                    requestedPreview = true
-                    showDetails = true
-                }) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_info_outline),
-                        contentDescription = stringResource(R.string.main_mod_migration_view_details),
-                    )
+                TextButton(enabled = eligible.isNotEmpty(), onClick = { queue.enqueue(eligible) }) {
+                    Text(stringResource(R.string.main_mod_migration_all))
                 }
             }
         },
-        text = { Text(stringResource(R.string.main_mod_migration_description)) },
-        confirmButton = {
-            TextButton(onClick = {
-                val plan = preview?.getOrNull()
-                if (requestedPreview && plan == null) showDetails = true else onConfirm(plan)
-            }) {
-                Text(stringResource(R.string.main_mod_migration_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.cancel)) }
-        },
-    )
-}
-
-@Composable
-private fun LegacyMigrationDetailsDialog(
-    preview: Result<LegacyModLibraryMigration.Plan>?,
-    onBack: () -> Unit,
-) {
-    val files = preview?.getOrNull()?.files
-    LauncherAlertDialog(
-        onDismissRequest = onBack,
-        scrollableText = false,
-        title = { Text(stringResource(R.string.main_mod_migration_details_title)) },
         text = {
-            when {
-                preview == null -> CircularProgressIndicator(Modifier.size(28.dp))
-                preview.isFailure -> Text(stringResource(R.string.main_mod_migration_preview_failed))
-                files.isNullOrEmpty() -> Text(stringResource(R.string.main_mod_migration_empty))
-                else -> LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    items(files, key = { it.source.absolutePath }) { file ->
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(file.source.name, style = MaterialTheme.typography.titleSmall)
-                            MigrationPath(stringResource(R.string.main_mod_migration_source), file.source.absolutePath)
-                            val destination = file.destination
-                            if (destination != null) {
-                                MigrationPath(stringResource(R.string.main_mod_migration_destination), destination.absolutePath)
-                            } else {
-                                Text(stringResource(R.string.main_mod_migration_keep_in_place))
-                            }
-                            HorizontalDivider()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.main_mod_migration_description, WorkshopMigrationQueue.PARALLELISM))
+                when {
+                    entries == null -> CircularProgressIndicator(Modifier.size(28.dp))
+                    entries?.isFailure == true -> Text(stringResource(R.string.main_mod_migration_preview_failed))
+                    rows.isEmpty() -> Text(stringResource(R.string.main_mod_migration_empty))
+                    else -> LazyColumn(
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(rows, key = { it.id }) { entry ->
+                            MigrationCard(entry, tasks[entry.id], { queue.enqueue(listOf(entry)) }, { queue.cancel(entry.id) })
                         }
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onBack) { Text(stringResource(R.string.common_content_desc_back)) }
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.common_content_desc_back)) }
         },
     )
+}
+
+@Composable
+private fun MigrationCard(
+    entry: WorkshopLegacyMigration.Entry,
+    task: WorkshopMigrationQueue.Task?,
+    enqueue: () -> Unit,
+    cancel: () -> Unit,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(entry.title, style = MaterialTheme.typography.titleSmall)
+            entry.workshop?.let { Text(stringResource(R.string.main_mod_migration_workshop_id, it.id.toString())) }
+            entry.jars.forEach { MigrationPath(stringResource(R.string.main_mod_migration_source), it.absolutePath) }
+            entry.destination?.let { MigrationPath(stringResource(R.string.main_mod_migration_destination), it.absolutePath) }
+            val status = when (task?.phase) {
+                WorkshopMigrationQueue.Phase.Queued -> R.string.main_mod_migration_queued
+                WorkshopMigrationQueue.Phase.Downloading -> R.string.main_mod_migration_downloading
+                WorkshopMigrationQueue.Phase.Preparing -> R.string.main_mod_migration_installing
+                WorkshopMigrationQueue.Phase.Installing -> R.string.main_mod_migration_committing
+                WorkshopMigrationQueue.Phase.Succeeded -> R.string.main_mod_migration_installed
+                WorkshopMigrationQueue.Phase.Failed -> R.string.main_mod_migration_failed
+                WorkshopMigrationQueue.Phase.Cancelled -> R.string.main_mod_migration_cancelled
+                null -> when (entry.skip) {
+                    WorkshopLegacyMigration.Skip.NoWorkshopId -> R.string.main_mod_migration_skip_no_id
+                    WorkshopLegacyMigration.Skip.Ambiguous -> R.string.main_mod_migration_skip_ambiguous
+                    WorkshopLegacyMigration.Skip.Ineligible -> R.string.main_mod_migration_skip_ineligible
+                    WorkshopLegacyMigration.Skip.MissingFiles -> R.string.main_mod_migration_skip_missing
+                    WorkshopLegacyMigration.Skip.Conflict -> R.string.main_mod_migration_skip_conflict
+                    null -> null
+                }
+            }
+            status?.let { Text(stringResource(it)) }
+            task?.error?.takeIf(String::isNotBlank)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            if (task?.phase == WorkshopMigrationQueue.Phase.Downloading) {
+                val progress = task.progress
+                if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                else LinearProgressIndicator(progress = { progress / 100f }, modifier = Modifier.fillMaxWidth())
+            }
+            if (task?.cancellable == true) {
+                TextButton(onClick = cancel) { Text(stringResource(android.R.string.cancel)) }
+            } else if (entry.skip == null && task?.active != true && task?.phase != WorkshopMigrationQueue.Phase.Succeeded) {
+                TextButton(onClick = enqueue) {
+                    Text(stringResource(if (task == null) R.string.main_mod_migration_confirm else R.string.main_mod_migration_retry))
+                }
+            }
+        }
+    }
 }
 
 @Composable

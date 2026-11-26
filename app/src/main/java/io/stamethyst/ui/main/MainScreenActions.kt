@@ -6,7 +6,6 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import io.stamethyst.backend.easytier.EasyTierPermissionCoordinator
-import io.stamethyst.backend.mods.LegacyModLibraryMigration
 import io.stamethyst.backend.render.RendererBackend
 import io.stamethyst.model.AgentPatchModUi
 import io.stamethyst.model.ModItemUi
@@ -85,7 +84,6 @@ internal data class MainScreenActions(
     val onSetQuickRenderer: (RendererBackend) -> Unit = {},
     val onRestoreQuickRendererAuto: () -> Unit = {},
     val onImportMods: () -> Unit = {},
-    val onMigrateLegacyMods: (LegacyModLibraryMigration.Plan?) -> Unit = {},
     val onRefreshMods: () -> Unit = {},
     val onAgentPatchCatalogueRefreshed: () -> Unit = {},
     val onOpenWorkshop: () -> Unit = {},
@@ -236,7 +234,6 @@ internal fun rememberMainScreenActions(
                     )
                 },
                 onRefreshMods = { viewModel.refresh(activity) },
-                onMigrateLegacyMods = { viewModel.migrateLegacyMods(activity, it) },
                 onAgentPatchCatalogueRefreshed = { viewModel.refreshAgentPatchCatalogueAvailability(activity) },
                 onOpenWorkshop = onOpenWorkshop,
                 onLaunch = { viewModel.onLaunchRequested(activity) },

@@ -186,6 +186,8 @@ object RuntimePaths {
     @JvmStatic
     fun installedModPackagesDir(context: Context): File = File(stsRoot(context), "mod_packages")
 
+    fun steamWorkshopContentDir(context: Context): File = File(stsRoot(context), "steamapps/workshop/content")
+
     @JvmStatic
     fun agentWorkspaceRoot(context: Context): File = File(stsRoot(context), "agent_workspace")
 

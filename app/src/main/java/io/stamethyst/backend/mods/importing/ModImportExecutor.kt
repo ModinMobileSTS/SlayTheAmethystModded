@@ -36,9 +36,31 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.LinkedHashMap
 
 internal object ModImportExecutor {
+    /** Patch an isolated Workshop payload without publishing it or modifying the installed library. */
+    fun prepareMigrationJars(
+        context: Context,
+        plan: ModImportPlan,
+        checkActive: () -> Unit,
+    ): Map<File, ImportedModPatchInfo> {
+        val modules = ImportPatchRegistry.modules(context).associateBy { it.id }
+        return plan.importableItems.associate { item ->
+            checkActive()
+            val result = executeItem(
+                context, item, plan, ModImportDecisions(), modules,
+                ProgressReporter(1) { checkActive() }, {},
+                stagedJar = item.source.file,
+            )
+            if (!result.imported) throw IOException(result.message)
+            item.source.file to buildImportedPatchInfo(item, result.patchResults)
+        }
+    }
+
     private class ProgressReporter(
         val totalSteps: Int,
         private val onProgress: (ModImportExecutionProgress) -> Unit
@@ -183,18 +205,24 @@ internal object ModImportExecutor {
         sharedStage: InstalledModPackages.Staged? = null,
         relativeJarPath: String? = null,
         deferredCommits: MutableList<() -> Unit>? = null,
+        stagedJar: File? = null,
     ): ModImportExecutionItemResult {
         // A plan may have rewritten a disposable inspection copy. Every real import starts
         // from the untouched source so both manager and per-item switches are authoritative.
-        val workingJar = File(plan.session.sessionDir, "working-${item.source.index}.jar")
-        var localStage: InstalledModPackages.Staged? = null
-        var committedTarget: File? = null
-        return try {
+        val workingCopy = File(plan.session.sessionDir, "working-${item.source.index}.jar")
+        var workingJar = stagedJar ?: workingCopy
+        fun prepareWorkingCopy() {
             progress.step(
                 item = item,
                 message = context.importString(R.string.mod_import_progress_prepare_working_copy, item.source.displayName)
             )
-            copyFile(item.source.file, workingJar)
+            copyFile(item.source.file, workingCopy)
+            workingJar = workingCopy
+        }
+        var localStage: InstalledModPackages.Staged? = null
+        var committedTarget: File? = null
+        return try {
+            if (stagedJar == null) prepareWorkingCopy()
             val patchResults = ArrayList<ImportPatchResult>()
             for (patchPlan in item.patchPlans) {
                 if (!ImportPatchRegistry.isEnabled(context, patchPlan.moduleId)) {
@@ -228,6 +256,9 @@ internal object ModImportExecutor {
                     )
                     continue
                 }
+                // A migration already owns this private, verified download. Keep it untouched
+                // unless an enabled patch is actually about to run.
+                if (workingJar == stagedJar) prepareWorkingCopy()
                 try {
                     progress.step(
                         item = item,
@@ -290,6 +321,24 @@ internal object ModImportExecutor {
                 message = context.importString(R.string.mod_import_progress_validate_manifest, item.source.displayName)
             )
             val finalLaunchModId = MtsLaunchManifestValidator.resolveLaunchModId(workingJar).trim()
+            if (stagedJar != null) {
+                if (workingJar == workingCopy) {
+                    progress.step(item, context.importString(R.string.mod_import_progress_write_file, stagedJar.name))
+                    // Import sessions and migration staging live under the same storage root.
+                    // Do not fall back to an in-place copy if this replacement cannot be atomic.
+                    Files.move(workingCopy.toPath(), stagedJar.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                }
+                return ModImportExecutionItemResult(
+                    itemId = item.id,
+                    displayName = item.source.displayName,
+                    modId = item.normalizedModId,
+                    modName = item.displayModName,
+                    storagePath = stagedJar.absolutePath,
+                    imported = true,
+                    message = context.importString(R.string.mod_import_execution_imported),
+                    patchResults = patchResults,
+                )
+            }
             val replaceExisting = item.duplicateConflictKey?.let { conflictKey ->
                 decisions.duplicateDecisionFor(conflictKey) == DuplicateImportDecision.ReplaceExisting
             } == true
@@ -398,7 +447,7 @@ internal object ModImportExecutor {
                 deferredCommits.add(::finish)
             } else {
                 LegacyModLibraryMigration.withStableStorage(context) {
-                    stage.publish()
+                    checkNotNull(localStage).publish()
                     committedTarget = target
                     finish()
                 }
@@ -414,6 +463,7 @@ internal object ModImportExecutor {
                 patchResults = patchResults
             )
         } catch (error: Throwable) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
             committedTarget?.let { InstalledModPackages.deleteJarOrPackage(context, it) }
             ModImportExecutionItemResult(
                 itemId = item.id,
@@ -425,7 +475,7 @@ internal object ModImportExecutor {
                 failureDetails = error.importFailureDetails()
             )
         } finally {
-            workingJar.delete()
+            workingCopy.delete()
             localStage?.close()
         }
     }

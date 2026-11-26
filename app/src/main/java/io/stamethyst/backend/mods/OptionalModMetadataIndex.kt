@@ -132,22 +132,31 @@ internal object OptionalModMetadataIndex {
     private var runtimeCache: RuntimeCache? = null
 
     /** Importers call this even when a replacement preserves length and timestamp. */
-    fun invalidate(context: Context, changedFile: File? = null) {
+    fun invalidate(context: Context, changedFile: File? = null) =
+        invalidatePaths(context, changedFile?.let { setOf(it.absolutePath) })
+
+    fun invalidateFiles(context: Context, files: Collection<File>) {
+        if (files.isNotEmpty()) invalidatePaths(context, files.mapTo(HashSet(), File::getAbsolutePath))
+    }
+
+    private fun invalidatePaths(context: Context, changedPaths: Set<String>?) {
         synchronized(lock) {
             runtimeCache = null
             val index = RuntimePaths.optionalModIndexFile(context)
             WorkshopJsonFileStore.withFileLock(index, lock) {
-                if (changedFile != null && index.isFile) {
+                if (changedPaths != null && index.isFile) {
                     val root = runCatching { JSONObject(index.readText(StandardCharsets.UTF_8)) }.getOrNull()
                     if (root != null) {
                         val entries = root.optJSONArray(JSON_KEY_ENTRIES) ?: JSONArray()
                         val retained = JSONArray()
                         for (i in 0 until entries.length()) {
                             val entry = entries.optJSONObject(i) ?: continue
-                            if (entry.optString(JSON_KEY_STORAGE_PATH) != changedFile.absolutePath) retained.put(entry)
+                            if (entry.optString(JSON_KEY_STORAGE_PATH) !in changedPaths) retained.put(entry)
                         }
-                        root.put(JSON_KEY_ENTRIES, retained)
-                        WorkshopJsonFileStore.writeAtomically(index, root.toString())
+                        if (retained.length() != entries.length()) {
+                            root.put(JSON_KEY_ENTRIES, retained)
+                            WorkshopJsonFileStore.writeAtomically(index, root.toString())
+                        }
                         return@withFileLock
                     }
                 }
@@ -166,17 +175,17 @@ internal object OptionalModMetadataIndex {
     internal fun eligibleLegacyMigrationJars(
         context: Context,
         versions: Map<File, LegacyModLibraryMigration.SourceVersion>,
-    ): Set<File> {
-        if (versions.isEmpty()) return emptySet()
+    ): Map<File, String> {
+        if (versions.isEmpty()) return emptyMap()
         val normalizePath = RuntimePaths.legacyStsPathNormalizer(context)
         val cached = readEntries(context, normalizePath).entriesByPath
-        return versions.entries.mapNotNullTo(HashSet()) { (file, version) ->
-            if (isReservedJarName(file.name)) return@mapNotNullTo null
+        return versions.entries.mapNotNull { (file, version) ->
+            if (isReservedJarName(file.name)) return@mapNotNull null
             val path = normalizePath(file.absolutePath) ?: file.absolutePath
             val entry = cached[path]?.takeIf { it.lastModified == version.modifiedAt && it.length == version.size }
                 ?: buildCachedEntry(file, path)
-            file.takeIf { entry.displayable && entry.launchValidationError.isBlank() && entry.launchModId.isNotBlank() }
-        }
+            (file to entry.launchModId).takeIf { entry.displayable && entry.launchValidationError.isBlank() && entry.launchModId.isNotBlank() }
+        }.toMap()
     }
 
     private fun listStable(context: Context): List<OptionalModMetadata> {
