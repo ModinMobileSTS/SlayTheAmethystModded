@@ -302,9 +302,42 @@ class SteamEnvironmentSyncTest {
             )
         )
 
+        // Disabled Steam-layout package with sidecars: must appear in full Workshop catalog,
+        // yet MUST NOT disable MtsPatchCache when it is not in the selected mod list.
+        val disabledSidecarSrc = File(roots.rootDir, "disabled-sidecar-src").apply {
+            mkdirs()
+            File(this, "assets/data.txt").apply { parentFile!!.mkdirs(); writeText("sidecar") }
+        }
+        val disabledSidecarJar = File(roots.rootDir, "disabled-sidecar.jar").apply { writeText("disabled-jar") }
+        val disabledSidecarPkg = InstalledModPackages.begin(
+            context,
+            InstalledModPackages.WorkshopSource(
+                appId = 646570u,
+                id = 666666uL,
+                title = "Disabled Sidecar Mod",
+                tags = listOf("Character"),
+                updatedAt = 1_725_000_000_000L,
+            ),
+        ).use { stage ->
+            stage.copyTree(disabledSidecarSrc)
+            stage.putJar("DisabledSidecar.jar", disabledSidecarJar)
+            stage.publish()
+        }
+
+        // Raw physical Steam workshop directory without a package.json manifest
+        val rawSteamWorkshopDir = File(
+            RuntimePaths.steamWorkshopContentDir(context),
+            "646570/777777",
+        ).apply {
+            mkdirs()
+            File(this, "README.txt").writeText("raw-workshop")
+        }
+
         SteamEnvironmentSync.syncForLaunch(context)
 
-        // Legacy-only selection still keeps patch cache eligible
+        // Legacy-only selection exposes the FULL installed Workshop catalog (including disabled
+        // Steam-layout packages and raw workshop directories) while keeping patch cache eligible
+        // because disabled sidecar packages are not selected.
         val legacyOnlyList = File(roots.rootDir, "legacy-only.list")
         OptionalModStorageCoordinator.writeMtsModFileList(legacyOnlyList, listOf(legacyFlatJar, legacyPkgJar))
         val legacyOnlyArgs = ArrayList<String>()
@@ -313,11 +346,22 @@ class SteamEnvironmentSyncTest {
         val legacyCatalog = parseWorkshopCatalog(File(legacyOnlyList.parentFile, "${legacyOnlyList.name}.workshop"))
         assertEquals(
             mapOf(
-                "333333" to legacyPkgJar.parentFile!!.absolutePath,
                 "222222" to steamTexPkg.content.absolutePath,
+                "333333" to legacyPkgJar.parentFile!!.absolutePath,
+                "555555" to dupSteamPkg.content.absolutePath,
+                "666666" to disabledSidecarPkg.content.absolutePath,
+                "777777" to rawSteamWorkshopDir.absolutePath,
             ),
             legacyCatalog,
         )
+
+        // Selecting the sidecar package disables patch cache as expected
+        val sidecarSelectedList = File(roots.rootDir, "sidecar-selected.list")
+        OptionalModStorageCoordinator.writeMtsModFileList(
+            sidecarSelectedList,
+            listOf(legacyFlatJar, disabledSidecarPkg.jars.single()),
+        )
+        assertTrue(WorkshopLaunchCatalog.append(context, ArrayList(), sidecarSelectedList))
 
         // Mixed selection prefers Steam-layout path when workshop IDs tie on updatedAt
         val mixedList = File(roots.rootDir, "mixed.list")
@@ -331,6 +375,8 @@ class SteamEnvironmentSyncTest {
         assertEquals(dupSteamPkg.content.absolutePath, mixedCatalog["555555"])
         assertEquals(legacyPkgJar.parentFile!!.absolutePath, mixedCatalog["333333"])
         assertEquals(steamTexPkg.content.absolutePath, mixedCatalog["222222"])
+        assertEquals(disabledSidecarPkg.content.absolutePath, mixedCatalog["666666"])
+        assertEquals(rawSteamWorkshopDir.absolutePath, mixedCatalog["777777"])
 
         // Save export filter excludes generated Steam discovery files under home/ while keeping mod configs
         val stsHome = RuntimePaths.stsHome(context)
@@ -370,6 +416,114 @@ class SteamEnvironmentSyncTest {
                 File(stsHome, ".local/share/custom-mod/settings.json"),
             )
         )
+    }
+
+    @Test
+    fun syncForLaunchCachesWorkshopDirectorySizesAcrossUnchangedLaunches() {
+        val roots = TestRoots.create("steam-env-size-cache")
+        val context = roots.context
+
+        val item1Src = File(roots.rootDir, "item1.jar").apply { writeBytes(ByteArray(300) { 1 }) }
+        val item1Pkg = InstalledModPackages.begin(
+            context,
+            InstalledModPackages.WorkshopSource(
+                appId = 646570u,
+                id = 101010uL,
+                title = "Item One",
+                tags = listOf("Cards"),
+                updatedAt = 1_710_000_000_000L,
+            ),
+        ).use { stage ->
+            stage.putJar("Item1.jar", item1Src)
+            stage.publish()
+        }
+
+        val item2TexSrc = File(roots.rootDir, "item2-tex").apply {
+            mkdirs()
+            File(this, "images/a.png").apply { parentFile!!.mkdirs(); writeBytes(ByteArray(700) { 2 }) }
+        }
+        val item2Pkg = InstalledModPackages.begin(
+            context,
+            InstalledModPackages.WorkshopSource(
+                appId = 646570u,
+                id = 202020uL,
+                title = "Item Two Texture",
+                tags = listOf("texture pack"),
+                updatedAt = 1_720_000_000_000L,
+            ),
+        ).use { stage ->
+            stage.copyTree(item2TexSrc)
+            stage.publish()
+        }
+
+        val legacyPkgDir = File(
+            RuntimePaths.installedModPackagesDir(context),
+            "workshop/646570/303030/legacy-uuid",
+        )
+        File(legacyPkgDir, "content/Legacy.jar").apply {
+            parentFile!!.mkdirs()
+            writeBytes(ByteArray(150) { 3 })
+        }
+        InstalledModPackages.writeManifest(
+            directory = legacyPkgDir,
+            jars = listOf("Legacy.jar"),
+            workshop = InstalledModPackages.WorkshopSource(
+                appId = 646570u,
+                id = 303030uL,
+                title = "Legacy Cached",
+                tags = listOf("Utility"),
+                updatedAt = 1_705_000_000_000L,
+            ),
+            sidecars = false,
+        )
+
+        val measuredDirs = ArrayList<File>()
+        fun countingMeasure(dir: File): Long {
+            measuredDirs += dir
+            return dir.walkTopDown().filter(File::isFile).sumOf(File::length)
+        }
+
+        // First sync walks each directory once (2 Steam-layout + 1 legacy)
+        SteamEnvironmentSync.syncForLaunch(context, ::countingMeasure)
+        assertEquals(3, measuredDirs.size)
+        assertTrue(RuntimePaths.steamWorkshopManifestFile(context).readText().contains("\"size\"\t\t\"300\""))
+        assertTrue(RuntimePaths.steamWorkshopManifestFile(context).readText().contains("\"size\"\t\t\"700\""))
+
+        // Second sync hits cache completely: zero recursive walks
+        measuredDirs.clear()
+        val secondResult = SteamEnvironmentSync.syncForLaunch(context, ::countingMeasure)
+        assertTrue("Expected zero directory walks on cached sync, walked: $measuredDirs", measuredDirs.isEmpty())
+        assertTrue(secondResult.writtenFiles.isEmpty())
+
+        // Republishing Item One with a larger payload and newer updatedAt re-measures ONLY Item One
+        val item1UpdatedSrc = File(roots.rootDir, "item1-v2.jar").apply { writeBytes(ByteArray(950) { 4 }) }
+        InstalledModPackages.begin(
+            context,
+            InstalledModPackages.WorkshopSource(
+                appId = 646570u,
+                id = 101010uL,
+                title = "Item One",
+                tags = listOf("Cards"),
+                updatedAt = 1_730_000_000_000L,
+            ),
+        ).use { stage ->
+            stage.putJar("Item1.jar", item1UpdatedSrc)
+            stage.publish()
+        }
+
+        measuredDirs.clear()
+        SteamEnvironmentSync.syncForLaunch(context, ::countingMeasure)
+        assertEquals(listOf(item1Pkg.content.absolutePath), measuredDirs.map(File::getAbsolutePath))
+        assertTrue(RuntimePaths.steamWorkshopManifestFile(context).readText().contains("\"size\"\t\t\"950\""))
+        assertTrue(RuntimePaths.steamWorkshopManifestFile(context).readText().contains("\"size\"\t\t\"700\""))
+
+        // Deleting Item Two prunes it cleanly without re-measuring remaining directories
+        assertTrue(InstalledModPackages.deletePackage(item2Pkg))
+        measuredDirs.clear()
+        SteamEnvironmentSync.syncForLaunch(context, ::countingMeasure)
+        assertTrue("Deleting one item must not re-walk unchanged items: $measuredDirs", measuredDirs.isEmpty())
+        assertFalse(RuntimePaths.steamWorkshopManifestFile(context).readText().contains("\"202020\""))
+        assertTrue(RuntimePaths.steamWorkshopManifestFile(context).readText().contains("\"size\"\t\t\"950\""))
     }
 
     private fun parseWorkshopCatalog(file: File): Map<String, String> {

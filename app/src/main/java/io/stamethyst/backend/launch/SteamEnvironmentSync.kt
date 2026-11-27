@@ -3,6 +3,7 @@ package io.stamethyst.backend.launch
 import android.content.Context
 import io.stamethyst.backend.mods.InstalledModPackages
 import io.stamethyst.backend.steamcloud.SteamCloudAuthStore
+import io.stamethyst.backend.workshop.WorkshopInstalledContentKind
 import io.stamethyst.backend.workshop.WorkshopInstalledModRecord
 import io.stamethyst.backend.workshop.WorkshopJsonFileStore
 import io.stamethyst.backend.workshop.WorkshopMetadataStore
@@ -33,6 +34,7 @@ object SteamEnvironmentSync {
     private const val STEAM_STATE_FULLY_INSTALLED = "4"
     private const val STEAM_UNIVERSE_PUBLIC = "1"
     private const val LOCK_FILE_NAME = "steam_environment_sync"
+    private const val DIR_SIZE_CACHE_FILE_NAME = "steam_workshop_size_cache.tsv"
 
     private val lock = Any()
 
@@ -42,22 +44,46 @@ object SteamEnvironmentSync {
         val timeUpdatedSec: Long,
     )
 
+    internal data class WorkshopCatalogEntry(
+        val id: ULong,
+        val title: String,
+        val folder: File,
+        val updatedSec: Long,
+        val tags: String,
+        val manifestFile: File?,
+    )
+
     data class SyncResult(
         val appSizeOnDiskBytes: Long,
         val workshopItemCount: Int,
         val writtenFiles: List<File>,
     )
 
+    private data class CachedDirSize(
+        val stamp: String,
+        val sizeBytes: Long,
+    )
+
     @JvmStatic
     @Throws(IOException::class)
-    fun syncForLaunch(context: Context): SyncResult {
+    fun syncForLaunch(context: Context): SyncResult =
+        syncForLaunch(context, ::measureDirectoryBytes)
+
+    @Throws(IOException::class)
+    internal fun syncForLaunch(
+        context: Context,
+        measureDirectory: (File) -> Long,
+    ): SyncResult {
         val lockFile = File(context.filesDir, LOCK_FILE_NAME)
         return WorkshopJsonFileStore.withFileLock(lockFile, lock) {
-            syncLocked(context)
+            syncLocked(context, measureDirectory)
         }
     }
 
-    private fun syncLocked(context: Context): SyncResult {
+    private fun syncLocked(
+        context: Context,
+        measureDirectory: (File) -> Long,
+    ): SyncResult {
         val stsRoot = RuntimePaths.stsRoot(context)
         val desktopJar = RuntimePaths.importedStsJar(context)
         val appSizeBytes = desktopJar.takeIf(File::isFile)?.length()?.coerceAtLeast(0L) ?: 0L
@@ -67,7 +93,36 @@ object SteamEnvironmentSync {
             ?.coerceAtLeast(0L)
             ?: 0L
 
-        val workshopEntries = collectSteamLayoutWorkshopEntries(context)
+        val packages = runCatching { InstalledModPackages.list(context) }.getOrDefault(emptyList())
+        val metadataRecords = runCatching { WorkshopMetadataStore(context).load() }.getOrDefault(emptyList())
+        val sizeCacheFile = File(context.filesDir, DIR_SIZE_CACHE_FILE_NAME)
+        val previousSizeCache = readDirSizeCache(sizeCacheFile)
+        val nextSizeCache = LinkedHashMap<String, CachedDirSize>()
+
+        fun cachedDirectoryBytes(dir: File, updatedSec: Long, manifestFile: File?): Long {
+            val pathKey = dir.absolutePath
+            val stamp = buildDirectorySizeStamp(dir, updatedSec, manifestFile)
+            val cached = previousSizeCache[pathKey]
+            val resolved = if (cached != null && cached.stamp == stamp) {
+                cached.sizeBytes
+            } else {
+                measureDirectory(dir).coerceAtLeast(0L)
+            }
+            nextSizeCache[pathKey] = CachedDirSize(stamp = stamp, sizeBytes = resolved)
+            return resolved
+        }
+
+        val workshopEntries = collectSteamLayoutWorkshopEntries(
+            context = context,
+            packages = packages,
+            metadataRecords = metadataRecords,
+            resolveSizeBytes = ::cachedDirectoryBytes,
+        )
+        val catalogEntries = collectWorkshopCatalogEntries(
+            context = context,
+            packages = packages,
+            metadataRecords = metadataRecords,
+        )
         val writtenFiles = ArrayList<File>(8)
 
         fun syncFile(target: File, content: String) {
@@ -103,8 +158,17 @@ object SteamEnvironmentSync {
         //     Steam-layout content trees and legacy mod_packages/workshop/ installs).
         syncFile(
             RuntimePaths.steamRuntimeWorkshopCatalogFile(context),
-            buildRuntimeWorkshopCatalogTsv(context, workshopEntries),
+            buildRuntimeWorkshopCatalogTsv(
+                catalogEntries = catalogEntries,
+                steamEntries = workshopEntries,
+                steamWorkshopPrefix = RuntimePaths.steamWorkshopContentDir(context).absolutePath + File.separator,
+                resolveSizeBytes = ::cachedDirectoryBytes,
+            ),
         )
+
+        if (nextSizeCache != previousSizeCache) {
+            runCatching { writeDirSizeCache(sizeCacheFile, nextSizeCache) }
+        }
 
         // 4. libraryfolders.vdf in steamapps/ and standard Linux Steam discovery roots under stsHome.
         val libraryFoldersContent = buildLibraryFoldersVdf(
@@ -140,39 +204,115 @@ object SteamEnvironmentSync {
         )
     }
 
-    private fun collectSteamLayoutWorkshopEntries(context: Context): List<WorkshopManifestEntry> {
+    internal fun collectWorkshopCatalogEntries(
+        context: Context,
+        packages: List<InstalledModPackages.Installed> = runCatching { InstalledModPackages.list(context) }
+            .getOrDefault(emptyList()),
+        metadataRecords: List<WorkshopInstalledModRecord> = runCatching { WorkshopMetadataStore(context).load() }
+            .getOrDefault(emptyList()),
+    ): List<WorkshopCatalogEntry> {
+        val appIdUInt = STS_APP_ID.toUInt()
+        val steamWorkshopPrefix = RuntimePaths.steamWorkshopContentDir(context).absolutePath + File.separator
+        val rowsById = LinkedHashMap<ULong, WorkshopCatalogEntry>()
+
+        val eligiblePackages = packages
+            .filter { it.workshop != null && it.workshop.appId == appIdUInt && it.content.isDirectory }
+            .sortedWith(
+                compareByDescending<InstalledModPackages.Installed> { it.workshop!!.updatedAt }
+                    .thenByDescending { it.content.absolutePath.startsWith(steamWorkshopPrefix) }
+            )
+        for (pkg in eligiblePackages) {
+            val info = pkg.workshop ?: continue
+            if (rowsById.containsKey(info.id)) continue
+            rowsById[info.id] = WorkshopCatalogEntry(
+                id = info.id,
+                title = info.title.ifBlank { "Workshop ${info.id}" },
+                folder = pkg.content,
+                updatedSec = (info.updatedAt / 1000L).coerceAtLeast(0L),
+                tags = info.tags.joinToString(","),
+                manifestFile = File(pkg.directory, "package.json"),
+            )
+        }
+
+        val appContentDir = File(RuntimePaths.steamWorkshopContentDir(context), STS_APP_ID.toString())
+        if (Files.isDirectory(appContentDir.toPath(), NOFOLLOW_LINKS)) {
+            val metadataById = metadataRecords
+                .filter { it.appId == appIdUInt }
+                .associateBy { it.publishedFileId }
+            appContentDir.listFiles().orEmpty()
+                .asSequence()
+                .filter { child ->
+                    !child.name.startsWith(".") &&
+                        Files.isDirectory(child.toPath(), NOFOLLOW_LINKS)
+                }
+                .mapNotNull { child ->
+                    val id = child.name.toULongOrNull() ?: return@mapNotNull null
+                    id to child
+                }
+                .sortedBy { it.first }
+                .forEach { (id, dir) ->
+                    if (rowsById.containsKey(id)) return@forEach
+                    val meta = metadataById[id]
+                    val fallbackUpdatedSec = (dir.lastModified() / 1000L).coerceAtLeast(0L)
+                    val updatedSec = meta?.updatedAtMillis
+                        ?.div(1000L)
+                        ?.takeIf { it > 0L }
+                        ?: fallbackUpdatedSec
+                    val inferredTags = if (meta?.contentKind == WorkshopInstalledContentKind.TexturePack) {
+                        "texture pack"
+                    } else {
+                        ""
+                    }
+                    rowsById[id] = WorkshopCatalogEntry(
+                        id = id,
+                        title = meta?.title?.takeIf(String::isNotBlank) ?: "Workshop $id",
+                        folder = dir,
+                        updatedSec = updatedSec,
+                        tags = inferredTags,
+                        manifestFile = null,
+                    )
+                }
+        }
+
+        return rowsById.values.sortedBy(WorkshopCatalogEntry::id)
+    }
+
+    private fun collectSteamLayoutWorkshopEntries(
+        context: Context,
+        packages: List<InstalledModPackages.Installed>,
+        metadataRecords: List<WorkshopInstalledModRecord>,
+        resolveSizeBytes: (dir: File, updatedSec: Long, manifestFile: File?) -> Long,
+    ): List<WorkshopManifestEntry> {
         val appContentDir = File(RuntimePaths.steamWorkshopContentDir(context), STS_APP_ID.toString())
         if (!Files.isDirectory(appContentDir.toPath(), NOFOLLOW_LINKS)) {
             return emptyList()
         }
         val appIdUInt = STS_APP_ID.toUInt()
         val packageUpdatedSecById = HashMap<ULong, Long>()
-        runCatching { InstalledModPackages.list(context) }
-            .getOrDefault(emptyList())
-            .forEach { pkg ->
-                val workshop = pkg.workshop ?: return@forEach
-                if (workshop.appId != appIdUInt) return@forEach
-                val expectedContentDir = File(appContentDir, workshop.id.toString())
-                if (isSamePath(pkg.content, expectedContentDir)) {
-                    val updatedSec = (workshop.updatedAt / 1000L).coerceAtLeast(0L)
-                    val existing = packageUpdatedSecById[workshop.id]
-                    if (existing == null || updatedSec > existing) {
-                        packageUpdatedSecById[workshop.id] = updatedSec
-                    }
+        val packageManifestById = HashMap<ULong, File>()
+        packages.forEach { pkg ->
+            val workshop = pkg.workshop ?: return@forEach
+            if (workshop.appId != appIdUInt) return@forEach
+            val expectedContentDir = File(appContentDir, workshop.id.toString())
+            if (isSamePath(pkg.content, expectedContentDir)) {
+                val updatedSec = (workshop.updatedAt / 1000L).coerceAtLeast(0L)
+                val existing = packageUpdatedSecById[workshop.id]
+                if (existing == null || updatedSec > existing) {
+                    packageUpdatedSecById[workshop.id] = updatedSec
+                    packageManifestById[workshop.id] = File(pkg.directory, "package.json")
                 }
             }
+        }
 
         val metadataUpdatedSecById = HashMap<ULong, Long>()
-        runCatching { WorkshopMetadataStore(context).load() }
-            .getOrDefault(emptyList())
-            .forEach { record: WorkshopInstalledModRecord ->
-                if (record.appId != appIdUInt) return@forEach
-                val updatedSec = (record.updatedAtMillis / 1000L).coerceAtLeast(0L)
-                val existing = metadataUpdatedSecById[record.publishedFileId]
-                if (existing == null || updatedSec > existing) {
-                    metadataUpdatedSecById[record.publishedFileId] = updatedSec
-                }
+        metadataRecords.forEach { record: WorkshopInstalledModRecord ->
+            if (record.appId != appIdUInt) return@forEach
+            val updatedSec = (record.updatedAtMillis / 1000L).coerceAtLeast(0L)
+            val existing = metadataUpdatedSecById[record.publishedFileId]
+            if (existing == null || updatedSec > existing) {
+                metadataUpdatedSecById[record.publishedFileId] = updatedSec
             }
+        }
 
         return appContentDir.listFiles().orEmpty()
             .asSequence()
@@ -189,7 +329,7 @@ object SteamEnvironmentSync {
                     ?: fallbackUpdatedSec
                 WorkshopManifestEntry(
                     publishedFileId = publishedFileId,
-                    sizeBytes = measureDirectoryBytes(child),
+                    sizeBytes = resolveSizeBytes(child, updatedSec, packageManifestById[publishedFileId]),
                     timeUpdatedSec = updatedSec,
                 )
             }
@@ -245,84 +385,65 @@ object SteamEnvironmentSync {
     }
 
     private fun buildRuntimeWorkshopCatalogTsv(
-        context: Context,
+        catalogEntries: List<WorkshopCatalogEntry>,
         steamEntries: List<WorkshopManifestEntry>,
+        steamWorkshopPrefix: String,
+        resolveSizeBytes: (dir: File, updatedSec: Long, manifestFile: File?) -> Long,
     ): String {
-        data class Row(
-            val id: ULong,
-            val title: String,
-            val folder: String,
-            val updatedSec: Long,
-            val tags: String,
-            val sizeBytes: Long,
-        )
-
-        val appIdUInt = STS_APP_ID.toUInt()
-        val steamWorkshopPrefix = RuntimePaths.steamWorkshopContentDir(context).absolutePath + File.separator
         val sizeById = steamEntries.associate { it.publishedFileId to it.sizeBytes }
-        val rowsById = LinkedHashMap<ULong, Row>()
-
-        val packages = runCatching { InstalledModPackages.list(context) }
-            .getOrDefault(emptyList())
-            .filter { it.workshop != null && it.workshop.appId == appIdUInt && it.content.isDirectory }
-            .sortedWith(
-                compareByDescending<InstalledModPackages.Installed> { it.workshop!!.updatedAt }
-                    .thenByDescending { it.content.absolutePath.startsWith(steamWorkshopPrefix) }
-            )
-        for (pkg in packages) {
-            val info = pkg.workshop ?: continue
-            if (rowsById.containsKey(info.id)) continue
-            val isSteamLayout = pkg.content.absolutePath.startsWith(steamWorkshopPrefix)
-            val size = if (isSteamLayout) {
-                sizeById[info.id] ?: measureDirectoryBytes(pkg.content)
-            } else {
-                measureDirectoryBytes(pkg.content)
-            }
-            rowsById[info.id] = Row(
-                id = info.id,
-                title = info.title.ifBlank { "Workshop ${info.id}" },
-                folder = pkg.content.absolutePath,
-                updatedSec = (info.updatedAt / 1000L).coerceAtLeast(0L),
-                tags = info.tags.joinToString(","),
-                sizeBytes = size,
-            )
-        }
-
-        val metadataById = runCatching { WorkshopMetadataStore(context).load() }
-            .getOrDefault(emptyList())
-            .filter { it.appId == appIdUInt }
-            .associateBy { it.publishedFileId }
-        val appContentDir = File(RuntimePaths.steamWorkshopContentDir(context), STS_APP_ID.toString())
-        for (entry in steamEntries) {
-            if (rowsById.containsKey(entry.publishedFileId)) continue
-            val dir = File(appContentDir, entry.publishedFileId.toString())
-            if (!dir.isDirectory) continue
-            val meta = metadataById[entry.publishedFileId]
-            rowsById[entry.publishedFileId] = Row(
-                id = entry.publishedFileId,
-                title = meta?.title?.takeIf(String::isNotBlank) ?: "Workshop ${entry.publishedFileId}",
-                folder = dir.absolutePath,
-                updatedSec = entry.timeUpdatedSec,
-                tags = "",
-                sizeBytes = entry.sizeBytes,
-            )
-        }
-
         val encoder = Base64.getEncoder()
-        return rowsById.values
-            .sortedBy(Row::id)
-            .joinToString("\n") { row ->
-                listOf(
-                    row.id.toString(),
-                    row.title,
-                    row.folder,
-                    row.updatedSec.toString(),
-                    row.tags,
-                    row.sizeBytes.toString(),
-                ).joinToString("\t") { field ->
-                    encoder.encodeToString(field.toByteArray(StandardCharsets.UTF_8))
-                }
+        return catalogEntries.joinToString("\n") { row ->
+            val isSteamLayout = row.folder.absolutePath.startsWith(steamWorkshopPrefix)
+            val sizeBytes = if (isSteamLayout) {
+                sizeById[row.id] ?: resolveSizeBytes(row.folder, row.updatedSec, row.manifestFile)
+            } else {
+                resolveSizeBytes(row.folder, row.updatedSec, row.manifestFile)
             }
+            listOf(
+                row.id.toString(),
+                row.title,
+                row.folder.absolutePath,
+                row.updatedSec.toString(),
+                row.tags,
+                sizeBytes.toString(),
+            ).joinToString("\t") { field ->
+                encoder.encodeToString(field.toByteArray(StandardCharsets.UTF_8))
+            }
+        }
+    }
+
+    private fun buildDirectorySizeStamp(dir: File, updatedSec: Long, manifestFile: File?): String {
+        val dirMtime = dir.lastModified()
+        val manifestMtime = manifestFile?.takeIf(File::isFile)?.lastModified() ?: -1L
+        val manifestLen = manifestFile?.takeIf(File::isFile)?.length() ?: -1L
+        return "$dirMtime|$updatedSec|$manifestMtime|$manifestLen"
+    }
+
+    private fun readDirSizeCache(cacheFile: File): Map<String, CachedDirSize> {
+        if (!cacheFile.isFile) return emptyMap()
+        val result = LinkedHashMap<String, CachedDirSize>()
+        val decoder = Base64.getDecoder()
+        runCatching {
+            cacheFile.readLines(StandardCharsets.UTF_8).forEach { line ->
+                if (line.isBlank()) return@forEach
+                val parts = line.split('\t')
+                if (parts.size != 3) return@forEach
+                val path = runCatching { String(decoder.decode(parts[0]), StandardCharsets.UTF_8) }.getOrNull()
+                    ?: return@forEach
+                val size = parts[2].toLongOrNull()?.takeIf { it >= 0L } ?: return@forEach
+                result[path] = CachedDirSize(stamp = parts[1], sizeBytes = size)
+            }
+        }
+        return result
+    }
+
+    private fun writeDirSizeCache(cacheFile: File, cache: Map<String, CachedDirSize>) {
+        val encoder = Base64.getEncoder()
+        val content = cache.entries.joinToString("\n") { (path, entry) ->
+            val encodedPath = encoder.encodeToString(path.toByteArray(StandardCharsets.UTF_8))
+            "$encodedPath\t${entry.stamp}\t${entry.sizeBytes}"
+        }
+        WorkshopJsonFileStore.writeAtomically(cacheFile, content)
     }
 
     internal fun buildAppManifestAcf(
