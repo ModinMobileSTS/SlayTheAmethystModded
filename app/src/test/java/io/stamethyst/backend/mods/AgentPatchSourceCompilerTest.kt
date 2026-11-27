@@ -3,6 +3,7 @@ package io.stamethyst.backend.mods
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
+import io.stamethyst.config.RuntimePaths
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream
 import org.junit.Assert.assertEquals
@@ -201,10 +202,9 @@ class AgentPatchSourceCompilerTest {
     fun buildClasspath_includesParentJarAndRequiredMods() {
         val root = Files.createTempDirectory("agent-patch-classpath").toFile()
         val context = testContext(root)
-        val stsRoot = File(File(root, "external"), "sts").apply { mkdirs() }
-        zipFile(File(stsRoot, "desktop-1.0.jar"))
-        zipFile(File(stsRoot, "ModTheSpire.jar"))
-        val requiredMods = File(stsRoot, "required_mods").apply { mkdirs() }
+        zipFile(RuntimePaths.importedStsJar(context))
+        zipFile(RuntimePaths.importedMtsJar(context))
+        val requiredMods = RuntimePaths.requiredModsDir(context).apply { mkdirs() }
         zipFile(File(requiredMods, "BaseMod.jar"))
         File(requiredMods, "ignore.txt").writeText("x")
         val parentJar = zipFile(File(root, "parent.jar"))
@@ -311,6 +311,7 @@ class AgentPatchSourceCompilerTest {
     }
 
     private fun zipFile(file: File): File {
+        file.parentFile?.mkdirs()
         ZipOutputStream(file.outputStream()).use { zip ->
             zip.putNextEntry(java.util.zip.ZipEntry("marker.txt"))
             zip.write("marker".toByteArray())

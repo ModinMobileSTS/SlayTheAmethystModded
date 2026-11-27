@@ -6,6 +6,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import io.stamethyst.backend.mods.AgentPatchModManager
 import io.stamethyst.backend.mods.AgentPatchWorkspace
+import io.stamethyst.config.RuntimePaths
 import dev.langchain4j.agent.tool.ToolSpecification
 import dev.langchain4j.data.message.AiMessage
 import dev.langchain4j.data.message.ToolExecutionResultMessage
@@ -927,13 +928,7 @@ class PolicyGatedAgentGatewayTest {
     fun patchTargetInspectToolDefaultsToBytecodeAndCanOmitIt() {
         val root = createTempDirectory("agent-target-inspect").toFile()
         val context = testContext(root)
-        val stsRoot = File(root, "external/sts").apply { mkdirs() }
-        val gameJar = File(stsRoot, "desktop-1.0.jar")
-        ZipOutputStream(gameJar.outputStream()).use { zip ->
-            zip.putNextEntry(ZipEntry("com/example/VanillaThing.class"))
-            zip.write(simpleClassBytes("com/example/VanillaThing"))
-            zip.closeEntry()
-        }
+        gameJarWith(context, "com/example/VanillaThing.class" to simpleClassBytes("com/example/VanillaThing"))
         val parentJar = File(root, "parent.jar")
         val tool = AgentPatchTargetInspectTool(context, parentJar)
 
@@ -971,13 +966,7 @@ class PolicyGatedAgentGatewayTest {
     fun apiClassDecompileToolReadsClassFromGameJar() {
         val root = createTempDirectory("agent-api-decompile").toFile()
         val context = testContext(root)
-        val stsRoot = File(root, "external/sts").apply { mkdirs() }
-        val gameJar = File(stsRoot, "desktop-1.0.jar")
-        ZipOutputStream(gameJar.outputStream()).use { zip ->
-            zip.putNextEntry(ZipEntry("com/example/VanillaThing.class"))
-            zip.write(simpleClassBytes("com/example/VanillaThing"))
-            zip.closeEntry()
-        }
+        gameJarWith(context, "com/example/VanillaThing.class" to simpleClassBytes("com/example/VanillaThing"))
 
         val tool = AgentApiClassDecompileTool(context, File(root, "parent.jar"))
         val result = Json.parseToJsonElement(
@@ -999,7 +988,7 @@ class PolicyGatedAgentGatewayTest {
     fun apiClassDecompileToolCachesRepeatedReads() {
         val root = createTempDirectory("agent-api-cache").toFile()
         val context = testContext(root)
-        val gameJar = gameJarWith(root, "com/example/VanillaThing.class" to simpleClassBytes("com/example/VanillaThing"))
+        val gameJar = gameJarWith(context, "com/example/VanillaThing.class" to simpleClassBytes("com/example/VanillaThing"))
         val tool = AgentApiClassDecompileTool(context, File(root, "parent.jar"))
 
         val first = Json.parseToJsonElement(
@@ -1021,7 +1010,7 @@ class PolicyGatedAgentGatewayTest {
         val root = createTempDirectory("agent-api-batch").toFile()
         val context = testContext(root)
         gameJarWith(
-            root,
+            context,
             "com/example/VanillaThing.class" to simpleClassBytes("com/example/VanillaThing"),
             "com/example/OtherThing.class" to simpleClassBytes("com/example/OtherThing"),
         )
@@ -1056,7 +1045,7 @@ class PolicyGatedAgentGatewayTest {
     fun apiClassDecompileToolSlicesOversizedClassByMember() {
         val root = createTempDirectory("agent-api-slice").toFile()
         val context = testContext(root)
-        gameJarWith(root, "com/example/Huge.class" to wideClassBytes("com/example/Huge", 1200))
+        gameJarWith(context, "com/example/Huge.class" to wideClassBytes("com/example/Huge", 1200))
         val tool = AgentApiClassDecompileTool(context, File(root, "parent.jar"))
 
         val skeleton = Json.parseToJsonElement(
@@ -1090,9 +1079,9 @@ class PolicyGatedAgentGatewayTest {
         assertEquals(skeleton["source_chars"], sliced["source_chars"])
     }
 
-    private fun gameJarWith(root: File, vararg entries: Pair<String, ByteArray>): File {
-        val stsRoot = File(root, "external/sts").apply { mkdirs() }
-        val gameJar = File(stsRoot, "desktop-1.0.jar")
+    private fun gameJarWith(context: android.content.Context, vararg entries: Pair<String, ByteArray>): File {
+        val gameJar = RuntimePaths.importedStsJar(context)
+        gameJar.parentFile?.mkdirs()
         ZipOutputStream(gameJar.outputStream()).use { zip ->
             entries.forEach { (name, bytes) ->
                 zip.putNextEntry(ZipEntry(name))
