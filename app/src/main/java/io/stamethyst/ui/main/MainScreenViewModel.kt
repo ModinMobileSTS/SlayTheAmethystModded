@@ -3894,8 +3894,13 @@ class MainScreenViewModel : ViewModel() {
         if (uiState.busy || launchInFlight) {
             return false
         }
-        if (WorkshopMigrationQueue.hasActiveTasks()) {
-            _effects.tryEmit(Effect.ShowSnackbar(UiText.StringResource(R.string.main_mod_migration_wait_launch)))
+        val activeMigrations = WorkshopMigrationQueue.activeTaskCount()
+        if (activeMigrations > 0) {
+            _effects.tryEmit(
+                Effect.ShowSnackbar(
+                    UiText.StringResource(R.string.main_mod_migration_wait_launch_count, activeMigrations)
+                )
+            )
             return false
         }
         acknowledgedImportPatchUpdateKeys = emptySet()

@@ -193,6 +193,35 @@ class WorkshopMigrationQueueTest {
         }
     }
 
+    @Test
+    fun cancellingDuringDownloadRejectsLaterProgressAndSettlesInactive() = runBlocking {
+        withTimeout(5_000) {
+            val entered = CompletableDeferred<Unit>()
+            val resumeAfterCancel = java.util.concurrent.CountDownLatch(1)
+            var progressThrewCancel = false
+            val item = entry(1)
+            val queue = WorkshopMigrationQueue(this) { _, progress, _, _ ->
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    entered.complete(Unit)
+                    resumeAfterCancel.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                    try {
+                        progress(50)
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        progressThrewCancel = true
+                        throw cancelled
+                    }
+                }
+            }
+            queue.enqueue(listOf(item))
+            entered.await()
+            queue.cancel(item.id)
+            resumeAfterCancel.countDown()
+            val ended = queue.tasks.first { it.values.none(WorkshopMigrationQueue.Task::active) }
+            assertTrue(progressThrewCancel)
+            assertEquals(WorkshopMigrationQueue.Phase.Cancelled, ended.getValue(item.id).phase)
+        }
+    }
+
     private class RefreshWindows {
         val started = Channel<CompletableDeferred<Unit>>(Channel.UNLIMITED)
 

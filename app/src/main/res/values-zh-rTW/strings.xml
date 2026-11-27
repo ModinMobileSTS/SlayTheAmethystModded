@@ -3137,7 +3137,9 @@
     <string name="main_mod_migration_preview_changed">預覽後舊版模組庫的檔案已變更，請重新查看遷移計畫後再確認。</string>
     <string name="main_mod_migration_description">從 Steam 同步最新版，安裝成功後取代舊版。最多同時遷移 %1$d 個模組，離開清單後仍會繼續。</string>
     <string name="main_mod_migration_all">一鍵遷移</string>
+    <string name="main_mod_migration_active_summary">仍有 %1$d 個模組正在遷移，完成後即可啟動遊戲。</string>
     <string name="main_mod_migration_wait_launch">請等待模組遷移完成後再啟動遊戲。</string>
+    <string name="main_mod_migration_wait_launch_count">仍有 %1$d 個模組正在遷移，請等待完成後再啟動遊戲。</string>
     <string name="main_mod_migration_workshop_id">工作坊 ID：%1$s</string>
     <string name="main_mod_migration_queued">等待遷移</string>
     <string name="main_mod_migration_downloading">正在從 Steam 同步…</string>

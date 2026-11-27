@@ -59,7 +59,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun LegacyModMigrationAction(enabled: Boolean, onClick: () -> Unit) {
+internal fun LegacyModMigrationAction(
+    enabled: Boolean,
+    activeCount: Int = 0,
+    onClick: () -> Unit,
+) {
     val pulse = remember { Animatable(0f) }
     LaunchedEffect(enabled) {
         if (enabled) {
@@ -76,22 +80,41 @@ internal fun LegacyModMigrationAction(enabled: Boolean, onClick: () -> Unit) {
         Brush.linearGradient(listOf(Color(0xFF6327D7), Color(0xFFC02693), Color(0xFFFF9B49)))
     }
     IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp)) {
-        Box(
-            modifier = Modifier.size(36.dp)
-                .graphicsLayer {
-                    alpha = if (enabled) 1f else 0.4f
-                    scaleX = 1f + pulse.value * 0.12f
-                    scaleY = scaleX
+        Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier.size(36.dp)
+                    .graphicsLayer {
+                        alpha = if (enabled) 1f else 0.4f
+                        scaleX = 1f + pulse.value * 0.12f
+                        scaleY = scaleX
+                    }
+                    .background(colors, RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_mod_storage_migrate),
+                    contentDescription = stringResource(R.string.main_mod_migration_title),
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp),
+                )
+            }
+            if (activeCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (activeCount > 99) "99+" else activeCount.toString(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        maxLines = 1,
+                    )
                 }
-                .background(colors, RoundedCornerShape(12.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = painterResource(R.drawable.ic_mod_storage_migrate),
-                contentDescription = stringResource(R.string.main_mod_migration_title),
-                tint = Color.White,
-                modifier = Modifier.size(21.dp),
-            )
+            }
         }
     }
 }
@@ -117,10 +140,12 @@ internal fun LegacyModMigrationDialog(
     }
     LauncherPanelDialog(onDismissRequest = onDismiss) {
         val tasks by queue.tasks.collectAsState()
+        val activeTasks = tasks.values.filter { it.entry.skip == null && it.active }
+        val succeededTasks = tasks.values.filter {
+            it.entry.skip == null && it.phase == WorkshopMigrationQueue.Phase.Succeeded
+        }
         val migratableFiles = entries?.getOrNull().orEmpty().filter { it.skip == null }
-        val rows = (migratableFiles + tasks.values
-            .filter { it.entry.skip == null && it.phase == WorkshopMigrationQueue.Phase.Succeeded }
-            .map { it.entry })
+        val rows = (activeTasks.map { it.entry } + migratableFiles + succeededTasks.map { it.entry })
             .distinctBy { it.id }
         val eligible = migratableFiles.filter { entry ->
             tasks[entry.id]?.let { task ->
@@ -160,14 +185,22 @@ internal fun LegacyModMigrationDialog(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 4.dp),
         )
+        if (activeTasks.isNotEmpty()) {
+            Text(
+                text = stringResource(R.string.main_mod_migration_active_summary, activeTasks.size),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 20.dp, top = 4.dp, end = 20.dp, bottom = 4.dp),
+            )
+        }
         when {
-            entries == null -> Box(
+            entries == null && activeTasks.isEmpty() -> Box(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(Modifier.size(28.dp))
             }
-            entries?.isFailure == true -> Box(
+            entries?.isFailure == true && rows.isEmpty() -> Box(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 32.dp),
                 contentAlignment = Alignment.Center,
             ) {

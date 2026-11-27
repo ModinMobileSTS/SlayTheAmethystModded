@@ -3176,7 +3176,9 @@ Patch rule: keep Ori full-resolution glow/bloom rendering, but replace the blur 
     <string name="main_mod_migration_preview_changed">The legacy library changed after preview. Review the new migration plan before trying again.</string>
     <string name="main_mod_migration_description">Download the latest Workshop versions and replace the old copies after installation. Up to %1$d mods run at once; leaving this list does not stop them.</string>
     <string name="main_mod_migration_all">Migrate all</string>
+    <string name="main_mod_migration_active_summary">%1$d mod(s) are still migrating. You can start the game once they finish.</string>
     <string name="main_mod_migration_wait_launch">Wait for mod migration to finish before starting the game.</string>
+    <string name="main_mod_migration_wait_launch_count">%1$d mod(s) are still migrating. Wait for migration to finish before starting the game.</string>
     <string name="main_mod_migration_workshop_id">Workshop ID: %1$s</string>
     <string name="main_mod_migration_queued">Queued</string>
     <string name="main_mod_migration_downloading">Syncing from Steam…</string>

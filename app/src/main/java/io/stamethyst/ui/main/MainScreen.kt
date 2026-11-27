@@ -160,6 +160,7 @@ import io.stamethyst.backend.easytier.EASY_TIER_ROOM_DESCRIPTION_MAX_LENGTH
 import io.stamethyst.backend.easytier.EasyTierCredentialStore
 import io.stamethyst.backend.easytier.EASY_TIER_ROOM_PASSWORD_MAX_LENGTH
 import io.stamethyst.backend.easytier.EASY_TIER_KICK_MESSAGE_MAX_LENGTH
+import io.stamethyst.backend.mods.WorkshopMigrationQueue
 import io.stamethyst.backend.render.RendererBackendResolver
 import io.stamethyst.backend.render.RendererBackend
 import io.stamethyst.backend.render.RendererSelectionMode
@@ -657,6 +658,7 @@ private fun ModsHeaderPinnedContent(
     feedbackUnreadCount: Int,
     workshopUpdateCheckState: WorkshopUpdateCheckUiState,
     migrationEnabled: Boolean,
+    activeMigrationCount: Int = 0,
     onMigrateLegacyMods: () -> Unit,
     onToggleDragLocked: () -> Unit,
     onShowEnabledModsOnlyChange: (Boolean) -> Unit,
@@ -683,7 +685,11 @@ private fun ModsHeaderPinnedContent(
             enabled = folderControlsEnabled && hostAvailable,
         )
         if (batchActions == null) {
-            LegacyModMigrationAction(enabled = migrationEnabled, onClick = onMigrateLegacyMods)
+            LegacyModMigrationAction(
+                enabled = migrationEnabled,
+                activeCount = activeMigrationCount,
+                onClick = onMigrateLegacyMods,
+            )
             ModsActionsMenu(
                 canEditFolders = folderControlsEnabled && hostAvailable,
                 dragLocked = dragLocked,
@@ -5245,6 +5251,14 @@ private fun LauncherMainScreenContent(
                         var showUpdateAvailableModsOnly by rememberSaveable { mutableStateOf(false) }
                         var showModSortDialog by rememberSaveable { mutableStateOf(false) }
                         var showLegacyModMigrationDialog by rememberSaveable { mutableStateOf(false) }
+                        val migrationContext = LocalContext.current.applicationContext
+                        val migrationQueue = remember(migrationContext) {
+                            WorkshopMigrationQueue.get(migrationContext)
+                        }
+                        val migrationTasks by migrationQueue.tasks.collectAsState()
+                        val activeMigrationCount = remember(migrationTasks) {
+                            migrationTasks.values.count(WorkshopMigrationQueue.Task::active)
+                        }
                         val canMigrateLegacyMods = actions.isHostAvailable && uiState.controlsEnabled &&
                             !uiState.busy && !uiState.initializing && !uiState.gameProcessRunning &&
                             !uiState.launchInFlight && uiState.storageIssue == null
@@ -5357,7 +5371,9 @@ private fun LauncherMainScreenContent(
                                         hostAvailable = actions.isHostAvailable,
                                         feedbackUnreadCount = feedbackUnreadCount,
                                         workshopUpdateCheckState = workshopUpdateCheckState,
-                                        migrationEnabled = canMigrateLegacyMods,
+                                        migrationEnabled = canMigrateLegacyMods ||
+                                            (activeMigrationCount > 0 && legacyModMigrationDialogAllowed),
+                                        activeMigrationCount = activeMigrationCount,
                                         onMigrateLegacyMods = { showLegacyModMigrationDialog = true },
                                         onToggleDragLocked = actions.onToggleDragLocked,
                                         onShowEnabledModsOnlyChange = { showEnabledModsOnly = it },

@@ -3168,7 +3168,9 @@
     <string name="main_mod_migration_preview_changed">预览后旧库中的文件已变化，请重新查看迁移计划后再确认。</string>
     <string name="main_mod_migration_description">从 Steam 同步最新版，安装成功后替换旧版。最多同时迁移 %1$d 个模组，离开列表后仍会继续。</string>
     <string name="main_mod_migration_all">一键迁移</string>
+    <string name="main_mod_migration_active_summary">仍有 %1$d 个模组正在迁移，完成后即可启动游戏。</string>
     <string name="main_mod_migration_wait_launch">请等待模组迁移完成后再启动游戏。</string>
+    <string name="main_mod_migration_wait_launch_count">仍有 %1$d 个模组正在迁移，请等待完成后再启动游戏。</string>
     <string name="main_mod_migration_workshop_id">创意工坊 ID：%1$s</string>
     <string name="main_mod_migration_queued">等待迁移</string>
     <string name="main_mod_migration_downloading">正在从 Steam 同步…</string>

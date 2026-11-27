@@ -78,12 +78,21 @@ internal class WorkshopMigrationQueue(
             var terminal = Task(entry, Phase.Cancelled)
             val job = scope.launch(start = CoroutineStart.LAZY) {
                 permits.withPermit {
-                    synchronized(lock) { set(Task(entry, Phase.Downloading)) }
+                    synchronized(lock) {
+                        if (jobs[id]?.isActive != true) throw CancellationException()
+                        set(Task(entry, Phase.Downloading))
+                    }
                     try {
                         migrate(entry, { progress ->
-                            synchronized(lock) { set(Task(entry, Phase.Downloading, progress)) }
+                            synchronized(lock) {
+                                if (jobs[id]?.isActive != true) throw CancellationException()
+                                set(Task(entry, Phase.Downloading, progress))
+                            }
                         }, {
-                            synchronized(lock) { set(Task(entry, Phase.Preparing)) }
+                            synchronized(lock) {
+                                if (jobs[id]?.isActive != true) throw CancellationException()
+                                set(Task(entry, Phase.Preparing))
+                            }
                         }, {
                             synchronized(lock) {
                                 if (jobs[id]?.isActive != true) throw CancellationException()
@@ -125,7 +134,10 @@ internal class WorkshopMigrationQueue(
         private var queue: WorkshopMigrationQueue? = null
 
         @Synchronized
-        fun hasActiveTasks(): Boolean = queue?.tasks?.value?.values?.any(Task::active) == true
+        fun activeTaskCount(): Int = queue?.tasks?.value?.values?.count(Task::active) ?: 0
+
+        @Synchronized
+        fun hasActiveTasks(): Boolean = activeTaskCount() > 0
 
         @Synchronized
         fun get(context: Context): WorkshopMigrationQueue {

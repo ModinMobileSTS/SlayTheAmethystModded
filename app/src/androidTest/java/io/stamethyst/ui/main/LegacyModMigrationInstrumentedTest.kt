@@ -14,6 +14,7 @@ import io.stamethyst.R
 import io.stamethyst.backend.mods.WorkshopLegacyMigration
 import io.stamethyst.backend.mods.WorkshopMigrationQueue
 import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -77,6 +78,29 @@ class LegacyModMigrationInstrumentedTest {
         compose.onNodeWithText(context.getString(R.string.main_mod_migration_all)).performClick()
         compose.runOnIdle { assertEquals(listOf(eligible), submitted) }
         compose.onNodeWithText(context.getString(R.string.main_mod_migration_installed)).assertExists()
+        scope.cancel()
+    }
+
+    @Test fun activeTaskRemainsVisibleEvenWhenMissingFromReloadedEntryList() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val running = entry(2uL)
+        val release = CompletableDeferred<Unit>()
+        val queue = WorkshopMigrationQueue(scope) { _, _, _, _ -> release.await() }
+        queue.enqueue(listOf(running))
+        compose.setContent {
+            MaterialTheme {
+                LegacyModMigrationDialog(
+                    onDismiss = {},
+                    queueOverride = queue,
+                    entryLoader = { emptyList() },
+                )
+            }
+        }
+        compose.onNodeWithText(running.title).assertExists()
+        compose.onNodeWithText(context.getString(R.string.main_mod_migration_active_summary, 1)).assertExists()
+        compose.onNodeWithText(context.getString(R.string.main_mod_migration_empty)).assertDoesNotExist()
+        release.complete(Unit)
         scope.cancel()
     }
 
