@@ -3395,7 +3395,6 @@
     <string name="main_mod_workshop_action_install">安装</string>
     <string name="main_mod_workshop_action_continue_download">继续下载</string>
     <string name="main_mod_workshop_action_redownload">重新下载</string>
-    <string name="main_mod_workshop_action_manual_handle">手动处理</string>
     <string name="main_mod_workshop_action_view_file">查看文件</string>
     <string name="main_mod_workshop_update_dialog_title">更新创意工坊模组</string>
     <string name="main_mod_workshop_update_dialog_message">将重新下载并覆盖当前安装的 %1$s。更新过程中请不要启动游戏。</string>
@@ -3404,8 +3403,7 @@
     <string name="main_mod_workshop_state_downloading">下载中</string>
     <string name="main_mod_workshop_state_paused">已暂停</string>
     <string name="main_mod_workshop_state_failed">下载失败</string>
-    <string name="main_mod_workshop_state_manual_required">需手动处理</string>
-    <string name="main_mod_workshop_state_texture_pack">资源包</string>
+    <string name="main_mod_workshop_state_content_package">工坊资源</string>
     <string name="main_mod_workshop_state_update_available">可更新</string>
     <string name="main_mod_workshop_state_file_missing">文件缺失</string>
     <string name="settings_floating_tool_buttons_title">可选工具按键</string>

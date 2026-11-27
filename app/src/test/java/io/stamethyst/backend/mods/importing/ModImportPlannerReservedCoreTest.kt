@@ -134,7 +134,7 @@ class ModImportPlannerReservedCoreTest {
                     val modSource = io.stamethyst.backend.workshop.WorkshopPackageInstall.source(details)
                     relative.forEach { name -> File(original, name).copyTo(File(source, name)) }
                     val installed = if (jars.isNotEmpty()) {
-                        kind = if (jars.size == relative.size) "jar" else if (modSource.texturePack) "jar+texture" else "jar+sidecar"
+                        kind = if (jars.size == relative.size) "jar" else "jar+sidecar"
                         val plan = ModImportPlanner.planLocalFiles(context, jars.map { File(source, it) },
                             ModImportPlanningOptions(includeUserConfigurablePatches = false))
                         val result = try {
@@ -148,17 +148,13 @@ class ModImportPlannerReservedCoreTest {
                         assertTrue(indexed.map { it.jarFile }.containsAll(installedJars))
                         io.stamethyst.backend.mods.InstalledModPackages.owning(context, installedJars.first())!!
                     } else {
-                        val install = io.stamethyst.backend.workshop.WorkshopPackageInstall
-                        if (!install.isLooseTexturePack(modSource, source, details.summary.description)) {
-                            kind = "unrecognized"
-                            return@runCatching
-                        }
-                        kind = "texture"
-                        val content = install.installTexturePack(context, details, source)
+                        kind = "content"
+                        val content = io.stamethyst.backend.workshop.WorkshopPackageInstall.installContentPackage(context, details, source)
                         store.upsert(io.stamethyst.backend.workshop.WorkshopInstalledModRecord(
                             646570u, id.toULong(), title, "", "", "", 0, 0, content.absolutePath,
-                            contentKind = io.stamethyst.backend.workshop.WorkshopInstalledContentKind.TexturePack,
-                            texturePackPath = content.absolutePath,
+                            contentKind = io.stamethyst.backend.workshop.WorkshopInstalledContentKind.ContentPackage,
+                            contentPath = content.absolutePath,
+                            cardState = io.stamethyst.backend.workshop.WorkshopModCardState.ContentPackageInstalled,
                         ))
                         io.stamethyst.backend.mods.InstalledModPackages.list(context).single { it.content == content }
                     }

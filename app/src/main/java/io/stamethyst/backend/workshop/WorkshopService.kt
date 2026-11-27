@@ -1295,8 +1295,8 @@ internal class WorkshopService(
         )
     }
 
-    fun createNonStandardDownloadRecord(details: WorkshopItemDetails, outputDir: File): WorkshopInstalledModRecord {
-        val path = outputDir.absolutePath
+    fun createContentPackageRecord(details: WorkshopItemDetails, contentDir: File): WorkshopInstalledModRecord {
+        val path = contentDir.absolutePath
         return WorkshopInstalledModRecord(
             appId = details.summary.appId,
             publishedFileId = details.summary.publishedFileId,
@@ -1307,29 +1307,10 @@ internal class WorkshopService(
             updatedAtMillis = details.summary.updatedAtMillis,
             installedAtMillis = System.currentTimeMillis(),
             localJarPath = path,
-            contentKind = WorkshopInstalledContentKind.NonStandard,
-            cardState = WorkshopModCardState.NonStandardDownloaded,
-            statusText = "该模组不是标准 jar 格式，请手动处理后导入，已存储到$path",
-            dependencies = details.dependencies,
-        )
-    }
-
-    fun createTexturePackRecord(details: WorkshopItemDetails, texturePackDir: File): WorkshopInstalledModRecord {
-        val path = texturePackDir.absolutePath
-        return WorkshopInstalledModRecord(
-            appId = details.summary.appId,
-            publishedFileId = details.summary.publishedFileId,
-            title = details.summary.title,
-            description = details.summary.description,
-            previewUrl = details.summary.previewUrl,
-            versionText = details.summary.updatedAtMillis.toString(),
-            updatedAtMillis = details.summary.updatedAtMillis,
-            installedAtMillis = System.currentTimeMillis(),
-            localJarPath = path,
-            contentKind = WorkshopInstalledContentKind.TexturePack,
-            texturePackPath = path,
-            cardState = WorkshopModCardState.TexturePackInstalled,
-            statusText = "已作为 Texture Replacer 资源包安装并启用",
+            contentKind = WorkshopInstalledContentKind.ContentPackage,
+            contentPath = path,
+            cardState = WorkshopModCardState.ContentPackageInstalled,
+            statusText = "已安装到创意工坊目录，游戏内按模组规则加载",
             dependencies = details.dependencies,
         )
     }

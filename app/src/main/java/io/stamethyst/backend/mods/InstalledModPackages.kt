@@ -18,9 +18,7 @@ internal object InstalledModPackages {
     private const val STEAM_LAYOUT = "steam-layout"
     private const val STEAM_STAGING = ".steam-staging"
 
-    data class WorkshopSource(val appId: UInt, val id: ULong, val title: String, val tags: List<String>, val updatedAt: Long) {
-        val texturePack: Boolean get() = tags.any { it.trim().equals("texture pack", ignoreCase = true) }
-    }
+    data class WorkshopSource(val appId: UInt, val id: ULong, val title: String, val tags: List<String>, val updatedAt: Long)
 
     data class Installed(
         val directory: File,

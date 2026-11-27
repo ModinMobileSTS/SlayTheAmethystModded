@@ -3350,7 +3350,6 @@
     <string name="main_mod_workshop_action_install">安裝</string>
     <string name="main_mod_workshop_action_continue_download">繼續下載</string>
     <string name="main_mod_workshop_action_redownload">重新下載</string>
-    <string name="main_mod_workshop_action_manual_handle">手動處理</string>
     <string name="main_mod_workshop_action_view_file">檢視檔案</string>
     <string name="main_mod_workshop_update_dialog_title">更新創意工坊模組</string>
     <string name="main_mod_workshop_update_dialog_message">將重新下載並覆蓋目前安裝的 %1$s。更新過程中請不要啟動遊戲。</string>
@@ -3359,8 +3358,7 @@
     <string name="main_mod_workshop_state_downloading">下載中</string>
     <string name="main_mod_workshop_state_paused">已暫停</string>
     <string name="main_mod_workshop_state_failed">下載失敗</string>
-    <string name="main_mod_workshop_state_manual_required">需手動處理</string>
-    <string name="main_mod_workshop_state_texture_pack">資源包</string>
+    <string name="main_mod_workshop_state_content_package">工坊資源</string>
     <string name="main_mod_workshop_state_update_available">可更新</string>
     <string name="main_mod_workshop_state_file_missing">檔案缺失</string>
     <string name="settings_floating_tool_buttons_title">可選工具按鍵</string>

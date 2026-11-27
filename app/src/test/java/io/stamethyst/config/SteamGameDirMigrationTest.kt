@@ -80,8 +80,8 @@ class SteamGameDirMigrationTest {
                     updatedAtMillis = 1000L,
                     installedAtMillis = 1000L,
                     localJarPath = oldTexPackPath,
-                    contentKind = WorkshopInstalledContentKind.TexturePack,
-                    texturePackPath = oldTexPackPath,
+                    contentKind = WorkshopInstalledContentKind.ContentPackage,
+                    contentPath = oldTexPackPath,
                 ),
                 WorkshopInstalledModRecord(
                     appId = 646570u,
@@ -143,7 +143,7 @@ class SteamGameDirMigrationTest {
 
         // Legacy texPack metadata rewritten; workshop content path untouched
         val migratedTexPack = metadataStore.findByPublishedFileId(646570u, 999uL)
-        assertEquals(RuntimePaths.texturePackDir(context, 999uL).absolutePath, migratedTexPack?.texturePackPath)
+        assertEquals(RuntimePaths.texturePackDir(context, 999uL).absolutePath, migratedTexPack?.contentPath)
         val steamMod = metadataStore.findByPublishedFileId(646570u, 123456uL)
         assertEquals(File(workshopItemDir, "WorkshopMod.jar").absolutePath, steamMod?.localJarPath)
 

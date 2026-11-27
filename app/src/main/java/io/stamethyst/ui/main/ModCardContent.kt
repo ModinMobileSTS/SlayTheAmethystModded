@@ -638,8 +638,7 @@ internal fun workshopStateBadgeText(state: WorkshopModState): String =
         WorkshopModState.Cancelling -> stringResource(R.string.workshop_download_state_cancelling)
         WorkshopModState.DownloadPaused -> stringResource(R.string.main_mod_workshop_state_paused)
         WorkshopModState.DownloadFailed -> stringResource(R.string.main_mod_workshop_state_failed)
-        WorkshopModState.NonStandardDownloaded -> stringResource(R.string.main_mod_workshop_state_manual_required)
-        WorkshopModState.TexturePackInstalled -> stringResource(R.string.main_mod_workshop_state_texture_pack)
+        WorkshopModState.ContentPackageInstalled -> stringResource(R.string.main_mod_workshop_state_content_package)
         WorkshopModState.UpdateAvailable -> stringResource(R.string.main_mod_workshop_state_update_available)
         WorkshopModState.FileMissing -> stringResource(R.string.main_mod_workshop_state_file_missing)
     }

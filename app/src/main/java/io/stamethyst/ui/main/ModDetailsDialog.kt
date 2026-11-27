@@ -149,13 +149,13 @@ internal fun ModItemUi.showsInstallControl(): Boolean =
     workshop?.state == WorkshopModState.ImportedUnpatched || workshop?.state == WorkshopModState.UpdatePendingInstall
 
 internal fun ModItemUi.showsEnableControl(): Boolean =
-    (installed || workshop?.state == WorkshopModState.TexturePackInstalled) && when (workshop?.state) {
-        null, WorkshopModState.ImportedPatched, WorkshopModState.UpdateAvailable, WorkshopModState.TexturePackInstalled -> true
+    installed && when (workshop?.state) {
+        null, WorkshopModState.ImportedPatched, WorkshopModState.UpdateAvailable -> true
         else -> false
     }
 
 /** Successful install messages repeat information already shown by the header and status. */
 internal fun ModItemUi.detailsStatusText(): String? = when (workshop?.state) {
-    null, WorkshopModState.ImportedPatched, WorkshopModState.TexturePackInstalled -> null
+    null, WorkshopModState.ImportedPatched -> null
     else -> workshop.statusText.trim().takeIf { it.isNotBlank() }
 }

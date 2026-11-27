@@ -3403,7 +3403,6 @@ Patch rule: keep Ori full-resolution glow/bloom rendering, but replace the blur 
     <string name="main_mod_workshop_action_install">Install</string>
     <string name="main_mod_workshop_action_continue_download">Continue download</string>
     <string name="main_mod_workshop_action_redownload">Download again</string>
-    <string name="main_mod_workshop_action_manual_handle">Handle manually</string>
     <string name="main_mod_workshop_action_view_file">View file</string>
     <string name="main_mod_workshop_update_dialog_title">Update Workshop mod</string>
     <string name="main_mod_workshop_update_dialog_message">This will download again and overwrite the current installation of %1$s. Do not start the game while updating.</string>
@@ -3412,8 +3411,7 @@ Patch rule: keep Ori full-resolution glow/bloom rendering, but replace the blur 
     <string name="main_mod_workshop_state_downloading">Downloading</string>
     <string name="main_mod_workshop_state_paused">Paused</string>
     <string name="main_mod_workshop_state_failed">Download failed</string>
-    <string name="main_mod_workshop_state_manual_required">Manual action required</string>
-    <string name="main_mod_workshop_state_texture_pack">Texture pack</string>
+    <string name="main_mod_workshop_state_content_package">Workshop content</string>
     <string name="main_mod_workshop_state_update_available">Update available</string>
     <string name="main_mod_workshop_state_file_missing">File missing</string>
     <string name="settings_floating_tool_buttons_title">Optional tool buttons</string>

@@ -661,7 +661,7 @@ class WorkshopDownloadProcessService : Service() {
                             runCatching { WorkshopPayloadReceipt.remember(applicationContext, details, event.files, event.originalDirectories) }
                                 .onFailure { Log.w("WorkshopDownload", "Could not retain Workshop layout receipt", it) }
                             val jarArtifacts = findDownloadedJars(outputDir)
-                            var installedTexturePack: File? = null
+                            var installedContentPackage: File? = null
                             val message: String
                             val record = if (jarArtifacts.isNotEmpty()) {
                                 val downloadedMessage = if (jarArtifacts.size > 1) {
@@ -674,7 +674,7 @@ class WorkshopDownloadProcessService : Service() {
                                 val hasMultipleJarCandidates = jarArtifacts.size > 1
                                 val canAutoImportDownloadedJars = autoImportEnabled && !hasMultipleJarCandidates
                                 val preserveExistingUntilAutoImportFinishes = existingRecord.hasInstalledJar() ||
-                                    existingRecord?.texturePackPath?.let { File(it).isDirectory } == true
+                                    existingRecord?.resolvedContentPath()?.takeIf(String::isNotBlank)?.let { File(it).isDirectory } == true
                                 val downloadedJarPaths = jarArtifacts.map { it.relativePath }
                                 var downloadedRecord = service.createInstalledRecord(details, jarArtifacts.first())
                                     .copy(localJarPaths = downloadedJarPaths)
@@ -775,26 +775,21 @@ class WorkshopDownloadProcessService : Service() {
                                         existingRecord!!.withPendingInstall(details, jarArtifacts, message)
                                     } else downloadedRecord
                                 }
-                            } else if (WorkshopPackageInstall.isLooseTexturePack(WorkshopPackageInstall.source(details), outputDir, details.summary.description)) {
-                                val previewImagePath = downloadPreviewImageIfNeeded(service, metadataStore, details)
-                                val texturePackDir = WorkshopPackageInstall.installTexturePack(applicationContext, details, outputDir)
-                                installedTexturePack = texturePackDir
-                                message = "下载完成，已作为 Texture Replacer 资源包安装并启用"
-                                service.createTexturePackRecord(details, texturePackDir)
-                                    .copy(localPreviewImagePath = previewImagePath)
                             } else {
-                                message = "下载完成，未识别为 JAR 或贴图包，原文件已保留"
-                                existingRecord?.takeIf {
-                                    it.hasInstalledJar() || it.texturePackPath.takeIf(String::isNotBlank)?.let { path -> File(path).isDirectory } == true
-                                } ?: service.createNonStandardDownloadRecord(details, outputDir)
+                                val previewImagePath = downloadPreviewImageIfNeeded(service, metadataStore, details)
+                                val contentDir = WorkshopPackageInstall.installContentPackage(applicationContext, details, outputDir)
+                                installedContentPackage = contentDir
+                                message = "下载完成，已安装到创意工坊目录"
+                                service.createContentPackageRecord(details, contentDir)
+                                    .copy(localPreviewImagePath = previewImagePath)
                             }
                             if (existingRecord == null) {
                                 NewlyImportedModHighlightStore.mark(applicationContext, record.newlyImportedHighlightKeys())
                             }
                             metadataStore.upsert(record)
-                            if (installedTexturePack != null) {
+                            if (installedContentPackage != null) {
                                 WorkshopPackageInstall.retirePreviousJarVersion(applicationContext, existingRecord, emptyList())
-                                WorkshopPackageInstall.finishTexturePackUpdate(applicationContext, details, installedTexturePack)
+                                WorkshopPackageInstall.finishContentPackageUpdate(applicationContext, details, installedContentPackage)
                                 cleanDownloadedContent(outputDir)
                             } else if (jarArtifacts.isNotEmpty() && record.pendingInstall == null &&
                                 record.allLocalJarPaths().all { File(it).isAbsolute } && record.canCleanDownloadedJars() &&
@@ -1275,17 +1270,12 @@ class WorkshopDownloadProcessService : Service() {
             WorkshopModCardState.UpdateAvailable,
             WorkshopModCardState.ImportedUnpatched,
             WorkshopModCardState.ImportedPatched,
-            WorkshopModCardState.NonStandardDownloaded,
-            WorkshopModCardState.TexturePackInstalled,
+            WorkshopModCardState.ContentPackageInstalled,
             WorkshopModCardState.FileMissing -> this
             WorkshopModCardState.Downloading -> when (contentKind) {
-                WorkshopInstalledContentKind.TexturePack -> copy(
-                    cardState = WorkshopModCardState.TexturePackInstalled,
-                    statusText = statusText.ifBlank { "已作为 Texture Replacer 资源包安装并启用" },
-                )
-                WorkshopInstalledContentKind.NonStandard -> copy(
-                    cardState = WorkshopModCardState.NonStandardDownloaded,
-                    statusText = statusText.ifBlank { "该模组不是标准 jar 格式，请手动处理" },
+                WorkshopInstalledContentKind.ContentPackage -> copy(
+                    cardState = WorkshopModCardState.ContentPackageInstalled,
+                    statusText = statusText.ifBlank { "已安装到创意工坊目录" },
                 )
                 WorkshopInstalledContentKind.JarMod -> if (allLocalJarPaths().isNotEmpty()) {
                     copy(
@@ -1464,7 +1454,7 @@ private fun buildInitialDownloadLog(details: WorkshopItemDetails): String = buil
 }.trimEnd()
 
 private fun WorkshopInstalledModRecord.newlyImportedHighlightKeys(): List<String> {
-    return (listOf("workshop:$appId:$publishedFileId") + allLocalJarPaths() + texturePackPath)
+    return (listOf("workshop:$appId:$publishedFileId") + allLocalJarPaths() + contentPath)
         .map { it.trim() }
         .filter { it.isNotEmpty() }
 }

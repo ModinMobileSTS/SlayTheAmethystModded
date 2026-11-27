@@ -10,8 +10,7 @@ enum class WorkshopResolvedModStateKind {
     DownloadPaused,
     Cancelling,
     DownloadFailed,
-    NonStandardDownloaded,
-    TexturePackInstalled,
+    ContentPackageInstalled,
     UpdateAvailable,
     FileMissing,
 }
@@ -104,7 +103,7 @@ object WorkshopModStateResolver {
             (
                 record.cardState == WorkshopModCardState.ImportedPatched ||
                     record.cardState == WorkshopModCardState.ImportedUnpatched ||
-                    record.cardState == WorkshopModCardState.TexturePackInstalled
+                    record.cardState == WorkshopModCardState.ContentPackageInstalled
                 )
         ) {
             return WorkshopResolvedModState(WorkshopResolvedModStateKind.UpdateAvailable, "发现创意工坊更新")
@@ -130,13 +129,9 @@ object WorkshopModStateResolver {
                 WorkshopResolvedModStateKind.DownloadFailed,
                 record.statusText.ifBlank { "下载失败" },
             )
-            WorkshopModCardState.NonStandardDownloaded -> WorkshopResolvedModState(
-                WorkshopResolvedModStateKind.NonStandardDownloaded,
-                record.statusText,
-            )
-            WorkshopModCardState.TexturePackInstalled -> WorkshopResolvedModState(
-                WorkshopResolvedModStateKind.TexturePackInstalled,
-                record.statusText.ifBlank { "Texture Replacer 资源包已安装" },
+            WorkshopModCardState.ContentPackageInstalled -> WorkshopResolvedModState(
+                WorkshopResolvedModStateKind.ContentPackageInstalled,
+                record.statusText.ifBlank { "已安装到创意工坊目录" },
             )
             WorkshopModCardState.UpdateAvailable -> WorkshopResolvedModState(
                 WorkshopResolvedModStateKind.UpdateAvailable,

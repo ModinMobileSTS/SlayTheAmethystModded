@@ -201,7 +201,9 @@ internal fun buildFolderUiModels(
 }
 
 internal fun ModItemUi.canUseFolderSelection(): Boolean =
-    canUseFolderOrganization()
+    installed
 
 internal fun ModItemUi.canUseFolderOrganization(): Boolean =
-    installed || workshop?.state == WorkshopModState.TexturePackInstalled
+    installed ||
+        workshop?.state == WorkshopModState.ContentPackageInstalled ||
+        workshop?.state == WorkshopModState.UpdateAvailable

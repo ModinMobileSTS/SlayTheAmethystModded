@@ -3,7 +3,6 @@ package io.stamethyst.backend.launch
 import android.content.Context
 import io.stamethyst.backend.mods.InstalledModPackages
 import io.stamethyst.backend.steamcloud.SteamCloudAuthStore
-import io.stamethyst.backend.workshop.WorkshopInstalledContentKind
 import io.stamethyst.backend.workshop.WorkshopInstalledModRecord
 import io.stamethyst.backend.workshop.WorkshopJsonFileStore
 import io.stamethyst.backend.workshop.WorkshopMetadataStore
@@ -258,17 +257,12 @@ object SteamEnvironmentSync {
                         ?.div(1000L)
                         ?.takeIf { it > 0L }
                         ?: fallbackUpdatedSec
-                    val inferredTags = if (meta?.contentKind == WorkshopInstalledContentKind.TexturePack) {
-                        "texture pack"
-                    } else {
-                        ""
-                    }
                     rowsById[id] = WorkshopCatalogEntry(
                         id = id,
                         title = meta?.title?.takeIf(String::isNotBlank) ?: "Workshop $id",
                         folder = dir,
                         updatedSec = updatedSec,
-                        tags = inferredTags,
+                        tags = "",
                         manifestFile = null,
                     )
                 }

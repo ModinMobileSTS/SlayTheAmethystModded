@@ -503,9 +503,6 @@ internal fun ModCard(
                 enabled = !batchSelectionMode,
                 onInstall = { callbacks.onPatchWorkshopMod(mod) },
                 onRetryDownload = { callbacks.onRetryWorkshopDownload(mod) },
-                onManualHandle = {
-                    openDetails()
-                },
                 modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
                     .graphicsLayer { alpha = normalControlProgress },
             )
@@ -776,8 +773,8 @@ private fun ModItemUi.canDeleteDownloadedWorkshopMod(): Boolean {
         WorkshopModState.DownloadPaused,
         WorkshopModState.DownloadFailed,
         WorkshopModState.ImportedUnpatched,
-        WorkshopModState.NonStandardDownloaded,
-        WorkshopModState.TexturePackInstalled,
+        WorkshopModState.ContentPackageInstalled,
+        WorkshopModState.UpdateAvailable,
         WorkshopModState.FileMissing -> true
         else -> false
     }

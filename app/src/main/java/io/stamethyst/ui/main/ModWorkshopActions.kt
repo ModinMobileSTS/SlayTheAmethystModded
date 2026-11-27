@@ -19,7 +19,6 @@ internal fun ModWorkshopActions(
     enabled: Boolean,
     onInstall: () -> Unit,
     onRetryDownload: () -> Unit,
-    onManualHandle: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val workshop = mod.workshop ?: return
@@ -49,11 +48,6 @@ internal fun ModWorkshopActions(
                 Button(onClick = onRetryDownload, enabled = enabled, modifier = actionModifier) {
                     Text(stringResource(label))
                 }
-            }
-        }
-        WorkshopModState.NonStandardDownloaded -> if (onManualHandle != null) {
-            OutlinedButton(onClick = onManualHandle, enabled = enabled, modifier = actionModifier) {
-                Text(stringResource(R.string.main_mod_workshop_action_manual_handle))
             }
         }
         WorkshopModState.Downloading -> {

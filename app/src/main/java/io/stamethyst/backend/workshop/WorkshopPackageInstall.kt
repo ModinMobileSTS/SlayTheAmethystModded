@@ -8,7 +8,6 @@ import io.stamethyst.backend.mods.OptionalModMetadataIndex
 import io.stamethyst.config.RuntimePaths
 import org.json.JSONObject
 import java.io.File
-import java.util.Locale
 
 internal object WorkshopPackageInstall {
     private fun apiEntry(details: WorkshopItemDetails): JSONObject? = runCatching {
@@ -32,38 +31,17 @@ internal object WorkshopPackageInstall {
         it !in setOf(".chunks", "metadata.json", "download.log") && !it.startsWith("preview.", ignoreCase = true)
     }
 
-    fun isLooseTexturePack(source: InstalledModPackages.WorkshopSource, directory: File, description: String = ""): Boolean {
-        if (source.texturePack) return true
-        // An arbitrary download containing images is not necessarily a Texture Replacer pack.
-        if (!description.contains("Texture Replacer", ignoreCase = true)) return false
-        return directory.walkTopDown().any { file ->
-            if (!file.isFile) return@any false
-            val path = file.relativeTo(directory).invariantSeparatorsPath
-            (path.startsWith("images/") || path.startsWith("cards/cards.atlas/") ||
-                path.startsWith("cardui/cardui.atlas/") || path.startsWith("achievements/achievements.atlas/")) &&
-                file.extension.lowercase(Locale.ROOT) in setOf("png", "jpg", "jpeg", "atlas")
-        }
-    }
-
-    fun installTexturePack(context: Context, details: WorkshopItemDetails, directory: File): File {
+    fun installContentPackage(context: Context, details: WorkshopItemDetails, directory: File): File {
         val source = source(details)
-        val pack = if (source.texturePack) source else source.copy(tags = source.tags + "texture pack")
-        return InstalledModPackages.begin(context, pack).use { stage ->
+        return InstalledModPackages.begin(context, source).use { stage ->
             stage.copyTree(directory, ::payloadPath)
             LegacyModLibraryMigration.withStableStorage(context) {
-                val installed = stage.publish()
-                try {
-                    TextureReplacerWorkshopInstaller.enableNewPack(context, source.id, source.title)
-                    installed.content
-                } catch (error: Throwable) {
-                    InstalledModPackages.deletePackage(installed)
-                    throw error
-                }
+                stage.publish().content
             }
         }
     }
 
-    fun finishTexturePackUpdate(context: Context, details: WorkshopItemDetails, keepContent: File) {
+    fun finishContentPackageUpdate(context: Context, details: WorkshopItemDetails, keepContent: File) {
         val summary = details.summary
         InstalledModPackages.deleteWorkshop(context, summary.appId, summary.publishedFileId, keepContent)
         RuntimePaths.texturePackDir(context, summary.publishedFileId).deleteRecursively()

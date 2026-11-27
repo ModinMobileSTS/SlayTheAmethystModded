@@ -249,7 +249,7 @@ data class WorkshopInstalledModRecord(
     val localJarPath: String,
     val localJarPaths: List<String> = emptyList(),
     val contentKind: WorkshopInstalledContentKind = WorkshopInstalledContentKind.JarMod,
-    val texturePackPath: String = "",
+    val contentPath: String = "",
     val cardState: WorkshopModCardState = WorkshopModCardState.ImportedUnpatched,
     val statusText: String = "",
     val localPreviewImagePath: String = "",
@@ -260,8 +260,7 @@ data class WorkshopInstalledModRecord(
 
 enum class WorkshopInstalledContentKind {
     JarMod,
-    TexturePack,
-    NonStandard,
+    ContentPackage,
 }
 
 data class WorkshopPendingInstall(
@@ -276,8 +275,7 @@ enum class WorkshopModCardState {
     Downloading,
     DownloadPaused,
     DownloadFailed,
-    NonStandardDownloaded,
-    TexturePackInstalled,
+    ContentPackageInstalled,
     UpdateAvailable,
     FileMissing,
 }

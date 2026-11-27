@@ -152,12 +152,12 @@ internal class WorkshopMetadataStore(context: Context) {
         val records = loadUnlocked().map { record ->
             val rewrittenLocalJarPath = rewrite(record.localJarPath)
             val rewrittenLocalJarPaths = record.localJarPaths.map(::rewrite)
-            val rewrittenTexturePackPath = rewrite(record.texturePackPath)
+            val rewrittenContentPath = rewrite(record.contentPath)
             val rewrittenPreviewPath = rewrite(record.localPreviewImagePath)
             val rewrittenPending = record.pendingInstall?.let { it.copy(localJarPaths = it.localJarPaths.map(::rewrite)) }
             val changed = rewrittenLocalJarPath != record.localJarPath ||
                 rewrittenLocalJarPaths != record.localJarPaths ||
-                rewrittenTexturePackPath != record.texturePackPath ||
+                rewrittenContentPath != record.contentPath ||
                 rewrittenPreviewPath != record.localPreviewImagePath || rewrittenPending != record.pendingInstall
             if (!changed) {
                 record
@@ -166,7 +166,7 @@ internal class WorkshopMetadataStore(context: Context) {
                 record.copy(
                     localJarPath = rewrittenLocalJarPath,
                     localJarPaths = rewrittenLocalJarPaths,
-                    texturePackPath = rewrittenTexturePackPath,
+                    contentPath = rewrittenContentPath,
                     localPreviewImagePath = rewrittenPreviewPath,
                     pendingInstall = rewrittenPending,
                 )
@@ -188,7 +188,7 @@ internal class WorkshopMetadataStore(context: Context) {
                     localJarPath = primaryPath,
                     localJarPaths = normalizedPaths,
                     contentKind = WorkshopInstalledContentKind.JarMod,
-                    texturePackPath = "",
+                    contentPath = "",
                     cardState = WorkshopModCardState.ImportedPatched,
                     statusText = statusText,
                     localPreviewImagePath = record.localPreviewImagePath,
@@ -327,13 +327,20 @@ private fun WorkshopInstalledModRecord.preserveLocalPreviewImage(existing: Works
 private fun String.normalizedLocalJarPath(): String = trim().replace('\\', '/')
 
 private fun WorkshopInstalledModRecord.restoredImportedState(): WorkshopModCardState {
-    if (contentKind == WorkshopInstalledContentKind.TexturePack) return WorkshopModCardState.TexturePackInstalled
+    if (contentKind == WorkshopInstalledContentKind.ContentPackage) {
+        val path = resolvedContentPath()
+        return if (path.isNotBlank() && File(path).isDirectory) {
+            WorkshopModCardState.ContentPackageInstalled
+        } else {
+            WorkshopModCardState.FileMissing
+        }
+    }
     val path = allLocalJarPaths().firstOrNull().orEmpty()
     if (path.isEmpty()) return WorkshopModCardState.ImportedUnpatched
     val file = File(path)
     return if (file.isAbsolute) {
         when {
-            file.isDirectory -> WorkshopModCardState.NonStandardDownloaded
+            file.isDirectory -> WorkshopModCardState.ContentPackageInstalled
             file.isFile -> WorkshopModCardState.ImportedPatched
             else -> WorkshopModCardState.FileMissing
         }
@@ -346,7 +353,12 @@ private fun WorkshopInstalledModRecord.shouldMarkFileMissing(context: Context): 
     // These states cannot become FileMissing. Avoid resolving storage paths (and
     // querying external storage) for every inactive record on each launcher scan.
     if (!canBecomeFileMissing()) return false
-    val files = allLocalJarPaths().map { path ->
+    val declaredPaths = if (contentKind == WorkshopInstalledContentKind.ContentPackage && contentPath.isNotBlank()) {
+        listOf(contentPath)
+    } else {
+        allLocalJarPaths()
+    }
+    val files = declaredPaths.map { path ->
         if (File(path).isAbsolute) {
             File(path)
         } else {
@@ -358,9 +370,12 @@ private fun WorkshopInstalledModRecord.shouldMarkFileMissing(context: Context): 
     return when (cardState) {
         WorkshopModCardState.ImportedPatched,
         WorkshopModCardState.ImportedUnpatched -> files.any { file -> !file.isFile }
-        WorkshopModCardState.NonStandardDownloaded -> files.any { file -> !file.exists() }
-        WorkshopModCardState.TexturePackInstalled -> files.any { file -> !file.isDirectory }
-        WorkshopModCardState.UpdateAvailable -> files.any { file -> !file.exists() }
+        WorkshopModCardState.ContentPackageInstalled -> files.any { file -> !file.isDirectory }
+        WorkshopModCardState.UpdateAvailable -> if (contentKind == WorkshopInstalledContentKind.ContentPackage) {
+            files.any { file -> !file.isDirectory }
+        } else {
+            files.any { file -> !file.exists() }
+        }
         WorkshopModCardState.Downloading,
         WorkshopModCardState.DownloadPaused,
         WorkshopModCardState.DownloadFailed,

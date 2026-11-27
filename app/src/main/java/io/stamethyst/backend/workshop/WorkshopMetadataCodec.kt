@@ -16,7 +16,7 @@ internal object WorkshopMetadataCodec {
         .put("localJarPath", record.localJarPath)
         .put("localJarPaths", record.localJarPaths.toStringJsonArray())
         .put("contentKind", record.contentKind.name)
-        .put("texturePackPath", record.texturePackPath)
+        .put("contentPath", record.contentPath)
         .put("cardState", record.cardState.name)
         .put("statusText", record.statusText)
         .put("localPreviewImagePath", record.localPreviewImagePath)
@@ -27,40 +27,62 @@ internal object WorkshopMetadataCodec {
                 .put("dependencies", pending.dependencies.toJsonArray())
         } ?: JSONObject.NULL)
 
-    fun fromJson(json: JSONObject): WorkshopInstalledModRecord = WorkshopInstalledModRecord(
-        appId = json.optLong("appId").toUInt(),
-        publishedFileId = json.optString("publishedFileId").toULongOrNull() ?: 0u,
-        title = json.optString("title"),
-        description = json.optString("description"),
-        previewUrl = json.optString("previewUrl"),
-        versionText = json.optString("versionText"),
-        updatedAtMillis = json.optLong("updatedAtMillis"),
-        installedAtMillis = json.optLong("installedAtMillis"),
-        localJarPath = json.optString("localJarPath"),
-        localJarPaths = json.optJSONArray("localJarPaths")?.toStringList()
-            ?: json.optString("localJarPath").trim().takeIf(String::isNotEmpty)?.let(::listOf).orEmpty(),
-        contentKind = json.optString("contentKind").let { raw ->
-            runCatching { WorkshopInstalledContentKind.valueOf(raw) }.getOrDefault(WorkshopInstalledContentKind.JarMod)
-        },
-        texturePackPath = json.optString("texturePackPath"),
-        cardState = json.optString("cardState").let { raw ->
-            runCatching { WorkshopModCardState.valueOf(raw) }.getOrDefault(WorkshopModCardState.ImportedUnpatched)
-        },
-        statusText = json.optString("statusText"),
-        localPreviewImagePath = json.optString("localPreviewImagePath"),
-        dependencies = json.optJSONArray("dependencies").toWorkshopSummaries(),
-        pendingInstall = json.optJSONObject("pendingInstall")?.let { pending ->
-            pending.optJSONArray("localJarPaths").toStringList().takeIf { it.isNotEmpty() }?.let { paths ->
-                WorkshopPendingInstall(paths, pending.optLong("updatedAtMillis"),
-                    pending.optJSONArray("dependencies").toWorkshopSummaries())
-            }
-        },
-    )
+    fun fromJson(json: JSONObject): WorkshopInstalledModRecord {
+        val rawLocalJarPath = json.optString("localJarPath")
+        val rawContentKind = json.optString("contentKind").trim()
+        val contentKind = when (rawContentKind) {
+            WorkshopInstalledContentKind.ContentPackage.name,
+            "TexturePack",
+            "NonStandard" -> WorkshopInstalledContentKind.ContentPackage
+            else -> WorkshopInstalledContentKind.JarMod
+        }
+        val rawContentPath = json.optString("contentPath").ifBlank { json.optString("texturePackPath") }
+        val contentPath = if (rawContentKind == "NonStandard" && rawContentPath.isBlank()) {
+            rawLocalJarPath.trim()
+        } else {
+            rawContentPath
+        }
+        val cardState = when (val rawCardState = json.optString("cardState").trim()) {
+            "TexturePackInstalled",
+            "NonStandardDownloaded" -> WorkshopModCardState.ContentPackageInstalled
+            else -> runCatching { WorkshopModCardState.valueOf(rawCardState) }
+                .getOrDefault(WorkshopModCardState.ImportedUnpatched)
+        }
+        return WorkshopInstalledModRecord(
+            appId = json.optLong("appId").toUInt(),
+            publishedFileId = json.optString("publishedFileId").toULongOrNull() ?: 0u,
+            title = json.optString("title"),
+            description = json.optString("description"),
+            previewUrl = json.optString("previewUrl"),
+            versionText = json.optString("versionText"),
+            updatedAtMillis = json.optLong("updatedAtMillis"),
+            installedAtMillis = json.optLong("installedAtMillis"),
+            localJarPath = rawLocalJarPath,
+            localJarPaths = json.optJSONArray("localJarPaths")?.toStringList()
+                ?: rawLocalJarPath.trim().takeIf(String::isNotEmpty)?.let(::listOf).orEmpty(),
+            contentKind = contentKind,
+            contentPath = contentPath,
+            cardState = cardState,
+            statusText = json.optString("statusText"),
+            localPreviewImagePath = json.optString("localPreviewImagePath"),
+            dependencies = json.optJSONArray("dependencies").toWorkshopSummaries(),
+            pendingInstall = json.optJSONObject("pendingInstall")?.let { pending ->
+                pending.optJSONArray("localJarPaths").toStringList().takeIf { it.isNotEmpty() }?.let { paths ->
+                    WorkshopPendingInstall(paths, pending.optLong("updatedAtMillis"),
+                        pending.optJSONArray("dependencies").toWorkshopSummaries())
+                }
+            },
+        )
+    }
 }
 
 internal fun WorkshopInstalledModRecord.allLocalJarPaths(): List<String> {
     val paths = if (localJarPaths.isNotEmpty()) localJarPaths else listOf(localJarPath)
     return paths.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+}
+
+internal fun WorkshopInstalledModRecord.resolvedContentPath(): String {
+    return contentPath.trim().ifEmpty { allLocalJarPaths().firstOrNull().orEmpty() }
 }
 
 private fun List<WorkshopItemSummary>.toJsonArray(): JSONArray = JSONArray().also { array ->

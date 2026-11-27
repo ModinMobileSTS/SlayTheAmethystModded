@@ -297,8 +297,8 @@ class SteamEnvironmentSyncTest {
                 updatedAtMillis = 1_720_000_000_000L,
                 installedAtMillis = 1_720_000_000_000L,
                 localJarPath = steamTexPkg.content.absolutePath,
-                contentKind = WorkshopInstalledContentKind.TexturePack,
-                texturePackPath = steamTexPkg.content.absolutePath,
+                contentKind = WorkshopInstalledContentKind.ContentPackage,
+                contentPath = steamTexPkg.content.absolutePath,
             )
         )
 

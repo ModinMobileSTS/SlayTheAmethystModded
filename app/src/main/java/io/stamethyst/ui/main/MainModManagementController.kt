@@ -28,7 +28,6 @@ import io.stamethyst.backend.workshop.WorkshopModCardState
 import io.stamethyst.backend.workshop.WorkshopModStateResolver
 import io.stamethyst.backend.workshop.WorkshopResolvedModState
 import io.stamethyst.backend.workshop.WorkshopResolvedModStateKind
-import io.stamethyst.backend.workshop.TextureReplacerWorkshopInstaller
 import io.stamethyst.backend.workshop.allLocalJarPaths
 import io.stamethyst.backend.workshop.isActiveDownload
 import io.stamethyst.backend.workshop.shouldShowOnLauncherCards
@@ -222,9 +221,8 @@ internal class MainModManagementController(
         optionalModsSnapshot.clear()
         optionalModsSnapshot.addAll(
             (optionalMods + workshopCards).map { mod ->
-                val isTexturePack = mod.workshop?.state == WorkshopModState.TexturePackInstalled
-                val highlighted = mod.newlyImported && !isTexturePack && !isPendingOptionalModEnabled(mod)
-                mod.copy(enabled = if (isTexturePack) mod.enabled else false, newlyImported = highlighted)
+                val highlighted = mod.newlyImported && !isPendingOptionalModEnabled(mod)
+                mod.copy(enabled = false, newlyImported = highlighted)
             }
         )
         val folderOrganizableMods = optionalMods + workshopCards.filter { it.canUseFolderOrganization() }
@@ -605,9 +603,6 @@ internal class MainModManagementController(
         if (!persistPendingSelection(host)) {
             restorePendingSelection(previousSelection)
         }
-        if (targetMods.any { it.workshop?.isTexturePack == true }) {
-            refresh(host, storageAccessible = true)
-        }
         hostCallbacks.republish(host)
     }
 
@@ -631,9 +626,6 @@ internal class MainModManagementController(
         }
         if (!persistPendingSelection(host)) {
             restorePendingSelection(previousSelection)
-        }
-        if (targetMods.any { it.workshop?.isTexturePack == true }) {
-            refresh(host, storageAccessible = true)
         }
         hostCallbacks.republish(host)
     }
@@ -1204,11 +1196,7 @@ internal class MainModManagementController(
     }
 
     fun onToggleMod(host: Activity, mod: ModItemUi, enabled: Boolean) {
-        if (mod.workshop?.state == WorkshopModState.TexturePackInstalled) {
-            toggleTexturePack(host, mod, enabled)
-            return
-        }
-        if (!hostCallbacks.canEditMainScreenState() || mod.required) {
+        if (!hostCallbacks.canEditMainScreenState() || mod.required || !mod.installed) {
             return
         }
         val previousSelection = snapshotPendingSelection()
@@ -1281,33 +1269,6 @@ internal class MainModManagementController(
         update(requiredModsSnapshot)
         update(optionalModsSnapshot)
         markOptionalModsWithPendingSelectionDirty()
-    }
-
-    private fun toggleTexturePack(host: Activity, mod: ModItemUi, enabled: Boolean) {
-        if (!hostCallbacks.canEditMainScreenState()) return
-        val workshop = mod.workshop ?: return
-        val previousSelection = snapshotPendingSelection()
-        try {
-            val enableResult = if (enabled) {
-                enableModWithDependencies(host, mod, resolveOptionalModsWithPendingSelection())
-            } else null
-            TextureReplacerWorkshopInstaller.setPackEnabled(host, workshop.publishedFileId, enabled)
-            if (persistPendingSelection(host)) {
-                enableResult?.let { emitAutoEnabledNotices(host, it, mod) }
-            } else {
-                restorePendingSelection(previousSelection)
-            }
-            refresh(host, storageAccessible = true)
-        } catch (error: Throwable) {
-            restorePendingSelection(previousSelection)
-            emitSnackbar(
-                host.getString(
-                    R.string.main_mod_toggle_failed,
-                    error.message ?: host.getString(R.string.feedback_unknown_error)
-                )
-            )
-        }
-        hostCallbacks.republish(host)
     }
 
     fun setModsSelected(host: Activity, mods: List<ModItemUi>, selected: Boolean) {
@@ -1470,16 +1431,7 @@ internal class MainModManagementController(
     private fun batchEnableMods(host: Activity, targetMods: List<ModItemUi>): DependencyEnableResult {
         val changes = DependencyEnableChanges()
         targetMods.forEach { mod ->
-            if (mod.required || isPendingOptionalModEnabled(mod)) {
-                return@forEach
-            }
-            if (mod.workshop?.state == WorkshopModState.TexturePackInstalled) {
-                val workshop = mod.workshop
-                setPendingOptionalModEnabled(host, mod, true)
-                TextureReplacerWorkshopInstaller.setPackEnabled(host, workshop.publishedFileId, true)
-                return@forEach
-            }
-            if (!mod.installed) {
+            if (mod.required || !mod.installed || isPendingOptionalModEnabled(mod)) {
                 return@forEach
             }
             enableModWithDependencies(
@@ -1496,13 +1448,7 @@ internal class MainModManagementController(
         val autoDisabledAssociations = LinkedHashSet<String>()
         val blocked = LinkedHashMap<String, List<String>>()
         targetMods.forEach { mod ->
-            if (!isPendingOptionalModEnabled(mod)) {
-                return@forEach
-            }
-            if (mod.workshop?.state == WorkshopModState.TexturePackInstalled) {
-                val workshop = mod.workshop
-                setPendingOptionalModEnabled(host, mod, false)
-                TextureReplacerWorkshopInstaller.setPackEnabled(host, workshop.publishedFileId, false)
+            if (!mod.installed || !isPendingOptionalModEnabled(mod)) {
                 return@forEach
             }
             val result = disableModWithAssociations(
@@ -2294,18 +2240,10 @@ internal class MainModManagementController(
             version = versionText,
             fileSizeBytes = fileSizeBytes,
             description = description,
-            dependencies = if (contentKind == io.stamethyst.backend.workshop.WorkshopInstalledContentKind.TexturePack) {
-                listOf(ModManager.MOD_ID_TEXTURE_REPLACER)
-            } else {
-                emptyList()
-            },
+            dependencies = emptyList(),
             required = false,
             installed = false,
-            enabled = if (contentKind == io.stamethyst.backend.workshop.WorkshopInstalledContentKind.TexturePack) {
-                TextureReplacerWorkshopInstaller.isPackEnabled(host, publishedFileId)
-            } else {
-                false
-            },
+            enabled = false,
             explicitPriority = null,
             effectivePriority = null,
             newlyImported = isNewlyImportedWorkshopRecord(this, absoluteJarPath),
@@ -2357,8 +2295,12 @@ internal class MainModManagementController(
         return when (record.cardState) {
             WorkshopModCardState.ImportedPatched -> absoluteJarPaths.any { path -> !File(path).isFile }
             WorkshopModCardState.ImportedUnpatched -> absoluteJarPaths.any { path -> !File(path).isFile }
-            WorkshopModCardState.NonStandardDownloaded -> absoluteJarPaths.any { path -> !File(path).exists() }
-            WorkshopModCardState.TexturePackInstalled -> absoluteJarPaths.any { path -> !File(path).isDirectory }
+            WorkshopModCardState.ContentPackageInstalled -> absoluteJarPaths.any { path -> !File(path).isDirectory }
+            WorkshopModCardState.UpdateAvailable -> if (record.contentKind == io.stamethyst.backend.workshop.WorkshopInstalledContentKind.ContentPackage) {
+                absoluteJarPaths.any { path -> !File(path).isDirectory }
+            } else {
+                absoluteJarPaths.any { path -> !File(path).exists() }
+            }
             WorkshopModCardState.FileMissing -> true
             else -> false
         }
@@ -2374,14 +2316,20 @@ internal class MainModManagementController(
         WorkshopResolvedModStateKind.Cancelling -> WorkshopModState.Cancelling
         WorkshopResolvedModStateKind.DownloadPaused -> WorkshopModState.DownloadPaused
         WorkshopResolvedModStateKind.DownloadFailed -> WorkshopModState.DownloadFailed
-        WorkshopResolvedModStateKind.NonStandardDownloaded -> WorkshopModState.NonStandardDownloaded
-        WorkshopResolvedModStateKind.TexturePackInstalled -> WorkshopModState.TexturePackInstalled
+        WorkshopResolvedModStateKind.ContentPackageInstalled -> WorkshopModState.ContentPackageInstalled
         WorkshopResolvedModStateKind.UpdateAvailable -> WorkshopModState.UpdateAvailable
         WorkshopResolvedModStateKind.FileMissing -> WorkshopModState.FileMissing
     }
 
-    private fun resolveWorkshopJarPaths(host: Activity, record: WorkshopInstalledModRecord): List<String> =
-        record.allLocalJarPaths()
+    private fun resolveWorkshopJarPaths(host: Activity, record: WorkshopInstalledModRecord): List<String> {
+        val rawPaths = if (record.contentKind == io.stamethyst.backend.workshop.WorkshopInstalledContentKind.ContentPackage &&
+            record.contentPath.isNotBlank()
+        ) {
+            listOf(record.contentPath)
+        } else {
+            record.allLocalJarPaths()
+        }
+        return rawPaths
             .map { path ->
                 val file = File(path)
                 if (file.isAbsolute) path else RuntimePaths.workshopItemDirs(host, record.appId, record.publishedFileId)
@@ -2391,6 +2339,7 @@ internal class MainModManagementController(
                     ?: File(RuntimePaths.workshopItemDir(host, record.appId, record.publishedFileId), path).absolutePath
             }
             .distinct()
+    }
 
     private fun resolveWorkshopPreviewImagePath(host: Activity, record: WorkshopInstalledModRecord): String {
         val path = record.localPreviewImagePath.trim()
@@ -2413,8 +2362,8 @@ internal class MainModManagementController(
             WorkshopModState.DownloadPaused,
             WorkshopModState.DownloadFailed,
             WorkshopModState.ImportedUnpatched,
-            WorkshopModState.NonStandardDownloaded,
-            WorkshopModState.TexturePackInstalled,
+            WorkshopModState.ContentPackageInstalled,
+            WorkshopModState.UpdateAvailable,
             WorkshopModState.FileMissing -> true
             else -> false
         }
@@ -2442,11 +2391,19 @@ internal class MainModManagementController(
             if (directory.exists()) deletedDirectory = directory.deleteRecursively() || deletedDirectory
         }
         val record = WorkshopMetadataStore(host).findByPublishedFileId(workshop.appId, workshop.publishedFileId)
-        val localPaths = record?.allLocalJarPaths().orEmpty().ifEmpty { listOf(workshop.localJarPath) }
-        localPaths.forEach { path -> deleteWorkshopTexturePackIfNeeded(path) }
-        if (record?.contentKind == io.stamethyst.backend.workshop.WorkshopInstalledContentKind.TexturePack) {
-            TextureReplacerWorkshopInstaller.removePack(host, workshop.publishedFileId)
+        val localPaths = (record?.allLocalJarPaths().orEmpty() + listOfNotNull(record?.contentPath) + workshop.localJarPath)
+            .filter { it.isNotBlank() }
+            .distinct()
+        localPaths.forEach { path ->
+            if (deleteWorkshopTexturePackIfNeeded(path)) deletedDirectory = true
+        }
+        if (record?.contentKind == io.stamethyst.backend.workshop.WorkshopInstalledContentKind.ContentPackage) {
+            val contentDir = record.contentPath.takeIf(String::isNotBlank)?.let(::File)
+            val existedBefore = contentDir?.exists() == true
             io.stamethyst.backend.mods.InstalledModPackages.deleteWorkshop(host, workshop.appId, workshop.publishedFileId)
+            if (existedBefore && contentDir?.exists() == false) {
+                deletedDirectory = true
+            }
         }
         WorkshopDownloadTaskStore(host).removeAndMarkDeleted(workshop.publishedFileId)
         WorkshopMetadataStore(host).remove(workshop.appId, workshop.publishedFileId)
@@ -2457,11 +2414,9 @@ internal class MainModManagementController(
         return RuntimePaths.workshopItemDir(host, workshop.appId, workshop.publishedFileId)
     }
 
-    private fun deleteWorkshopTexturePackIfNeeded(path: String) {
+    private fun deleteWorkshopTexturePackIfNeeded(path: String): Boolean {
         val directory = File(path)
-        if (directory.isDirectory && directory.parentFile?.name == "texPacks") {
-            directory.deleteRecursively()
-        }
+        return directory.isDirectory && directory.parentFile?.name == "texPacks" && directory.deleteRecursively()
     }
 
     private fun normalizeModId(modId: String?): String {
@@ -2485,11 +2440,7 @@ internal class MainModManagementController(
         }
         optionalModsWithPendingSelectionCache = optionalModsSnapshot.map { mod ->
             mod.copy(
-                enabled = if (mod.workshop?.state == WorkshopModState.TexturePackInstalled) {
-                    mod.enabled
-                } else {
-                    isPendingOptionalModEnabled(mod)
-                },
+                enabled = isPendingOptionalModEnabled(mod),
                 newlyImported = NewlyImportedModHighlightStore.contains(mod.storagePath),
                 favorite = isFavoriteMod(mod)
             )

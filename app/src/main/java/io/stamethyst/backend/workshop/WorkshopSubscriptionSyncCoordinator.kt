@@ -162,7 +162,7 @@ internal class WorkshopSubscriptionQueue(
         }
         val record = installedRecord(item.publishedFileId)?.let {
             it.copy(localJarPath = resolve(it.localJarPath), localJarPaths = it.localJarPaths.map(::resolve),
-                texturePackPath = resolve(it.texturePackPath))
+                contentPath = resolve(it.contentPath))
         }
         // Direct downloads and root manifest jars are final files in the item directory. Do not
         // recurse into caches/chunks or infer completeness from metadata, .part or .tmp files.

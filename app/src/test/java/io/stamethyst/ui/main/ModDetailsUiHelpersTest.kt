@@ -25,11 +25,11 @@ class ModDetailsUiHelpersTest {
         WorkshopModState.entries.forEach { state ->
             val item = mod.copy(workshop = WorkshopModUi(646570u, 1uL, state))
             assertEquals(state.name,
-                state in setOf(WorkshopModState.ImportedPatched, WorkshopModState.UpdateAvailable, WorkshopModState.TexturePackInstalled),
+                state in setOf(WorkshopModState.ImportedPatched, WorkshopModState.UpdateAvailable),
                 item.showsEnableControl())
         }
-        assertTrue(mod.copy(installed = false,
-            workshop = WorkshopModUi(646570u, 1uL, WorkshopModState.TexturePackInstalled)).showsEnableControl())
+        assertFalse(mod.copy(installed = false,
+            workshop = WorkshopModUi(646570u, 1uL, WorkshopModState.ContentPackageInstalled)).showsEnableControl())
     }
 
     @Test fun pendingInstallationReplacesRatherThanAccompaniesTheEnableControl() {
@@ -55,16 +55,14 @@ class ModDetailsUiHelpersTest {
     }
 
     @Test fun successfulInstallSummariesAreHidden() {
-        listOf(WorkshopModState.ImportedPatched, WorkshopModState.TexturePackInstalled).forEach { state ->
-            assertNull(mod.copy(workshop = WorkshopModUi(646570u, 1uL, state,
-                statusText = "已安装 Test")).detailsStatusText())
-        }
+        assertNull(mod.copy(workshop = WorkshopModUi(646570u, 1uL, WorkshopModState.ImportedPatched,
+            statusText = "已安装 Test")).detailsStatusText())
         assertNull(mod.detailsStatusText())
     }
 
     @Test fun actionableWorkshopStatusIsPreserved() {
         listOf(WorkshopModState.DownloadFailed, WorkshopModState.FileMissing,
-            WorkshopModState.NonStandardDownloaded, WorkshopModState.ImportedUnpatched).forEach { state ->
+            WorkshopModState.ContentPackageInstalled, WorkshopModState.ImportedUnpatched).forEach { state ->
             assertEquals("Action required", mod.copy(workshop = WorkshopModUi(646570u, 1uL, state,
                 statusText = " Action required ")).detailsStatusText())
         }

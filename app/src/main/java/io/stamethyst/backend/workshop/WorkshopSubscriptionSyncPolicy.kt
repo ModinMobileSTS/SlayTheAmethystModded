@@ -14,11 +14,11 @@ internal object WorkshopSubscriptionSyncPolicy {
     fun hasLocalContent(record: WorkshopInstalledModRecord?): Boolean {
         if (record == null) return false
         return when (record.contentKind) {
-            WorkshopInstalledContentKind.JarMod,
-            WorkshopInstalledContentKind.NonStandard -> record.allLocalJarPaths().any { File(it).isFile }
-            WorkshopInstalledContentKind.TexturePack -> {
-                if (record.texturePackPath.isBlank()) return false
-                val directory = File(record.texturePackPath)
+            WorkshopInstalledContentKind.JarMod -> record.allLocalJarPaths().any { File(it).isFile }
+            WorkshopInstalledContentKind.ContentPackage -> {
+                val path = record.contentPath.trim()
+                if (path.isEmpty()) return false
+                val directory = File(path)
                 directory.isDirectory && directory.walkTopDown().any { it.isFile }
             }
         }

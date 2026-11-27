@@ -102,7 +102,7 @@ class WorkshopSubscriptionQueueTest {
         val texture = Fixture()
         val pack = File(texture.itemDir, "texture").apply { mkdirs() }
         File(pack, "image.png").writeText("texture")
-        texture.metadata = texture.record("").copy(contentKind = WorkshopInstalledContentKind.TexturePack, texturePackPath = pack.absolutePath)
+        texture.metadata = texture.record("").copy(contentKind = WorkshopInstalledContentKind.ContentPackage, contentPath = pack.absolutePath)
         assertEquals(WorkshopSubscriptionEnqueueResult.Skipped, texture.queue.enqueue(texture.item))
         val incomplete = Fixture()
         listOf("mod.jar.part", "mod.tmp", "metadata.json", "cache/data.bin").forEach { path ->

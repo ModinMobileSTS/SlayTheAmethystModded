@@ -36,26 +36,54 @@ class WorkshopMetadataCodecTest {
     }
 
     @Test
-    fun roundTripsTexturePackWorkshopRecord() {
+    fun roundTripsContentPackageWorkshopRecord() {
         val record = WorkshopInstalledModRecord(
             appId = 646570u,
             publishedFileId = 3506704233u,
-            title = "Texture pack",
-            description = "Resource replacement pack",
+            title = "Workshop content pack",
+            description = "Non-JAR workshop content",
             previewUrl = "",
             versionText = "1710000000000",
             updatedAtMillis = 1_710_000_000_000L,
             installedAtMillis = 1_710_000_100_000L,
-            localJarPath = "/data/user/0/io.stamethyst/files/sts/texPacks/3506704233",
-            contentKind = WorkshopInstalledContentKind.TexturePack,
-            texturePackPath = "/data/user/0/io.stamethyst/files/sts/texPacks/3506704233",
-            cardState = WorkshopModCardState.TexturePackInstalled,
-            statusText = "Texture Replacer resource pack installed",
+            localJarPath = "/data/user/0/io.stamethyst/files/sts/steamapps/workshop/content/646570/3506704233",
+            contentKind = WorkshopInstalledContentKind.ContentPackage,
+            contentPath = "/data/user/0/io.stamethyst/files/sts/steamapps/workshop/content/646570/3506704233",
+            cardState = WorkshopModCardState.ContentPackageInstalled,
+            statusText = "Workshop content installed",
         )
 
         val decoded = WorkshopMetadataCodec.fromJson(WorkshopMetadataCodec.toJson(record))
 
         assertEquals(record, decoded)
+    }
+
+    @Test
+    fun decodesLegacyTexturePackAndNonStandardRecordsIntoContentPackage() {
+        val legacyTexturePackJson = org.json.JSONObject()
+            .put("appId", 646570L)
+            .put("publishedFileId", "3506704233")
+            .put("title", "Legacy Texture Pack")
+            .put("localJarPath", "/sts/texPacks/3506704233")
+            .put("contentKind", "TexturePack")
+            .put("texturePackPath", "/sts/texPacks/3506704233")
+            .put("cardState", "TexturePackInstalled")
+        val decodedTexturePack = WorkshopMetadataCodec.fromJson(legacyTexturePackJson)
+        assertEquals(WorkshopInstalledContentKind.ContentPackage, decodedTexturePack.contentKind)
+        assertEquals("/sts/texPacks/3506704233", decodedTexturePack.contentPath)
+        assertEquals(WorkshopModCardState.ContentPackageInstalled, decodedTexturePack.cardState)
+
+        val legacyNonStandardJson = org.json.JSONObject()
+            .put("appId", 646570L)
+            .put("publishedFileId", "123456")
+            .put("title", "Legacy NonStandard")
+            .put("localJarPath", "/workshop/646570/123456")
+            .put("contentKind", "NonStandard")
+            .put("cardState", "NonStandardDownloaded")
+        val decodedNonStandard = WorkshopMetadataCodec.fromJson(legacyNonStandardJson)
+        assertEquals(WorkshopInstalledContentKind.ContentPackage, decodedNonStandard.contentKind)
+        assertEquals("/workshop/646570/123456", decodedNonStandard.contentPath)
+        assertEquals(WorkshopModCardState.ContentPackageInstalled, decodedNonStandard.cardState)
     }
 
     @Test

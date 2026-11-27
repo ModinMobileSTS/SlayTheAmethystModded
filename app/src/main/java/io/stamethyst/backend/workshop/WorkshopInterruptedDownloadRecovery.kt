@@ -117,8 +117,7 @@ internal object WorkshopInterruptedDownloadRecovery {
                 taskStore.markCompleted(task.publishedFileId, record.statusText.ifBlank { RECOVERED_INSTALLED_VERSION_MESSAGE })
                 return true
             }
-            WorkshopModCardState.NonStandardDownloaded,
-            WorkshopModCardState.TexturePackInstalled,
+            WorkshopModCardState.ContentPackageInstalled,
             WorkshopModCardState.FileMissing -> return false
         }
     }

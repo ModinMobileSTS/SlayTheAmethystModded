@@ -62,7 +62,6 @@ data class WorkshopModUi(
     val appId: UInt,
     val publishedFileId: ULong,
     val state: WorkshopModState,
-    val isTexturePack: Boolean = false,
     val statusText: String = "",
     val localJarPath: String = "",
     val localPreviewImagePath: String = "",
@@ -85,8 +84,7 @@ enum class WorkshopModState {
     Cancelling,
     DownloadPaused,
     DownloadFailed,
-    NonStandardDownloaded,
-    TexturePackInstalled,
+    ContentPackageInstalled,
     UpdateAvailable,
     FileMissing
 }

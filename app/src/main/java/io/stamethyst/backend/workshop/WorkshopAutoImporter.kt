@@ -125,7 +125,7 @@ internal object WorkshopAutoImporter {
             }
             log(logFile, "自动导入成功：items=${importedItems.joinToString { "${it.modName}:${it.storagePath}" }}")
             WorkshopPackageInstall.retirePreviousJarVersion(context, previous, importedItems.map { it.storagePath })
-            if (previous?.texturePackPath?.isNotBlank() == true) {
+            if (previous?.contentPath?.isNotBlank() == true) {
                 InstalledModPackages.deleteWorkshop(context, details.summary.appId, details.summary.publishedFileId)
                 RuntimePaths.texturePackDir(context, details.summary.publishedFileId).deleteRecursively()
             }

@@ -289,8 +289,8 @@ class WorkshopAutoImporterTest {
     }
 
     @Test
-    fun texturePackInstallsUpdatesAndDeletesUnderSteamWorkshopLayout() {
-        val roots = TestRoots.create("workshop-steam-layout-texture-pack")
+    fun contentPackageInstallsUpdatesAndDeletesUnderSteamWorkshopLayoutWithoutSpecialCasing() {
+        val roots = TestRoots.create("workshop-steam-layout-content-package")
         val context = roots.context
         val appId = 646570u
         val itemId = 778899uL
@@ -311,21 +311,50 @@ class WorkshopAutoImporterTest {
             writeText("png-v1")
         }
 
-        val installedDir = WorkshopPackageInstall.installTexturePack(context, details, source)
+        val installedDir = WorkshopPackageInstall.installContentPackage(context, details, source)
         val expectedDir = File(RuntimePaths.steamWorkshopContentDir(context), "$appId/$itemId")
         assertEquals(expectedDir, installedDir)
         assertEquals("png-v1", File(expectedDir, "images/card.png").readText())
         assertFalse(File(expectedDir, "package.json").exists())
-        assertNotNull(io.stamethyst.backend.mods.InstalledModPackages.steamLayout(context, appId, itemId))
+        val installedPkg = io.stamethyst.backend.mods.InstalledModPackages.steamLayout(context, appId, itemId)
+        assertNotNull(installedPkg)
+        assertEquals(listOf("Texture Pack"), installedPkg?.workshop?.tags)
+        assertFalse(File(RuntimePaths.modTheSpireConfigDir(context), "texturereplacer/pack_order.json").exists())
 
-        // Update replaces in-place and finishTexturePackUpdate preserves the new Steam content tree.
+        // Untagged arbitrary non-JAR content packages also install verbatim without fabricating tags.
+        val genericId = 889900uL
+        val genericDetails = WorkshopItemDetails(
+            summary = WorkshopItemSummary(
+                publishedFileId = genericId,
+                appId = appId,
+                title = "Generic Data Pack",
+                previewUrl = "",
+                description = "Custom non-JAR assets",
+                updatedAtMillis = 1_500_000L,
+            ),
+            jsonMetadata = """{"response":{"publishedfiledetails":[{"publishedfileid":"$genericId","tags":[]}]}}""",
+        )
+        val genericSource = RuntimePaths.workshopItemDir(context, appId, genericId).apply { mkdirs() }
+        File(genericSource, "data/config.json").apply {
+            parentFile!!.mkdirs()
+            writeText("{}")
+        }
+        val genericDir = WorkshopPackageInstall.installContentPackage(context, genericDetails, genericSource)
+        assertEquals(File(RuntimePaths.steamWorkshopContentDir(context), "$appId/$genericId"), genericDir)
+        assertEquals("{}", File(genericDir, "data/config.json").readText())
+        assertEquals(
+            emptyList<String>(),
+            io.stamethyst.backend.mods.InstalledModPackages.steamLayout(context, appId, genericId)?.workshop?.tags,
+        )
+
+        // Update replaces in-place and finishContentPackageUpdate preserves the new Steam content tree.
         File(source, "images/card.png").writeText("png-v2")
-        val updatedDir = WorkshopPackageInstall.installTexturePack(
+        val updatedDir = WorkshopPackageInstall.installContentPackage(
             context,
             details.copy(summary = details.summary.copy(updatedAtMillis = 2_000_000L)),
             source,
         )
-        WorkshopPackageInstall.finishTexturePackUpdate(context, details, updatedDir)
+        WorkshopPackageInstall.finishContentPackageUpdate(context, details, updatedDir)
         assertEquals(expectedDir, updatedDir)
         assertEquals("png-v2", File(expectedDir, "images/card.png").readText())
 

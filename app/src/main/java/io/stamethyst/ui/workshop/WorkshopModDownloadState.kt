@@ -80,8 +80,7 @@ private fun WorkshopResolvedModStateKind.toWorkshopModDownloadState(): WorkshopM
     WorkshopResolvedModStateKind.NotDownloaded -> WorkshopModDownloadState.NotDownloaded
     WorkshopResolvedModStateKind.ImportedUnpatched,
     WorkshopResolvedModStateKind.ImportedPatched,
-    WorkshopResolvedModStateKind.NonStandardDownloaded,
-    WorkshopResolvedModStateKind.TexturePackInstalled -> WorkshopModDownloadState.Downloaded
+    WorkshopResolvedModStateKind.ContentPackageInstalled -> WorkshopModDownloadState.Downloaded
     WorkshopResolvedModStateKind.UpdatePendingInstall -> WorkshopModDownloadState.UpdatePendingInstall
     WorkshopResolvedModStateKind.Queued -> WorkshopModDownloadState.Queued
     WorkshopResolvedModStateKind.Downloading -> WorkshopModDownloadState.Downloading

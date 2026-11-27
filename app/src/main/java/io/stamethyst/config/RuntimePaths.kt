@@ -232,10 +232,6 @@ object RuntimePaths {
     fun modTheSpireConfigDir(context: Context): File = File(stsHome(context), ".config/ModTheSpire")
 
     @JvmStatic
-    fun textureReplacerPackOrderFile(context: Context): File =
-        File(modTheSpireConfigDir(context), "texturereplacer/pack_order.json")
-
-    @JvmStatic
     fun optionalModsLibraryDir(context: Context): File = File(stsRoot(context), "mods_library")
 
     @JvmStatic

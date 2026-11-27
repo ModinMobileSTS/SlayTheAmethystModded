@@ -5,6 +5,7 @@ import io.stamethyst.model.ModItemUi
 import io.stamethyst.model.WorkshopModState
 import io.stamethyst.model.WorkshopModUi
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -269,39 +270,44 @@ class ModFolderUiHelpersTest {
     }
 
     @Test
-    fun canUseFolderOrganization_returnsTrueForInstalledTexturePackWorkshopCard() {
-        val texturePack = createMod(
+    fun canUseFolderOrganization_returnsTrueForInstalledContentPackageWorkshopCard() {
+        val contentPackage = createMod(
             storagePath = "workshop:646570:4321",
             modId = "workshop:4321",
             manifestModId = "workshop:4321",
             installed = false,
-            enabled = true,
+            enabled = false,
             workshop = WorkshopModUi(
                 appId = 646570U,
                 publishedFileId = 4321UL,
-                state = WorkshopModState.TexturePackInstalled
+                state = WorkshopModState.ContentPackageInstalled
             )
         )
 
-        assertTrue(texturePack.canUseFolderOrganization())
+        assertTrue(contentPackage.canUseFolderOrganization())
+        assertTrue(
+            contentPackage.copy(
+                workshop = contentPackage.workshop?.copy(state = WorkshopModState.UpdateAvailable)
+            ).canUseFolderOrganization()
+        )
     }
 
     @Test
-    fun canUseFolderSelection_includesInstalledTexturePackWorkshopCard() {
-        val texturePack = createMod(
+    fun canUseFolderSelection_excludesNonJarContentPackageWorkshopCard() {
+        val contentPackage = createMod(
             storagePath = "workshop:646570:4321",
             modId = "workshop:4321",
             manifestModId = "workshop:4321",
             installed = false,
-            enabled = true,
+            enabled = false,
             workshop = WorkshopModUi(
                 appId = 646570U,
                 publishedFileId = 4321UL,
-                state = WorkshopModState.TexturePackInstalled
+                state = WorkshopModState.ContentPackageInstalled
             )
         )
 
-        assertTrue(texturePack.canUseFolderSelection())
+        assertFalse(contentPackage.canUseFolderSelection())
     }
 
     private fun createMod(

@@ -518,8 +518,7 @@ class ModLaunchProfileLoadingDiagnosisTest {
         val states = listOf(
             WorkshopModCardState.ImportedPatched,
             WorkshopModCardState.ImportedUnpatched,
-            WorkshopModCardState.NonStandardDownloaded,
-            WorkshopModCardState.TexturePackInstalled,
+            WorkshopModCardState.ContentPackageInstalled,
             WorkshopModCardState.UpdateAvailable,
         )
         val store = WorkshopMetadataStore(host)
@@ -527,7 +526,7 @@ class ModLaunchProfileLoadingDiagnosisTest {
             val path = "content"
             val file = File(RuntimePaths.workshopItemDir(host, 646570u, (i + 1).toULong()), path)
             file.parentFile!!.mkdirs()
-            if (state == WorkshopModCardState.TexturePackInstalled) file.mkdirs() else file.writeText("installed")
+            if (state == WorkshopModCardState.ContentPackageInstalled) file.mkdirs() else file.writeText("installed")
             WorkshopInstalledModRecord(
                 appId = 646570u,
                 publishedFileId = (i + 1).toULong(),
