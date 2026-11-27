@@ -1970,12 +1970,18 @@ internal class MainModManagementController(
     ): List<ModItemUi> {
         val aliases = ModAliasStore.loadAliases(host)
         val importedPatchInfoByPath = ImportedModPatchRegistry.readAll(host)
-        val workshopRecordsByInstalledPath = workshopRecords
-            .flatMap { record ->
+        val normalizePath = RuntimePaths.legacyStsPathNormalizer(host)
+        val workshopRecordsByInstalledPath = buildMap<String, WorkshopInstalledModRecord> {
+            workshopRecords.forEach { record ->
                 workshopPaths.getOrPut(record) { resolveWorkshopJarPaths(host, record) }
-                    .map { absoluteJarPath -> absoluteJarPath to record }
+                    .forEach { absoluteJarPath ->
+                        put(absoluteJarPath, record)
+                        normalizeWorkshopMatchPath(absoluteJarPath, normalizePath)?.let { normalized ->
+                            put(normalized, record)
+                        }
+                    }
             }
-            .toMap()
+        }
         val installedMods = ModManager.listInstalledMods(host)
         val agentPatchesByParent = AgentPatchModManager.listPackagedForParents(host, installedMods.map { it.modId })
             .groupBy { it.parentModId }
@@ -1993,10 +1999,11 @@ internal class MainModManagementController(
                 }
             }
         val importPatchStates = loadImportPatchStates(host).associateBy { it.id }
-        val normalizePath = RuntimePaths.legacyStsPathNormalizer(host)
         return installedMods.asSequence()
             .map { mod ->
             val workshopRecord = workshopRecordsByInstalledPath[mod.jarFile.absolutePath]
+                ?: normalizeWorkshopMatchPath(mod.jarFile.absolutePath, normalizePath)
+                    ?.let(workshopRecordsByInstalledPath::get)
             val importPatchInfo = if (mod.required) {
                 null
             } else {
@@ -2114,7 +2121,13 @@ internal class MainModManagementController(
         workshopRecords: List<WorkshopInstalledModRecord>,
         downloadTasksByPublishedFileId: Map<ULong, WorkshopDownloadTaskRecord>,
     ): List<ModItemUi> {
-        val installedPaths = installedMods.map { it.storagePath }.toSet()
+        val normalizePath = RuntimePaths.legacyStsPathNormalizer(host)
+        val installedPaths = buildSet {
+            installedMods.forEach { mod ->
+                add(mod.storagePath)
+                normalizeWorkshopMatchPath(mod.storagePath, normalizePath)?.let(::add)
+            }
+        }
         val recordsByPublishedFileId = LinkedHashMap<ULong, WorkshopInstalledModRecord>()
         workshopRecords.forEach { record ->
             recordsByPublishedFileId[record.publishedFileId] = record
@@ -2127,11 +2140,15 @@ internal class MainModManagementController(
         return recordsByPublishedFileId.values
             .filter { record ->
                 val absoluteJarPaths = workshopPaths.getOrPut(record) { resolveWorkshopJarPaths(host, record) }
+                val matchesInstalled = absoluteJarPaths.any { path ->
+                    path in installedPaths ||
+                        normalizeWorkshopMatchPath(path, normalizePath)?.let(installedPaths::contains) == true
+                }
                 val activeTask = downloadTasksByPublishedFileId[record.publishedFileId]
-                val pendingAlreadyRepresented = record.pendingInstall != null && absoluteJarPaths.any(installedPaths::contains)
+                val pendingAlreadyRepresented = record.pendingInstall != null && matchesInstalled
                 !pendingAlreadyRepresented && (activeTask != null ||
                     absoluteJarPaths.isEmpty() ||
-                    absoluteJarPaths.none(installedPaths::contains))
+                    !matchesInstalled)
             }
             .map { record ->
                 record.toWorkshopModItem(
@@ -2918,4 +2935,13 @@ internal class MainModManagementController(
     ) {
         hostCallbacks.setBusy(busy, message, operation, progressPercent)
     }
+}
+
+internal fun normalizeWorkshopMatchPath(
+    rawPath: String,
+    normalizeLegacyPath: (String?) -> String?,
+): String? {
+    val cleaned = rawPath.trim().replace('\\', '/')
+    if (cleaned.isEmpty()) return null
+    return normalizeLegacyPath(cleaned)?.trim()?.replace('\\', '/') ?: cleaned
 }

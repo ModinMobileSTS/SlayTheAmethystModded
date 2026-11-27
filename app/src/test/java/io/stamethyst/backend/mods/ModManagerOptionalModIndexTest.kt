@@ -743,6 +743,66 @@ class ModManagerOptionalModIndexTest {
         assertFalse(ModManager.buildLaunchModSnapshot(context, false).launchModIds.contains(ModManager.MOD_ID_AMETHYST_FRAME_PROBE))
     }
 
+    @Test
+    fun renameOptionalModByStoragePath_rebindsWorkshopMetadataAssociation() {
+        val context = TestRoots.create("mod-manager-rename-rebinds-workshop").context
+        val library = RuntimePaths.optionalModsLibraryDir(context)
+        val originalJar = writeOptionalModJar(
+            file = File(library, "OriginalWorkshop.jar"),
+            modId = "workshoprenamemod",
+            name = "Workshop Rename Mod",
+            lastModified = 10_000L,
+        )
+        val store = io.stamethyst.backend.workshop.WorkshopMetadataStore(context)
+        store.upsert(
+            io.stamethyst.backend.workshop.WorkshopInstalledModRecord(
+                appId = 646570u,
+                publishedFileId = 777001uL,
+                title = "Workshop Rename Mod",
+                description = "desc",
+                previewUrl = "",
+                versionText = "100",
+                updatedAtMillis = 100L,
+                installedAtMillis = 100L,
+                localJarPath = originalJar.absolutePath,
+                localJarPaths = listOf(originalJar.absolutePath),
+                cardState = io.stamethyst.backend.workshop.WorkshopModCardState.ImportedPatched,
+            )
+        )
+
+        val renamedJar = ModManager.renameOptionalModByStoragePath(
+            context = context,
+            storagePath = originalJar.absolutePath,
+            requestedFileName = "RenamedWorkshop.jar",
+        )
+
+        assertTrue(renamedJar.isFile)
+        assertFalse(originalJar.exists())
+        val updated = store.findByPublishedFileId(646570u, 777001uL)
+        assertEquals(renamedJar.absolutePath, updated?.localJarPath)
+        assertEquals(listOf(renamedJar.absolutePath), updated?.localJarPaths)
+    }
+
+    @Test
+    fun normalizeWorkshopMatchPath_matchesLegacyInternalAndBackslashPaths() {
+        val context = TestRoots.create("workshop-match-path-normalization").context
+        val normalize = RuntimePaths.legacyStsPathNormalizer(context)
+        val externalJar = File(RuntimePaths.optionalModsLibraryDir(context), "Sample.jar")
+        val legacyJar = File(RuntimePaths.legacyInternalStsRoot(context), "mods_library/Sample.jar")
+
+        assertEquals(
+            externalJar.absolutePath.replace('\\', '/'),
+            io.stamethyst.ui.main.normalizeWorkshopMatchPath(legacyJar.absolutePath, normalize),
+        )
+        assertEquals(
+            externalJar.absolutePath.replace('\\', '/'),
+            io.stamethyst.ui.main.normalizeWorkshopMatchPath(
+                legacyJar.absolutePath.replace('/', '\\'),
+                normalize,
+            ),
+        )
+    }
+
     private fun installRequiredLaunchMods(context: Context) {
         LauncherConfig.setRamSaverEnabled(context, LauncherConfig.DEFAULT_RAM_SAVER_ENABLED)
         writeOptionalModJar(

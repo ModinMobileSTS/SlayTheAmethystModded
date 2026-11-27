@@ -2,6 +2,7 @@ package io.stamethyst.backend.mods
 
 import android.content.Context
 import io.stamethyst.backend.resources.RuntimeResourceProvider
+import io.stamethyst.backend.workshop.WorkshopMetadataStore
 import io.stamethyst.config.LauncherConfig
 import io.stamethyst.config.RuntimePaths
 import io.stamethyst.config.SpecialKeyInputMode
@@ -553,6 +554,12 @@ object ModManager {
         }
 
         ModSelectionReplacementStore(context).record(sourceKey, targetKey)
+        runCatching {
+            WorkshopMetadataStore(context).rebindLocalJarPaths(
+                oldLocalJarPaths = listOf(sourceKey, source.absolutePath),
+                newLocalJarPath = targetKey,
+            )
+        }
         if (enabled.remove(sourceKey)) writeEnabledOptionalModKeys(context, enabled.apply { add(targetKey) })
         priorities.remove(sourceKey)?.let {
             priorities[targetKey] = it

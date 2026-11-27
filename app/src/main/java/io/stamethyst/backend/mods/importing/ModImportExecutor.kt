@@ -420,16 +420,18 @@ internal object ModImportExecutor {
                     item = item,
                     message = context.importString(R.string.mod_import_progress_replace_existing, item.source.displayName)
                 )
+                // Rebind Workshop ownership before deleting the old JAR so an interruption or
+                // concurrent scan between file removal and metadata update cannot orphan the mod.
+                WorkshopMetadataStore(context).rebindLocalJarPaths(
+                    oldLocalJarPaths = reuse.sourceStoragePaths,
+                    newLocalJarPath = targetPath,
+                )
                 ModManager.removeExistingOptionalModsForImport(
                     context = context,
                     normalizedModId = item.normalizedModId,
                     launchModId = finalLaunchModId,
                     excludedPath = target.absolutePath,
                     restrictToPaths = reuse.sourceStoragePaths.toSet(),
-                )
-                WorkshopMetadataStore(context).rebindLocalJarPaths(
-                    oldLocalJarPaths = reuse.sourceStoragePaths,
-                    newLocalJarPath = targetPath,
                 )
                 if (reuse.sourceStoragePaths.isNotEmpty()) {
                     val replacedPaths = reuse.sourceStoragePaths.toSet()
