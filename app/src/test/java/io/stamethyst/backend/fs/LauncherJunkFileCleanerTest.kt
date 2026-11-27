@@ -55,11 +55,9 @@ class LauncherJunkFileCleanerTest {
 
     @Test
     fun quickStartSourceTargetsAreDeduplicatedWithoutExternalStorage() {
-        val roots = TestRoots.create("launcher-junk-internal-")
+        val roots = TestRoots.create("launcher-junk-internal-", hasExternalFilesDir = false)
         try {
-            val internalContext = object : ContextWrapper(roots.context) {
-                override fun getExternalFilesDir(type: String?): File? = null
-            }
+            val internalContext = roots.context
             val sourceRoot = RuntimePaths.workshopQuickStartSteamRoot(internalContext)
             val source = writeFile(File(sourceRoot, "desktop-1.0.jar"), "source")
             val target = writeFile(RuntimePaths.importedStsJar(internalContext), "installed")
@@ -86,12 +84,16 @@ class LauncherJunkFileCleanerTest {
         val externalCacheDir: File,
     ) {
         companion object {
-            fun create(prefix: String): TestRoots {
+            fun create(prefix: String, hasExternalFilesDir: Boolean = true): TestRoots {
                 val rootDir = Files.createTempDirectory(prefix).toFile()
                 val filesDir = File(rootDir, "internal-files").apply { mkdirs() }
                 val cacheDir = File(rootDir, "cache").apply { mkdirs() }
                 val externalCacheDir = File(rootDir, "external-cache").apply { mkdirs() }
-                val externalFilesDir = File(rootDir, "external-files").apply { mkdirs() }
+                val externalFilesDir = if (hasExternalFilesDir) {
+                    File(rootDir, "external-files").apply { mkdirs() }
+                } else {
+                    null
+                }
                 return TestRoots(
                     rootDir = rootDir,
                     externalCacheDir = externalCacheDir,
@@ -102,7 +104,7 @@ class LauncherJunkFileCleanerTest {
 
                         override fun getExternalCacheDir(): File = externalCacheDir
 
-                        override fun getExternalFilesDir(type: String?): File = externalFilesDir
+                        override fun getExternalFilesDir(type: String?): File? = externalFilesDir
 
                         override fun getPackageName(): String = "io.stamethyst.test"
                     }
