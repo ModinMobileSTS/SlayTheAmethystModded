@@ -30,7 +30,7 @@ public class MtsWorkshopCatalogTest {
             MtsWorkshopCatalog.install(MtsWorkshopCatalogTest.class);
             assertEquals(1, WORKSHOP_INFOS.size());
             WorkshopInfo info = WORKSHOP_INFOS.get(0);
-            assertEquals("3767969537", info.id);
+            assertEquals("e096a701", info.id);
             assertEquals("芙莉莲 | 测试", info.title);
             assertEquals(assets.getAbsolutePath(), info.path);
             assertEquals("123", info.updated);
@@ -63,7 +63,7 @@ public class MtsWorkshopCatalogTest {
             MtsWorkshopCatalog.install(MtsWorkshopCatalogTest.class);
             assertEquals(1, WORKSHOP_INFOS.size());
             WorkshopInfo info = WORKSHOP_INFOS.get(0);
-            assertEquals("1001", info.id);
+            assertEquals("3e9", info.id);
             assertEquals("Character Mod", info.title);
             assertEquals(modDir.getAbsolutePath(), info.path);
             assertEquals("1700000000", info.updated);
@@ -73,6 +73,13 @@ public class MtsWorkshopCatalogTest {
             System.clearProperty("amethyst.steam.workshop_catalog");
             WORKSHOP_INFOS = null;
         }
+    }
+
+    @Test public void formatWorkshopInfoIdMatchesDesktopSteamHexFormat() {
+        assertEquals("a9b22425", MtsWorkshopCatalog.formatWorkshopInfoId("2847024165"));
+        assertEquals("e096a701", MtsWorkshopCatalog.formatWorkshopInfoId("3767969537"));
+        assertEquals("already_hex", MtsWorkshopCatalog.formatWorkshopInfoId("already_hex"));
+        assertEquals("", MtsWorkshopCatalog.formatWorkshopInfoId("   "));
     }
 
     private static String encodeRow(String... fields) {

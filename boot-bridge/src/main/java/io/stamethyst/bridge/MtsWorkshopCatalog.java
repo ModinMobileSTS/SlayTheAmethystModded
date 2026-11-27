@@ -37,7 +37,7 @@ public final class MtsWorkshopCatalog {
                 try {
                     String[] row = line.split("\t", -1);
                     if (row.length != 5 && row.length != 6) continue;
-                    String id = decodeBase64(row[0]);
+                    String id = formatWorkshopInfoId(decodeBase64(row[0]));
                     String title = decodeBase64(row[1]);
                     String folder = decodeBase64(row[2]);
                     String updated = decodeBase64(row[3]);
@@ -78,6 +78,24 @@ public final class MtsWorkshopCatalog {
 
     private static String decodeBase64(String encoded) {
         return new String(Base64.getDecoder().decode(encoded), StandardCharsets.UTF_8);
+    }
+
+    // Desktop ModTheSpire prints SteamPublishedFileID.toString(), which formats the 64-bit
+    // handle as lowercase hex (Long.toHexString). Mods such as Texture Replacer match
+    // WorkshopInfo.getID() against hex workshop IDs.
+    static String formatWorkshopInfoId(String rawId) {
+        if (rawId == null) {
+            return "";
+        }
+        String trimmed = rawId.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        try {
+            return Long.toHexString(Long.parseUnsignedLong(trimmed));
+        } catch (NumberFormatException ignored) {
+            return trimmed;
+        }
     }
 
     // Matches ModTheSpire Loader.main filtering out items tagged "tool" or "tools".
