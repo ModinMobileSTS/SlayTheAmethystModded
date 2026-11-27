@@ -24,7 +24,7 @@ class ResourcePackStoreTest {
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
 
-            ResourcePackStore.installArchive(context, archive, null, "test")
+            installTestArchive(context, archive, "test")
 
             val inspection = ResourcePackStore.inspect(context)
             assertTrue(inspection.ready)
@@ -39,10 +39,10 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "first")
+            installTestArchive(context, archive, "first")
             val originalId = ResourcePackStore.activePackId(context)
 
-            ResourcePackStore.installArchive(context, archive, null, "second")
+            installTestArchive(context, archive, "second")
 
             assertTrue(ResourcePackStore.inspect(context).ready)
             assertEquals(originalId, ResourcePackStore.activePackId(context))
@@ -55,7 +55,7 @@ class ResourcePackStoreTest {
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
 
-            ResourcePackStore.installArchive(context, archive, null, "test")
+            installTestArchive(context, archive, "test")
 
             assertTrue(ResourcePackStore.isQuickStartReady(context))
         }
@@ -66,7 +66,7 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "test")
+            installTestArchive(context, archive, "test")
             val generation = ResourcePackStore.activeGenerationDir(context)
                 ?: error("active generation was not installed")
             File(generation, "assets/${ResourcePackContract.requiredAssetFiles.first()}").delete()
@@ -80,7 +80,7 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "test")
+            installTestArchive(context, archive, "test")
 
             ExternalResourcePackService.installNativeLibraries(context)
             val nativeDir = RuntimePaths.externalNativeLibDir(context)
@@ -108,7 +108,7 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "test")
+            installTestArchive(context, archive, "test")
 
             val generation = ResourcePackStore.activeGenerationDir(context)
                 ?: error("active generation was not installed")
@@ -127,7 +127,7 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "test")
+            installTestArchive(context, archive, "test")
 
             val generation = ResourcePackStore.activeGenerationDir(context)
                 ?: error("active generation was not installed")
@@ -145,7 +145,7 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "test")
+            installTestArchive(context, archive, "test")
 
             val generation = ResourcePackStore.activeGenerationDir(context)
                 ?: error("active generation was not installed")
@@ -180,7 +180,7 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val valid = File(root, "valid.zip")
             writeResourcePackArchive(valid)
-            ResourcePackStore.installArchive(context, valid, null, "test")
+            installTestArchive(context, valid, "test")
             val originalId = ResourcePackStore.activePackId(context)
 
             val invalid = File(root, "invalid.zip")
@@ -190,7 +190,7 @@ class ResourcePackStoreTest {
                 zip.closeEntry()
             }
             val error = runCatching {
-                ResourcePackStore.installArchive(context, invalid, null, "test")
+                installTestArchive(context, invalid, "test")
             }.exceptionOrNull()
 
             assertTrue(error is IOException)
@@ -210,7 +210,7 @@ class ResourcePackStoreTest {
             }
 
             val error = runCatching {
-                ResourcePackStore.installArchive(context, archive, null, "test")
+                installTestArchive(context, archive, "test")
             }.exceptionOrNull()
 
             assertTrue(error is IOException)
@@ -223,7 +223,7 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "test")
+            installTestArchive(context, archive, "test")
             val originalId = ResourcePackStore.activePackId(context)
             RuntimePaths.externalResourcesActivePointerFile(context).delete()
 
@@ -240,7 +240,7 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            val installed = ResourcePackStore.installArchive(context, archive, null, "test")
+            val installed = installTestArchive(context, archive, "test")
             val validated = ArrayList<File>()
 
             val inspection = recoverRecordingValidations(context, validated)
@@ -256,7 +256,7 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            val installed = ResourcePackStore.installArchive(context, archive, null, "test")
+            val installed = installTestArchive(context, archive, "test")
             RuntimePaths.externalResourcesActivePointerFile(context).delete()
             val validated = ArrayList<File>()
 
@@ -274,9 +274,9 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            val fallback = ResourcePackStore.installArchive(context, archive, null, "first")
+            val fallback = installTestArchive(context, archive, "first")
             writeResourcePackArchive(archive, byteArrayOf(4, 5, 6))
-            ResourcePackStore.installArchive(context, archive, null, "second")
+            installTestArchive(context, archive, "second")
             val corrupted = checkNotNull(ResourcePackStore.activeGenerationDir(context))
             tamperSameSize(File(corrupted, "assets/${ResourcePackContract.requiredAssetFiles.first()}"))
             val validated = ArrayList<File>()
@@ -295,7 +295,7 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "test")
+            installTestArchive(context, archive, "test")
             val first = ResourcePackStore.recoverAndInspect(context)
             assertTrue(first.ready)
             tamperSameSize(File(first.generationDir, "lib/${ResourcePackContract.ABI}/${ResourcePackContract.nativeLibraries.first()}"))
@@ -313,7 +313,7 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "test")
+            installTestArchive(context, archive, "test")
             val first = ResourcePackStore.recoverAndInspect(context)
             val nativePath = "lib/${ResourcePackContract.ABI}/${ResourcePackContract.nativeLibraries.first()}"
             assertTrue(File(first.generationDir, nativePath).delete())
@@ -330,10 +330,10 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "first")
+            installTestArchive(context, archive, "first")
             val first = ResourcePackStore.recoverAndInspect(context)
             writeResourcePackArchive(archive, byteArrayOf(4, 5, 6))
-            val replacement = ResourcePackStore.installArchive(context, archive, null, "replacement")
+            val replacement = installTestArchive(context, archive, "replacement")
             val validated = ArrayList<File>()
 
             val second = recoverRecordingValidations(context, validated)
@@ -350,7 +350,7 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "test")
+            installTestArchive(context, archive, "test")
             ExternalResourcePackService.ensureAvailable(context)
             val nativeDir = RuntimePaths.externalNativeLibDir(context)
             assertTrue(File(nativeDir, ResourcePackContract.nativeLibraries.first()).delete())
@@ -366,7 +366,7 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "test")
+            installTestArchive(context, archive, "test")
             ExternalResourcePackService.ensureAvailable(context)
             val nativeDir = RuntimePaths.externalNativeLibDir(context)
             tamperSameSize(File(nativeDir, ResourcePackContract.nativeLibraries.first()))
@@ -382,7 +382,7 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "test")
+            installTestArchive(context, archive, "test")
             ExternalResourcePackService.ensureAvailable(context)
             val target = File(RuntimePaths.externalNativeLibDir(context), ResourcePackContract.nativeLibraries.first())
             assertTrue(target.setLastModified(1_000_000L))
@@ -399,7 +399,7 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "test")
+            installTestArchive(context, archive, "test")
             val nativeDir = RuntimePaths.externalNativeLibDir(context)
             var componentInstalls = 0
 
@@ -422,10 +422,10 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            val first = ResourcePackStore.installArchive(context, archive, null, "first")
+            val first = installTestArchive(context, archive, "first")
             ExternalResourcePackService.ensureAvailable(context)
 
-            val reinstalled = ResourcePackStore.installArchive(context, archive, null, "reinstall")
+            val reinstalled = installTestArchive(context, archive, "reinstall")
             assertEquals(first.packId, reinstalled.packId)
             assertFalse(RuntimePaths.externalNativeLibMarkerFile(context).exists())
             ExternalResourcePackService.ensureAvailable(context)
@@ -441,7 +441,7 @@ class ResourcePackStoreTest {
         withTestContext(assets = { throw freshArchiveRequested }) { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "test")
+            installTestArchive(context, archive, "test")
             ExternalResourcePackService.ensureAvailable(context)
 
             val error = runCatching { ExternalResourcePackService.reinstall(context) }.exceptionOrNull()
@@ -457,12 +457,12 @@ class ResourcePackStoreTest {
         withTestContext { context, root ->
             val archive = File(root, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "first")
+            installTestArchive(context, archive, "first")
             writeResourcePackArchive(archive, byteArrayOf(4, 5, 6))
 
             val error = runCatching {
                 ExternalResourcePackService.ensureAvailableForLaunch(context, null) {
-                    ResourcePackStore.installArchive(context, archive, null, "replacement")
+                    installTestArchive(context, archive, "replacement")
                 }
             }.exceptionOrNull()
 
@@ -494,7 +494,7 @@ class ResourcePackStoreTest {
         withTestContext { context, _ ->
             val archive = File(RuntimePaths.externalResourcesRoot(context).parentFile, "resources.zip")
             writeResourcePackArchive(archive)
-            ResourcePackStore.installArchive(context, archive, null, "test")
+            installTestArchive(context, archive, "test")
             val originalId = ResourcePackStore.activePackId(context)
 
             val leftover = File(RuntimePaths.externalResourcesStagingRoot(context), "leftover.bin")
@@ -509,12 +509,56 @@ class ResourcePackStoreTest {
     }
 
     @Test
+    fun installArchive_rejectsArchiveHashMismatchAndAcceptsMatchingHash() {
+        withTestContext { context, root ->
+            val archive = File(root, "resources.zip")
+            writeResourcePackArchive(archive)
+
+            val mismatch = runCatching {
+                ResourcePackStore.installArchive(
+                    context = context,
+                    archiveFile = archive,
+                    progressCallback = null,
+                    source = "test",
+                    expectedArchiveSha256 = "0".repeat(64)
+                )
+            }.exceptionOrNull()
+
+            assertTrue(mismatch is IOException)
+            assertTrue(mismatch?.message.orEmpty().contains("hash mismatch"))
+            assertFalse(ResourcePackStore.inspect(context).ready)
+
+            val expectedSha256 = ResourcePackArchive.sha256(archive)
+            ResourcePackStore.installArchive(
+                context = context,
+                archiveFile = archive,
+                progressCallback = null,
+                source = "test",
+                expectedArchiveSha256 = expectedSha256
+            )
+            assertTrue(ResourcePackStore.inspect(context).ready)
+        }
+    }
+
+    @Test
     fun requireArchiveBytes_rejectsOversizedArchives() {
         val error = runCatching {
             ResourcePackContract.requireArchiveBytes(ResourcePackContract.MAX_ARCHIVE_BYTES + 1)
         }.exceptionOrNull()
         assertTrue(error is IOException)
     }
+
+    private fun installTestArchive(
+        context: Context,
+        archive: File,
+        source: String
+    ): ResourcePackManifest = ResourcePackStore.installArchive(
+        context = context,
+        archiveFile = archive,
+        progressCallback = null,
+        source = source,
+        expectedArchiveSha256 = null
+    )
 
     private fun recoverRecordingValidations(context: Context, validated: MutableList<File>): ResourcePackInspection =
         ResourcePackStore.recoverAndInspect(context) { generation ->

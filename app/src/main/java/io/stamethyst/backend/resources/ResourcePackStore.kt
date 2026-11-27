@@ -309,6 +309,22 @@ internal object ResourcePackStore {
         archiveFile: File,
         progressCallback: StartupProgressCallback?,
         source: String
+    ): ResourcePackManifest = installArchive(
+        context = context,
+        archiveFile = archiveFile,
+        progressCallback = progressCallback,
+        source = source,
+        expectedArchiveSha256 = BuildConfig.RESOURCE_PACK_SHA256
+    )
+
+    @JvmStatic
+    @Throws(IOException::class)
+    internal fun installArchive(
+        context: Context,
+        archiveFile: File,
+        progressCallback: StartupProgressCallback?,
+        source: String,
+        expectedArchiveSha256: String?
     ): ResourcePackManifest {
         return withExclusiveLock(context) {
             ensureRepositoryDirs(context)
@@ -316,7 +332,7 @@ internal object ResourcePackStore {
                 throw IOException("Resource pack archive is missing or empty: ${archiveFile.absolutePath}")
             }
             ResourcePackContract.requireArchiveBytes(archiveFile.length())
-            val expectedArchiveHash = BuildConfig.RESOURCE_PACK_SHA256.trim()
+            val expectedArchiveHash = expectedArchiveSha256?.trim().orEmpty()
             if (expectedArchiveHash.isNotEmpty()) {
                 if (!ResourcePackArchive.isSha256(expectedArchiveHash)) {
                     throw IOException("Configured resource pack archive hash is invalid")

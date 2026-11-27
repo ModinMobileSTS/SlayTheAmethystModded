@@ -591,11 +591,13 @@ object ExternalResourcePackService {
                 assetPath = ResourcePackContract.EMBEDDED_ARCHIVE_ASSET_PATH,
                 targetFile = archiveFile
             )
+            // Hosted resourcePack.sha256 pins the remote download archive, not locally packaged APK assets.
             return ResourcePackStore.installArchive(
                 context = context,
                 archiveFile = archiveFile,
                 progressCallback = progressCallback,
-                source = "embedded-apk"
+                source = "embedded-apk",
+                expectedArchiveSha256 = null
             )
         } finally {
             deleteTreeForCleanup(stagingRoot)
