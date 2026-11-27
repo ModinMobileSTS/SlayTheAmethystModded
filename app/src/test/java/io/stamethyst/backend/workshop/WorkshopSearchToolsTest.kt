@@ -92,9 +92,12 @@ class WorkshopSearchToolsTest {
         repeat(2) { assertEquals(0, lookup.call("search_workshop", search)["candidates"]!!.jsonArray.size) }
         assertEquals(WorkshopBrowseQuery(SEARCH_APP_ID, "map", WorkshopBrowseSort.MostPopular,
             WorkshopBrowseTimeFilter.AllTime, WorkshopModCategory.Qol, 1, 12), seen.single())
-        repeat(5) { lookup.call("search_workshop", """{"query":"other $it"}""") }
-        assertNotNull(lookup.call("search_workshop", """{"query":"one too many"}""")["error"])
-        assertEquals(6, seen.size)
+        repeat(49) { lookup.call("search_workshop", """{"query":"other $it"}""") }
+        assertEquals(
+            "search_budget_exhausted",
+            lookup.call("search_workshop", """{"query":"one too many"}""")["error"]?.jsonPrimitive?.content,
+        )
+        assertEquals(50, seen.size)
     }
 
     @Test fun retrievalFailureIsNotZeroResultsAndDiagnosticsDoNotReachTheModel() {
