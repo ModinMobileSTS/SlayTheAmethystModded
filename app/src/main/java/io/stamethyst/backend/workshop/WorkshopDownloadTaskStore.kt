@@ -3,6 +3,7 @@ package io.stamethyst.backend.workshop
 import android.content.Context
 import android.util.JsonReader
 import java.io.File
+import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -65,17 +66,19 @@ class WorkshopDownloadTaskStore(context: Context) {
     fun save(tasks: List<WorkshopDownloadTaskRecord>) = withStoreLock { saveUnlocked(tasks) }
 
     fun pauseAllForLogout() = withStoreLock {
-        saveUnlocked(loadUnlocked().map { task ->
+        val current = loadForMutationUnlocked()
+        val updated = current.map { task ->
             if (task.status.isRunningDownload() || task.status == WorkshopDownloadTaskStatus.Queued) {
                 task.copy(status = WorkshopDownloadTaskStatus.Paused, message = "Steam 账号已退出，下载已暂停",
                     preservePartialDownload = true, updatedAtMillis = System.currentTimeMillis())
             } else task
-        })
+        }
+        if (updated != current) saveUnlocked(updated)
     }
 
     fun upsert(task: WorkshopDownloadTaskRecord) = withStoreLock {
         clearDeletedMarker(task.publishedFileId)
-        val current = loadUnlocked().toMutableList()
+        val current = loadForMutationUnlocked().toMutableList()
         val index = current.indexOfFirst { it.publishedFileId == task.publishedFileId }
         if (index >= 0) current[index] = task else current.add(0, task)
         saveUnlocked(current)
@@ -87,7 +90,7 @@ class WorkshopDownloadTaskStore(context: Context) {
         isCurrent: () -> Boolean = { true },
     ): Boolean = withStoreLock {
         if (task.status != WorkshopDownloadTaskStatus.Queued || isMarkedDeleted(task.publishedFileId)) return@withStoreLock false
-        val current = loadUnlocked().toMutableList()
+        val current = loadForMutationUnlocked().toMutableList()
         val index = current.indexOfFirst { it.publishedFileId == task.publishedFileId }
         val status = current.getOrNull(index)?.status
         if (status != expectedStatus || (status != null && status != WorkshopDownloadTaskStatus.Completed)) return@withStoreLock false
@@ -98,7 +101,7 @@ class WorkshopDownloadTaskStore(context: Context) {
     }
 
     fun update(publishedFileId: ULong, transform: (WorkshopDownloadTaskRecord) -> WorkshopDownloadTaskRecord) = withStoreLock {
-        val current = loadUnlocked().toMutableList()
+        val current = loadForMutationUnlocked().toMutableList()
         val index = current.indexOfFirst { it.publishedFileId == publishedFileId }
         if (index < 0) return@withStoreLock
         current[index] = transform(current[index])
@@ -107,7 +110,7 @@ class WorkshopDownloadTaskStore(context: Context) {
 
     fun appendLog(publishedFileId: ULong, message: String) = withStoreLock {
         val cleanMessage = message.trim().takeIf { it.isNotEmpty() } ?: return@withStoreLock
-        val current = loadUnlocked().toMutableList()
+        val current = loadForMutationUnlocked().toMutableList()
         val index = current.indexOfFirst { it.publishedFileId == publishedFileId }
         if (index < 0) return@withStoreLock
         val line = "${downloadLogTimestamp()} $cleanMessage"
@@ -116,11 +119,15 @@ class WorkshopDownloadTaskStore(context: Context) {
     }
 
     fun remove(publishedFileId: ULong) = withStoreLock {
-        saveUnlocked(loadUnlocked().filterNot { it.publishedFileId == publishedFileId })
+        val current = loadForMutationUnlocked()
+        val remaining = current.filterNot { it.publishedFileId == publishedFileId }
+        if (remaining.size != current.size) saveUnlocked(remaining)
     }
 
     fun removeAndMarkDeleted(publishedFileId: ULong) = withStoreLock {
-        saveUnlocked(loadUnlocked().filterNot { it.publishedFileId == publishedFileId })
+        val current = loadForMutationUnlocked()
+        val remaining = current.filterNot { it.publishedFileId == publishedFileId }
+        if (remaining.size != current.size) saveUnlocked(remaining)
         val markerFile = deletedMarkerFile(publishedFileId)
         markerFile.parentFile?.mkdirs()
         markerFile.writeText(System.currentTimeMillis().toString(), StandardCharsets.UTF_8)
@@ -144,7 +151,7 @@ class WorkshopDownloadTaskStore(context: Context) {
 
     /** Recheck under the same lock as claiming; never preempt a running worker. */
     fun moveQueuedTaskToFront(id: ULong) = withStoreLock {
-        val tasks = loadUnlocked().toMutableList()
+        val tasks = loadForMutationUnlocked().toMutableList()
         val index = tasks.indexOfFirst { it.publishedFileId == id && it.status == WorkshopDownloadTaskStatus.Queued }
         if (index < 0) return@withStoreLock
         val first = tasks.filter { it.status == WorkshopDownloadTaskStatus.Queued }.minOf { it.updatedAtMillis }
@@ -156,7 +163,7 @@ class WorkshopDownloadTaskStore(context: Context) {
         if (limit <= 0) return@withStoreLock emptyList()
         val now = System.currentTimeMillis()
         val claimed = ArrayList<WorkshopDownloadTaskRecord>()
-        val current = loadUnlocked().toMutableList()
+        val current = loadForMutationUnlocked().toMutableList()
         val queuedIndexes = current.withIndex()
             .filter { it.value.status == WorkshopDownloadTaskStatus.Queued }
             .sortedBy { it.value.updatedAtMillis }
@@ -179,7 +186,7 @@ class WorkshopDownloadTaskStore(context: Context) {
         shouldRecover: (WorkshopDownloadTaskRecord) -> Boolean = { true },
     ): List<WorkshopDownloadTaskRecord> = withStoreLock {
         val recovered = ArrayList<WorkshopDownloadTaskRecord>()
-        val tasks = loadUnlocked().map { task ->
+        val tasks = loadForMutationUnlocked().map { task ->
             if ((task.status.isRunningDownload() || task.status.isStoppingDownload()) && shouldRecover(task)) {
                 task.copy(
                     status = WorkshopDownloadTaskStatus.Paused,
@@ -208,7 +215,7 @@ class WorkshopDownloadTaskStore(context: Context) {
         }
 
         val recovered = ArrayList<WorkshopDownloadTaskRecord>()
-        val tasks = loadUnlocked().map { task ->
+        val tasks = loadForMutationUnlocked().map { task ->
             if (task.publishedFileId in recoverableVisibleTaskIds &&
                 (task.status.isRunningDownload() || task.status.isStoppingDownload()) &&
                 shouldRecover(task)
@@ -228,9 +235,49 @@ class WorkshopDownloadTaskStore(context: Context) {
 
     private fun loadUnlocked(): List<WorkshopDownloadTaskRecord> {
         cachedTasks(file)?.let { return it }
-        val tasks = WorkshopJsonFileStore.readJsonOrDefault(file, emptyList<WorkshopDownloadTaskRecord>()) { text ->
+        return when (val result = readTasksWithOutcome()) {
+            is WorkshopJsonReadResult.Success -> {
+                updateTaskCache(file, result.value)
+                result.value
+            }
+            is WorkshopJsonReadResult.Missing,
+            is WorkshopJsonReadResult.Corrupt -> {
+                clearTaskCacheIfPath(file)
+                result.valueOrDefault
+            }
+            is WorkshopJsonReadResult.ReadError -> {
+                result.recoveredFallback
+                    ?: cachedTasksIgnoringSignature(file)
+                    ?: result.defaultValue
+            }
+        }
+    }
+
+    private fun loadForMutationUnlocked(): List<WorkshopDownloadTaskRecord> {
+        cachedTasks(file)?.let { return it }
+        return when (val result = readTasksWithOutcome()) {
+            is WorkshopJsonReadResult.Success -> {
+                updateTaskCache(file, result.value)
+                result.value
+            }
+            is WorkshopJsonReadResult.Missing,
+            is WorkshopJsonReadResult.Corrupt -> {
+                clearTaskCacheIfPath(file)
+                result.valueOrDefault
+            }
+            is WorkshopJsonReadResult.ReadError -> {
+                throw IOException(
+                    "Refusing to overwrite workshop download tasks after read error: ${file.absolutePath}",
+                    result.cause,
+                )
+            }
+        }
+    }
+
+    private fun readTasksWithOutcome(): WorkshopJsonReadResult<List<WorkshopDownloadTaskRecord>> {
+        return WorkshopJsonFileStore.readTextWithOutcome(file, emptyList()) { text ->
             val root = JSONObject(text)
-            val array = root.optJSONArray("tasks") ?: return@readJsonOrDefault emptyList()
+            val array = root.optJSONArray("tasks") ?: return@readTextWithOutcome emptyList()
             buildList {
                 for (i in 0 until array.length()) {
                     val item = array.optJSONObject(i) ?: continue
@@ -238,32 +285,11 @@ class WorkshopDownloadTaskStore(context: Context) {
                 }
             }
         }
-        updateTaskCache(file, tasks)
-        return tasks
-    }
-
-    private fun loadUnlocked(
-        shouldInclude: (WorkshopDownloadTaskRecord) -> Boolean = { true },
-    ): List<WorkshopDownloadTaskRecord> {
-        return WorkshopJsonFileStore.readJsonOrDefault(file, emptyList()) { text ->
-            val root = JSONObject(text)
-            val array = root.optJSONArray("tasks") ?: return@readJsonOrDefault emptyList()
-            buildList {
-                for (i in 0 until array.length()) {
-                    val item = array.optJSONObject(i) ?: continue
-                    val status = item.taskStatus()
-                    val task = item.toTask(status)
-                    if (shouldInclude(task)) {
-                        add(task)
-                    }
-                }
-            }
-        }
     }
 
     private fun loadLauncherVisibleUnlocked(): List<WorkshopDownloadTaskRecord> {
         cachedLauncherVisibleTasks(file)?.let { return it }
-        val tasks = WorkshopJsonFileStore.readFileOrDefault(file, emptyList()) { source ->
+        val result = WorkshopJsonFileStore.readFileWithOutcome(file, emptyList()) { source ->
             source.inputStream().buffered().reader(StandardCharsets.UTF_8).use { input ->
                 JsonReader(input).use { reader ->
                     val tasks = ArrayList<WorkshopDownloadTaskRecord>()
@@ -285,8 +311,22 @@ class WorkshopDownloadTaskStore(context: Context) {
                 }
             }
         }
-        updateLauncherVisibleTaskCache(file, tasks)
-        return tasks
+        return when (result) {
+            is WorkshopJsonReadResult.Success -> {
+                updateLauncherVisibleTaskCache(file, result.value)
+                result.value
+            }
+            is WorkshopJsonReadResult.Missing,
+            is WorkshopJsonReadResult.Corrupt -> {
+                clearLauncherVisibleTaskCacheIfPath(file)
+                result.valueOrDefault
+            }
+            is WorkshopJsonReadResult.ReadError -> {
+                result.recoveredFallback
+                    ?: cachedLauncherVisibleTasksIgnoringSignature(file)
+                    ?: result.defaultValue
+            }
+        }
     }
 
     private fun saveUnlocked(tasks: List<WorkshopDownloadTaskRecord>) {
@@ -308,7 +348,7 @@ class WorkshopDownloadTaskStore(context: Context) {
 
         private fun cachedTasks(file: File): List<WorkshopDownloadTaskRecord>? {
             val signature = file.cacheSignature() ?: run {
-                cachedTasks = null
+                clearTaskCacheIfPath(file)
                 return null
             }
             return cachedTasks
@@ -316,9 +356,21 @@ class WorkshopDownloadTaskStore(context: Context) {
                 ?.tasks
         }
 
+        private fun cachedTasksIgnoringSignature(file: File): List<WorkshopDownloadTaskRecord>? {
+            return cachedTasks
+                ?.takeIf { it.signature.path == file.absolutePath }
+                ?.tasks
+        }
+
+        private fun clearTaskCacheIfPath(file: File) {
+            if (cachedTasks?.signature?.path == file.absolutePath) {
+                cachedTasks = null
+            }
+        }
+
         private fun cachedLauncherVisibleTasks(file: File): List<WorkshopDownloadTaskRecord>? {
             val signature = file.cacheSignature() ?: run {
-                cachedLauncherVisibleTasks = null
+                clearLauncherVisibleTaskCacheIfPath(file)
                 return null
             }
             return cachedLauncherVisibleTasks
@@ -326,9 +378,21 @@ class WorkshopDownloadTaskStore(context: Context) {
                 ?.tasks
         }
 
+        private fun cachedLauncherVisibleTasksIgnoringSignature(file: File): List<WorkshopDownloadTaskRecord>? {
+            return cachedLauncherVisibleTasks
+                ?.takeIf { it.signature.path == file.absolutePath }
+                ?.tasks
+        }
+
+        private fun clearLauncherVisibleTaskCacheIfPath(file: File) {
+            if (cachedLauncherVisibleTasks?.signature?.path == file.absolutePath) {
+                cachedLauncherVisibleTasks = null
+            }
+        }
+
         private fun updateTaskCache(file: File, tasks: List<WorkshopDownloadTaskRecord>) {
             val signature = file.cacheSignature() ?: run {
-                cachedTasks = null
+                clearTaskCacheIfPath(file)
                 return
             }
             cachedTasks = CachedWorkshopDownloadTasks(signature, tasks)
@@ -336,7 +400,7 @@ class WorkshopDownloadTaskStore(context: Context) {
 
         private fun updateLauncherVisibleTaskCache(file: File, tasks: List<WorkshopDownloadTaskRecord>) {
             val signature = file.cacheSignature() ?: run {
-                cachedLauncherVisibleTasks = null
+                clearLauncherVisibleTaskCacheIfPath(file)
                 return
             }
             cachedLauncherVisibleTasks = CachedWorkshopDownloadTasks(signature, tasks)
