@@ -73,6 +73,7 @@ internal object DockBannerKey
 @Stable
 internal class LauncherBannerPageState(initialCollapseFraction: Float = 0f) {
     private val collapse = Animatable(initialCollapseFraction.coerceIn(0f, 1f))
+    private var pendingTarget: Float? = null
     var content by mutableStateOf<(@Composable () -> Unit)?>(null)
     var locals by mutableStateOf<CompositionLocalContext?>(null)
     var expandedHeightPx by mutableIntStateOf(0)
@@ -83,11 +84,17 @@ internal class LauncherBannerPageState(initialCollapseFraction: Float = 0f) {
         val target = if (collapsed) 1f else 0f
         // Repeated scroll/fling frames must not restart the animation. Animatable also makes
         // reversal and an explicit expand() mutually exclusive, continuing from the current frame.
-        if (collapse.targetValue == target && (collapse.isRunning || collapse.value == target)) return
-        collapse.animateTo(
-            targetValue = target,
-            animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
-        )
+        val activeTarget = pendingTarget ?: collapse.targetValue
+        if (activeTarget == target && (pendingTarget != null || collapse.isRunning || collapse.value == target)) return
+        pendingTarget = target
+        try {
+            collapse.animateTo(
+                targetValue = target,
+                animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+            )
+        } finally {
+            if (pendingTarget == target) pendingTarget = null
+        }
     }
 
     suspend fun expand() = animateCollapsed(collapsed = false)
@@ -95,7 +102,7 @@ internal class LauncherBannerPageState(initialCollapseFraction: Float = 0f) {
     companion object {
         val Saver = listSaver<LauncherBannerPageState, Number>(
             // Restore a settled state, even when the page was saved halfway through an animation.
-            save = { listOf(it.collapse.targetValue, it.expandedHeightPx) },
+            save = { listOf(it.pendingTarget ?: it.collapse.targetValue, it.expandedHeightPx) },
             restore = { values ->
                 LauncherBannerPageState(initialCollapseFraction = values[0].toFloat()).apply {
                     expandedHeightPx = values[1].toInt()

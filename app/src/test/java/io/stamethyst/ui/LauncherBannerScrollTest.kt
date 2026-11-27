@@ -167,6 +167,9 @@ class LauncherBannerScrollTest {
     }
 
     private suspend fun BroadcastFrameClock.frame(timeMillis: Long) {
+        // Drain pending cancellation and MutatorMutex handoffs before delivering the next VSYNC,
+        // matching Android's main Looper running posted continuations before Choreographer frames.
+        repeat(3) { yield() }
         sendFrame(timeMillis * 1_000_000)
         yield()
     }
