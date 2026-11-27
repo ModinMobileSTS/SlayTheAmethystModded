@@ -10,7 +10,7 @@ import io.stamethyst.backend.mods.ImportedModPatchRegistry
 import io.stamethyst.backend.mods.MtsLaunchManifestValidator
 import io.stamethyst.backend.mods.ReservedCoreModComponents
 import io.stamethyst.backend.mods.importing.patches.ImportPatchRegistry
-import io.stamethyst.backend.mods.importing.patches.mods.chaofanmod.ChaofanModImportPatchModule
+import io.stamethyst.backend.mods.importing.patches.mods.jacketnoanoko.JacketNoAnoKoImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.structure.DuplicateZipEntryPatchModule
 import io.stamethyst.backend.mods.importing.patches.structure.ManifestRootPatchModule
 import io.stamethyst.backend.mods.importing.patches.texture.AtlasOfflineDownscalePatchModule
@@ -31,8 +31,6 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.objectweb.asm.ClassWriter
-import org.objectweb.asm.Opcodes
 
 class ModImportPlannerReservedCoreTest {
     @Test
@@ -200,20 +198,20 @@ class ModImportPlannerReservedCoreTest {
         }
     }
     @Test
-    fun planLocalFiles_addsChaofanModCompatPatchWhenEnabled() {
-        val roots = TestRoots.create("mod-import-planner-chaofanmod")
-        val jarFile = File(roots.rootDir, "chaofanmod.jar")
+    fun planLocalFiles_addsJacketNoAnoKoCompatPatchWhenEnabled() {
+        val roots = TestRoots.create("mod-import-planner-jacketnoanoko")
+        val jarFile = File(roots.rootDir, "jacketnoanoko.jar")
         writeModJar(
             jarFile = jarFile,
-            modId = "chaofanmod",
-            name = "Chaofan Mod",
+            modId = "jacketnoanokomod",
+            name = "Jacket No Ano Ko",
         )
 
         val plan = ModImportPlanner.planLocalFiles(roots.context, listOf(jarFile))
         try {
             val item = plan.importableItems.single()
             assertTrue(
-                item.patchPlans.any { patch -> patch.moduleId == ChaofanModImportPatchModule.id }
+                item.patchPlans.any { patch -> patch.moduleId == JacketNoAnoKoImportPatchModule.id }
             )
         } finally {
             ModImportPlanner.cleanup(plan.session)
@@ -221,21 +219,21 @@ class ModImportPlannerReservedCoreTest {
     }
 
     @Test
-    fun planLocalFiles_skipsChaofanModCompatPatchWhenDisabled() {
-        val roots = TestRoots.create("mod-import-planner-chaofanmod-disabled")
-        CompatibilitySettings.setChaofanModCompatEnabled(roots.context, false)
-        val jarFile = File(roots.rootDir, "chaofanmod.jar")
+    fun planLocalFiles_skipsJacketNoAnoKoCompatPatchWhenDisabled() {
+        val roots = TestRoots.create("mod-import-planner-jacketnoanoko-disabled")
+        CompatibilitySettings.setJacketNoAnoKoModCompatEnabled(roots.context, false)
+        val jarFile = File(roots.rootDir, "jacketnoanoko.jar")
         writeModJar(
             jarFile = jarFile,
-            modId = "chaofanmod",
-            name = "Chaofan Mod",
+            modId = "jacketnoanokomod",
+            name = "Jacket No Ano Ko",
         )
 
         val plan = ModImportPlanner.planLocalFiles(roots.context, listOf(jarFile))
         try {
             val item = plan.importableItems.single()
             assertFalse(
-                item.patchPlans.any { patch -> patch.moduleId == ChaofanModImportPatchModule.id }
+                item.patchPlans.any { patch -> patch.moduleId == JacketNoAnoKoImportPatchModule.id }
             )
         } finally {
             ModImportPlanner.cleanup(plan.session)
@@ -243,30 +241,51 @@ class ModImportPlannerReservedCoreTest {
     }
 
     @Test
-    fun planLocalFiles_skipsChaofanModCompatPatchWhenImportPatchManagerDisablesIt() {
-        val roots = TestRoots.create("mod-import-planner-chaofanmod-manager-disabled")
+    fun planLocalFiles_skipsJacketNoAnoKoCompatPatchWhenImportPatchManagerDisablesIt() {
+        val roots = TestRoots.create("mod-import-planner-jacketnoanoko-manager-disabled")
         assertTrue(
             ImportPatchRegistry.setEnabled(
                 roots.context,
-                ChaofanModImportPatchModule.id,
+                JacketNoAnoKoImportPatchModule.id,
                 false
             )
         )
-        val jarFile = File(roots.rootDir, "chaofanmod.jar")
+        val jarFile = File(roots.rootDir, "jacketnoanoko.jar")
         writeModJar(
             jarFile = jarFile,
-            modId = "chaofanmod",
-            name = "Chaofan Mod",
+            modId = "jacketnoanokomod",
+            name = "Jacket No Ano Ko",
         )
 
         val plan = ModImportPlanner.planLocalFiles(roots.context, listOf(jarFile))
         try {
             val item = plan.importableItems.single()
             assertFalse(
-                item.patchPlans.any { patch -> patch.moduleId == ChaofanModImportPatchModule.id }
+                item.patchPlans.any { patch -> patch.moduleId == JacketNoAnoKoImportPatchModule.id }
             )
         } finally {
             ModImportPlanner.cleanup(plan.session)
+        }
+    }
+
+    @Test
+    fun planLocalFiles_plansNoModSpecificPatchesForRemovedSteamCompatTargets() {
+        val roots = TestRoots.create("mod-import-planner-removed-steam-patches")
+        val targets = listOf(
+            "chaofanmod" to "Chaofan Mod",
+            "frierenmod" to "FrierenMod",
+            "vupshionmod" to "VUPShionMod",
+        )
+        targets.forEach { (modId, modName) ->
+            val jarFile = File(roots.rootDir, "$modId.jar")
+            writeModJar(jarFile = jarFile, modId = modId, name = modName)
+            val plan = ModImportPlanner.planLocalFiles(roots.context, listOf(jarFile))
+            try {
+                val item = plan.importableItems.single()
+                assertTrue(modId, item.patchPlans.isEmpty())
+            } finally {
+                ModImportPlanner.cleanup(plan.session)
+            }
         }
     }
 
@@ -306,10 +325,10 @@ class ModImportPlannerReservedCoreTest {
     }
 
     @Test
-    fun execute_recordsChaofanModPatchMetadataForMainListBadge() {
-        val roots = TestRoots.create("mod-import-executor-chaofanmod")
-        val jarFile = File(roots.rootDir, "chaofanmod.jar")
-        writeChaofanModJar(jarFile)
+    fun execute_recordsJacketNoAnoKoPatchMetadataForMainListBadge() {
+        val roots = TestRoots.create("mod-import-executor-jacketnoanoko")
+        val jarFile = File(roots.rootDir, "jacketnoanoko.jar")
+        writeJacketNoAnoKoModJar(jarFile)
         val plan = ModImportPlanner.planLocalFiles(roots.context, listOf(jarFile))
 
         try {
@@ -322,9 +341,9 @@ class ModImportPlannerReservedCoreTest {
             val imported = report.importedResults.single()
             val patchInfo = ImportedModPatchRegistry.readAll(roots.context)[imported.storagePath]
             assertNotNull(patchInfo)
-            assertTrue(patchInfo!!.wasChaofanModPatched)
+            assertTrue(patchInfo!!.wasJacketNoAnoKoPatched)
             assertTrue(patchInfo.hasCompatibilityPatches)
-            assertEquals(1, patchInfo.appliedPatchVersion(ChaofanModImportPatchModule.id))
+            assertEquals(1, patchInfo.appliedPatchVersion(JacketNoAnoKoImportPatchModule.id))
         } finally {
             ModImportPlanner.cleanup(plan.session)
         }
@@ -494,21 +513,28 @@ class ModImportPlannerReservedCoreTest {
         assertTrue(jarFile.isFile)
     }
 
-    private fun writeChaofanModJar(jarFile: File) {
+    private fun writeJacketNoAnoKoModJar(jarFile: File) {
         ZipOutputStream(jarFile.outputStream()).use { zipOut ->
             zipOut.putNextEntry(ZipEntry("ModTheSpire.json"))
             zipOut.write(
                 """
                     {
-                      "modid": "chaofanmod",
-                      "name": "Chaofan Mod"
+                      "modid": "jacketnoanokomod",
+                      "name": "Jacket No Ano Ko"
                     }
                 """.trimIndent().toByteArray(StandardCharsets.UTF_8)
             )
             zipOut.closeEntry()
 
-            zipOut.putNextEntry(ZipEntry("io/chaofan/sts/chaofanmod/ChaofanMod.class"))
-            zipOut.write(buildChaofanModClassBytes())
+            zipOut.putNextEntry(ZipEntry("jacketnoanokomodresources/shaders/test.fs"))
+            zipOut.write(
+                """
+                    #version 330
+                    void main() {
+                        gl_FragColor = vec4(1.0);
+                    }
+                """.trimIndent().toByteArray(StandardCharsets.UTF_8)
+            )
             zipOut.closeEntry()
         }
         assertTrue(jarFile.isFile)
@@ -567,69 +593,6 @@ class ModImportPlannerReservedCoreTest {
         zipOut.putArchiveEntry(ZipArchiveEntry(entryName))
         zipOut.write(bytes)
         zipOut.closeArchiveEntry()
-    }
-
-    private fun buildChaofanModClassBytes(): ByteArray {
-        val classWriter = ClassWriter(ClassWriter.COMPUTE_MAXS)
-        classWriter.visit(
-            Opcodes.V1_8,
-            Opcodes.ACC_PUBLIC,
-            "io/chaofan/sts/chaofanmod/ChaofanMod",
-            null,
-            "java/lang/Object",
-            null
-        )
-        classWriter.visitField(
-            Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC,
-            "steamworksHelper",
-            "Lio/chaofan/sts/chaofanmod/utils/SteamworksHelper;",
-            null,
-            null
-        ).visitEnd()
-        classWriter.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null).apply {
-            visitCode()
-            visitVarInsn(Opcodes.ALOAD, 0)
-            visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false)
-            visitInsn(Opcodes.RETURN)
-            visitMaxs(0, 0)
-            visitEnd()
-        }
-        classWriter.visitMethod(Opcodes.ACC_PUBLIC, "receivePostInitialize", "()V", null, null).apply {
-            visitCode()
-            visitTypeInsn(Opcodes.NEW, "io/chaofan/sts/chaofanmod/utils/SteamworksHelper")
-            visitInsn(Opcodes.DUP)
-            visitMethodInsn(
-                Opcodes.INVOKESPECIAL,
-                "io/chaofan/sts/chaofanmod/utils/SteamworksHelper",
-                "<init>",
-                "()V",
-                false
-            )
-            visitFieldInsn(
-                Opcodes.PUTSTATIC,
-                "io/chaofan/sts/chaofanmod/ChaofanMod",
-                "steamworksHelper",
-                "Lio/chaofan/sts/chaofanmod/utils/SteamworksHelper;"
-            )
-            visitFieldInsn(
-                Opcodes.GETSTATIC,
-                "io/chaofan/sts/chaofanmod/ChaofanMod",
-                "steamworksHelper",
-                "Lio/chaofan/sts/chaofanmod/utils/SteamworksHelper;"
-            )
-            visitMethodInsn(
-                Opcodes.INVOKESTATIC,
-                "basemod/BaseMod",
-                "subscribe",
-                "(Lbasemod/interfaces/ISubscriber;)V",
-                false
-            )
-            visitInsn(Opcodes.RETURN)
-            visitMaxs(0, 0)
-            visitEnd()
-        }
-        classWriter.visitEnd()
-        return classWriter.toByteArray()
     }
 
     private class TestRoots private constructor(

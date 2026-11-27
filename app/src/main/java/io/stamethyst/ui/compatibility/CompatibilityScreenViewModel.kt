@@ -9,10 +9,7 @@ import androidx.lifecycle.ViewModel
 import io.stamethyst.backend.mods.CompatibilitySettings
 import io.stamethyst.backend.mods.RuntimeTextureAtlasDownscaleQuality
 import io.stamethyst.backend.mods.importing.patches.ImportPatchRegistry
-import io.stamethyst.backend.mods.importing.patches.mods.chaofanmod.ChaofanModImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.downfall.DownfallImportPatchModule
-import io.stamethyst.backend.mods.importing.patches.mods.frieren.FrierenImportPatchModule
-import io.stamethyst.backend.mods.importing.patches.mods.vupshion.VupShionImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.structure.ManifestRootPatchModule
 import io.stamethyst.backend.mods.importing.patches.texture.AtlasFilterPatchModule
 
@@ -23,10 +20,7 @@ class CompatibilityScreenViewModel : ViewModel() {
         val busyMessage: String? = null,
         val globalAtlasFilterCompatEnabled: Boolean = true,
         val modManifestRootCompatEnabled: Boolean = true,
-        val frierenModCompatEnabled: Boolean = true,
         val downfallImportCompatEnabled: Boolean = true,
-        val vupShionModCompatEnabled: Boolean = true,
-        val chaofanModCompatEnabled: Boolean = true,
         val fragmentShaderPrecisionCompatEnabled: Boolean = true,
         val runtimeTextureCompatEnabled: Boolean = false,
         val mainMenuPreviewReuseCompatEnabled: Boolean = true,
@@ -71,10 +65,7 @@ class CompatibilityScreenViewModel : ViewModel() {
             busyMessage = null,
             globalAtlasFilterCompatEnabled = ImportPatchRegistry.isEnabled(host, AtlasFilterPatchModule.id),
             modManifestRootCompatEnabled = ImportPatchRegistry.isEnabled(host, ManifestRootPatchModule.id),
-            frierenModCompatEnabled = ImportPatchRegistry.isEnabled(host, FrierenImportPatchModule.id),
             downfallImportCompatEnabled = ImportPatchRegistry.isEnabled(host, DownfallImportPatchModule.id),
-            vupShionModCompatEnabled = ImportPatchRegistry.isEnabled(host, VupShionImportPatchModule.id),
-            chaofanModCompatEnabled = ImportPatchRegistry.isEnabled(host, ChaofanModImportPatchModule.id),
             fragmentShaderPrecisionCompatEnabled = CompatibilitySettings.isFragmentShaderPrecisionCompatEnabled(host),
             runtimeTextureCompatEnabled = CompatibilitySettings.isRuntimeTextureCompatEnabled(host),
             mainMenuPreviewReuseCompatEnabled = CompatibilitySettings.isMainMenuPreviewReuseCompatEnabled(host),
@@ -134,36 +125,12 @@ class CompatibilityScreenViewModel : ViewModel() {
         uiState = uiState.copy(modManifestRootCompatEnabled = enabled)
     }
 
-    fun onFrierenModCompatToggled(host: Context, enabled: Boolean) {
-        if (uiState.busy) {
-            return
-        }
-        ImportPatchRegistry.setEnabled(host, FrierenImportPatchModule.id, enabled)
-        uiState = uiState.copy(frierenModCompatEnabled = enabled)
-    }
-
     fun onDownfallImportCompatToggled(host: Context, enabled: Boolean) {
         if (uiState.busy) {
             return
         }
         ImportPatchRegistry.setEnabled(host, DownfallImportPatchModule.id, enabled)
         uiState = uiState.copy(downfallImportCompatEnabled = enabled)
-    }
-
-    fun onVupShionModCompatToggled(host: Context, enabled: Boolean) {
-        if (uiState.busy) {
-            return
-        }
-        ImportPatchRegistry.setEnabled(host, VupShionImportPatchModule.id, enabled)
-        uiState = uiState.copy(vupShionModCompatEnabled = enabled)
-    }
-
-    fun onChaofanModCompatToggled(host: Context, enabled: Boolean) {
-        if (uiState.busy) {
-            return
-        }
-        ImportPatchRegistry.setEnabled(host, ChaofanModImportPatchModule.id, enabled)
-        uiState = uiState.copy(chaofanModCompatEnabled = enabled)
     }
 
     fun onFragmentShaderPrecisionCompatToggled(host: Context, enabled: Boolean) {

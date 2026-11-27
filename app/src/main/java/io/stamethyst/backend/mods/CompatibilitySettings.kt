@@ -9,10 +9,7 @@ object CompatibilitySettings {
     fun resetToDefaults(context: Context) {
         setGlobalAtlasFilterCompatEnabled(context, true)
         setModManifestRootCompatEnabled(context, true)
-        setFrierenModCompatEnabled(context, true)
         setDownfallImportCompatEnabled(context, true)
-        setVupShionModCompatEnabled(context, true)
-        setChaofanModCompatEnabled(context, true)
         setJacketNoAnoKoModCompatEnabled(
             context,
             LauncherConfig.DEFAULT_JACKET_NO_ANO_KO_MOD_COMPAT_ENABLED
@@ -146,16 +143,6 @@ object CompatibilitySettings {
     }
 
     @JvmStatic
-    fun isFrierenModCompatEnabled(context: Context): Boolean {
-        return LauncherConfig.isFrierenModCompatEnabled(context)
-    }
-
-    @JvmStatic
-    fun setFrierenModCompatEnabled(context: Context, enabled: Boolean) {
-        LauncherConfig.setFrierenModCompatEnabled(context, enabled)
-    }
-
-    @JvmStatic
     fun isDownfallImportCompatEnabled(context: Context): Boolean {
         return LauncherConfig.isDownfallImportCompatEnabled(context)
     }
@@ -163,26 +150,6 @@ object CompatibilitySettings {
     @JvmStatic
     fun setDownfallImportCompatEnabled(context: Context, enabled: Boolean) {
         LauncherConfig.setDownfallImportCompatEnabled(context, enabled)
-    }
-
-    @JvmStatic
-    fun isVupShionModCompatEnabled(context: Context): Boolean {
-        return LauncherConfig.isVupShionModCompatEnabled(context)
-    }
-
-    @JvmStatic
-    fun setVupShionModCompatEnabled(context: Context, enabled: Boolean) {
-        LauncherConfig.setVupShionModCompatEnabled(context, enabled)
-    }
-
-    @JvmStatic
-    fun isChaofanModCompatEnabled(context: Context): Boolean {
-        return LauncherConfig.isChaofanModCompatEnabled(context)
-    }
-
-    @JvmStatic
-    fun setChaofanModCompatEnabled(context: Context, enabled: Boolean) {
-        LauncherConfig.setChaofanModCompatEnabled(context, enabled)
     }
 
     @JvmStatic

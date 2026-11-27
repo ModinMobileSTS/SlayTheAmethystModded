@@ -989,27 +989,9 @@ private fun compatibilitySection(
                 zh,
             ),
             boolField(
-                "frierenModCompat",
-                R.string.compat_frieren_mod_compat_title,
-                CompatibilitySettings.isFrierenModCompatEnabled(context),
-                zh,
-            ),
-            boolField(
                 "downfallImportCompat",
                 R.string.compat_downfall_import_compat_title,
                 CompatibilitySettings.isDownfallImportCompatEnabled(context),
-                zh,
-            ),
-            boolField(
-                "vupShionModCompat",
-                R.string.compat_vupshion_mod_compat_title,
-                CompatibilitySettings.isVupShionModCompatEnabled(context),
-                zh,
-            ),
-            boolField(
-                "chaofanModCompat",
-                R.string.compat_chaofanmod_compat_title,
-                CompatibilitySettings.isChaofanModCompatEnabled(context),
                 zh,
             ),
             boolField(

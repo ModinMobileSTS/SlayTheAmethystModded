@@ -2,7 +2,7 @@ package io.stamethyst.backend.mods.importing.patches
 
 import io.stamethyst.backend.mods.ImportedModPatchInfo
 import io.stamethyst.backend.mods.ImportedModPatchRecord
-import io.stamethyst.backend.mods.importing.patches.mods.frieren.FrierenImportPatchModule
+import io.stamethyst.backend.mods.importing.patches.mods.downfall.DownfallImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.texture.AtlasFilterPatchModule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -12,17 +12,17 @@ import org.junit.Test
 class ImportPatchRefreshStateTest {
     @Test
     fun sharedBaseStatesDoNotLeakAppliedVersionsBetweenMods() {
-        val module = FrierenImportPatchModule
+        val module = DownfallImportPatchModule
         val base = state(module, available = true)
         val states = mapOf(module.id to base)
         val info = ImportedModPatchInfo(
             modId = module.targetModId.orEmpty(), modName = "test",
             appliedPatches = listOf(ImportedModPatchRecord(module.id, module.version - 1)),
         )
-        val outdated = ImportPatchRegistry.statesForInstalledMod(module.targetModId!!, info, states).single()
+        val outdated = ImportPatchRegistry.statesForInstalledMod(module.targetModId, info, states).single()
         assertTrue(outdated.outdated)
         assertEquals(module.version - 1, outdated.appliedVersion)
-        val unapplied = ImportPatchRegistry.statesForInstalledMod(module.targetModId!!, null, states).single()
+        val unapplied = ImportPatchRegistry.statesForInstalledMod(module.targetModId, null, states).single()
         assertFalse(unapplied.outdated)
         assertEquals(null, unapplied.appliedVersion)
         assertEquals(base, states[module.id])
@@ -45,7 +45,7 @@ class ImportPatchRefreshStateTest {
 
     @Test
     fun unavailableUnappliedTargetPatchIsHiddenButRecordedVersionRemainsVisible() {
-        val module = FrierenImportPatchModule
+        val module = DownfallImportPatchModule
         val states = mapOf(module.id to state(module, available = false))
         assertTrue(ImportPatchRegistry.statesForInstalledMod(module.targetModId, null, states).isEmpty())
         val info = ImportedModPatchInfo(

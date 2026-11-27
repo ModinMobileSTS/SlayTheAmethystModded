@@ -2,37 +2,41 @@ package io.stamethyst.backend.mods.importing.patches
 
 import io.stamethyst.backend.mods.ImportedModPatchInfo
 import io.stamethyst.backend.mods.ImportedModPatchRecord
-import io.stamethyst.backend.mods.importing.patches.mods.chaofanmod.ChaofanModImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.downfall.DownfallImportPatchModule
-import io.stamethyst.backend.mods.importing.patches.mods.frieren.FrierenImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.firstperson.FirstPersonViewImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.jacketnoanoko.JacketNoAnoKoImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.ori.OriImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.spirebiomes.SpireBiomesImportPatchModule
-import io.stamethyst.backend.mods.importing.patches.mods.vupshion.VupShionImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.structure.DuplicateZipEntryPatchModule
 import io.stamethyst.backend.mods.importing.patches.structure.ManifestRootPatchModule
 import io.stamethyst.backend.mods.importing.patches.texture.AtlasFilterPatchModule
 import io.stamethyst.backend.mods.importing.patches.texture.AtlasOfflineDownscalePatchModule
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ImportPatchModuleDefaultsTest {
     @Test
-    fun vupShionVersion2_isRestoredWithoutMarkingArchivedVersionsOutdated() {
-        val module = VupShionImportPatchModule
-        assertEquals(2, module.version)
-        assertSame(module, ImportPatchRegistry.moduleForId(module.id))
-        for (version in 1..6) {
-            val info = ImportedModPatchInfo(
-                modId = "vupshionmod",
-                modName = "Shion",
-                appliedPatches = listOf(ImportedModPatchRecord(module.id, version))
-            )
-            assertEquals(version < 2, ImportPatchRegistry.hasOutdatedAppliedPatches(info))
+    fun removedSteamCompatPatches_areUnregisteredAndLegacyRecordsAreNotMarkedOutdated() {
+        val removedIds = listOf(
+            "mod.chaofanmod.steamworks",
+            "mod.frieren.anti_pirate",
+            "mod.vupshion.startup_compat",
+        )
+        removedIds.forEach { moduleId ->
+            assertNull(ImportPatchRegistry.moduleForId(moduleId))
+            assertNull(ImportPatchRegistry.currentVersion(moduleId))
+            for (version in 0..6) {
+                val info = ImportedModPatchInfo(
+                    modId = moduleId,
+                    modName = moduleId,
+                    appliedPatches = listOf(ImportedModPatchRecord(moduleId, version))
+                )
+                assertFalse(ImportPatchRegistry.hasOutdatedAppliedPatches(info))
+            }
         }
     }
 
@@ -87,11 +91,8 @@ class ImportPatchModuleDefaultsTest {
         ManifestRootPatchModule,
         AtlasFilterPatchModule,
         AtlasOfflineDownscalePatchModule,
-        FrierenImportPatchModule,
         DownfallImportPatchModule,
         FirstPersonViewImportPatchModule,
-        VupShionImportPatchModule,
-        ChaofanModImportPatchModule,
         JacketNoAnoKoImportPatchModule,
         OriImportPatchModule,
         SpireBiomesImportPatchModule,

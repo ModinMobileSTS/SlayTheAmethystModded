@@ -6,7 +6,7 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import io.stamethyst.backend.mods.importing.patches.ImportPatchRegistry
 import io.stamethyst.backend.mods.importing.patches.ImportPatchSettings
-import io.stamethyst.backend.mods.importing.patches.mods.chaofanmod.ChaofanModImportPatchModule
+import io.stamethyst.backend.mods.importing.patches.mods.downfall.DownfallImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.jacketnoanoko.JacketNoAnoKoImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.structure.DuplicateZipEntryPatchModule
 import io.stamethyst.backend.mods.importing.patches.texture.AtlasFilterPatchModule
@@ -92,7 +92,7 @@ class ImportedModPatchRegistryTest {
         val storagePath = File(RuntimePaths.optionalModsLibraryDir(roots.context), "Current.jar").absolutePath
         val expectedRecords = listOf(
             ImportedModPatchRecord(AtlasFilterPatchModule.id, 1),
-            ImportedModPatchRecord(ChaofanModImportPatchModule.id, 1),
+            ImportedModPatchRecord(DownfallImportPatchModule.id, 1),
         )
 
         ImportedModPatchRegistry.put(

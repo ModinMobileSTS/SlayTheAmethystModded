@@ -132,10 +132,7 @@ object LauncherConfig {
         "jvm_string_deduplication_enabled"
     private const val PREF_KEY_GLOBAL_ATLAS_FILTER_COMPAT = "compat_global_atlas_filter_compat"
     private const val PREF_KEY_MOD_MANIFEST_ROOT_COMPAT = "compat_mod_manifest_root_compat"
-    private const val PREF_KEY_FRIEREN_MOD_COMPAT = "compat_frieren_mod_compat"
     private const val PREF_KEY_DOWNFALL_IMPORT_COMPAT = "compat_downfall_import_compat"
-    private const val PREF_KEY_VUPSHION_MOD_COMPAT = "compat_vupshion_mod_compat"
-    private const val PREF_KEY_CHAOFANMOD_COMPAT = "compat_chaofanmod_compat"
     private const val PREF_KEY_JACKET_NO_ANO_KO_MOD_COMPAT = "compat_jacket_no_anoko_mod_compat"
     private const val PREF_KEY_FRAGMENT_SHADER_PRECISION_COMPAT =
         "compat_fragment_shader_precision_compat"
@@ -1678,16 +1675,6 @@ object LauncherConfig {
         }
     }
 
-    fun isFrierenModCompatEnabled(context: Context): Boolean {
-        return prefs(context).getBoolean(PREF_KEY_FRIEREN_MOD_COMPAT, true)
-    }
-
-    fun setFrierenModCompatEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit {
-            putBoolean(PREF_KEY_FRIEREN_MOD_COMPAT, enabled)
-        }
-    }
-
     fun isDownfallImportCompatEnabled(context: Context): Boolean {
         return prefs(context).getBoolean(PREF_KEY_DOWNFALL_IMPORT_COMPAT, true)
     }
@@ -1695,26 +1682,6 @@ object LauncherConfig {
     fun setDownfallImportCompatEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit {
             putBoolean(PREF_KEY_DOWNFALL_IMPORT_COMPAT, enabled)
-        }
-    }
-
-    fun isVupShionModCompatEnabled(context: Context): Boolean {
-        return prefs(context).getBoolean(PREF_KEY_VUPSHION_MOD_COMPAT, true)
-    }
-
-    fun setVupShionModCompatEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit {
-            putBoolean(PREF_KEY_VUPSHION_MOD_COMPAT, enabled)
-        }
-    }
-
-    fun isChaofanModCompatEnabled(context: Context): Boolean {
-        return prefs(context).getBoolean(PREF_KEY_CHAOFANMOD_COMPAT, true)
-    }
-
-    fun setChaofanModCompatEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit {
-            putBoolean(PREF_KEY_CHAOFANMOD_COMPAT, enabled)
         }
     }
 

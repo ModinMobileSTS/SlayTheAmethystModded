@@ -16,12 +16,9 @@ import io.stamethyst.backend.mods.MtsLaunchManifestValidator
 import io.stamethyst.backend.mods.OptionalModStorageCoordinator
 import io.stamethyst.backend.mods.importing.patches.ImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.ImportPatchRegistry
-import io.stamethyst.backend.mods.importing.patches.mods.chaofanmod.ChaofanModImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.downfall.DownfallImportPatchModule
-import io.stamethyst.backend.mods.importing.patches.mods.frieren.FrierenImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.jacketnoanoko.JacketNoAnoKoImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.ori.OriImportPatchModule
-import io.stamethyst.backend.mods.importing.patches.mods.vupshion.VupShionImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.structure.ManifestRootPatchModule
 import io.stamethyst.backend.mods.importing.patches.texture.AtlasFilterPatchModule
 import io.stamethyst.backend.mods.importing.patches.texture.AtlasOfflineDownscalePatchModule
@@ -668,13 +665,10 @@ internal object ModImportExecutor {
         var downscaledAtlasRuntimeMemorySavedMb = 0
         var patchedManifestRootEntries = 0
         var patchedManifestRootPrefix = ""
-        var patchedFrieren = false
         var patchedDownfallClassEntries = 0
         var patchedDownfallMerchant = 0
         var patchedDownfallHexaghost = 0
         var patchedDownfallBossPanel = 0
-        var patchedVupShion = false
-        var patchedChaofanMod = false
         var patchedJacketShaderEntries = 0
         var patchedJacketVersionDirectives = 0
         var patchedJacketPrecisionBlocks = 0
@@ -708,15 +702,12 @@ internal object ModImportExecutor {
                     patchedManifestRootEntries += result.metrics["patchedFileEntries"] ?: 0
                     patchedManifestRootPrefix = result.attributes["sourceRootPrefix"].orEmpty()
                 }
-                FrierenImportPatchModule.id -> patchedFrieren = true
                 DownfallImportPatchModule.id -> {
                     patchedDownfallClassEntries += result.metrics["patchedClassEntries"] ?: 0
                     patchedDownfallMerchant += result.metrics["patchedMerchantClassEntries"] ?: 0
                     patchedDownfallHexaghost += result.metrics["patchedHexaghostBodyClassEntries"] ?: 0
                     patchedDownfallBossPanel += result.metrics["patchedBossMechanicPanelClassEntries"] ?: 0
                 }
-                VupShionImportPatchModule.id -> patchedVupShion = true
-                ChaofanModImportPatchModule.id -> patchedChaofanMod = true
                 JacketNoAnoKoImportPatchModule.id -> {
                     patchedJacketShaderEntries += result.metrics["patchedShaderEntries"] ?: 0
                     patchedJacketVersionDirectives += result.metrics["removedDesktopVersionDirectives"] ?: 0
@@ -751,13 +742,10 @@ internal object ModImportExecutor {
             downscaledAtlasRuntimeMemorySavedMb = downscaledAtlasRuntimeMemorySavedMb,
             patchedManifestRootEntries = patchedManifestRootEntries,
             patchedManifestRootPrefix = patchedManifestRootPrefix,
-            patchedFrierenAntiPirateMethod = patchedFrieren,
             patchedDownfallClassEntries = patchedDownfallClassEntries,
             patchedDownfallMerchantClassEntries = patchedDownfallMerchant,
             patchedDownfallHexaghostBodyClassEntries = patchedDownfallHexaghost,
             patchedDownfallBossMechanicPanelClassEntries = patchedDownfallBossPanel,
-            patchedVupShionWebButtonConstructor = patchedVupShion,
-            patchedChaofanModSteamworksHelperInitialization = patchedChaofanMod,
             patchedJacketNoAnoKoShaderEntries = patchedJacketShaderEntries,
             patchedJacketNoAnoKoDesktopVersionDirectives = patchedJacketVersionDirectives,
             patchedJacketNoAnoKoFragmentPrecisionBlocks = patchedJacketPrecisionBlocks,

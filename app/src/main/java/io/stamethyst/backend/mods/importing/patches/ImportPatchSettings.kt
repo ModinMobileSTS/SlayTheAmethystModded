@@ -2,11 +2,8 @@ package io.stamethyst.backend.mods.importing.patches
 
 import android.content.Context
 import io.stamethyst.backend.mods.CompatibilitySettings
-import io.stamethyst.backend.mods.importing.patches.mods.chaofanmod.ChaofanModImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.downfall.DownfallImportPatchModule
-import io.stamethyst.backend.mods.importing.patches.mods.frieren.FrierenImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.jacketnoanoko.JacketNoAnoKoImportPatchModule
-import io.stamethyst.backend.mods.importing.patches.mods.vupshion.VupShionImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.structure.ManifestRootPatchModule
 import io.stamethyst.backend.mods.importing.patches.texture.AtlasFilterPatchModule
 import io.stamethyst.backend.mods.importing.patches.texture.AtlasOfflineDownscalePatchModule
@@ -68,10 +65,7 @@ internal object ImportPatchSettings {
             AtlasOfflineDownscalePatchModule.id ->
                 LauncherConfig.isWorkshopAutoImportAtlasDownscaleEnabled(context)
 
-            FrierenImportPatchModule.id -> CompatibilitySettings.isFrierenModCompatEnabled(context)
             DownfallImportPatchModule.id -> CompatibilitySettings.isDownfallImportCompatEnabled(context)
-            VupShionImportPatchModule.id -> CompatibilitySettings.isVupShionModCompatEnabled(context)
-            ChaofanModImportPatchModule.id -> CompatibilitySettings.isChaofanModCompatEnabled(context)
             JacketNoAnoKoImportPatchModule.id ->
                 CompatibilitySettings.isJacketNoAnoKoModCompatEnabled(context)
 
@@ -90,17 +84,8 @@ internal object ImportPatchSettings {
             AtlasOfflineDownscalePatchModule.id ->
                 LauncherConfig.setWorkshopAutoImportAtlasDownscaleEnabled(context, enabled)
 
-            FrierenImportPatchModule.id ->
-                CompatibilitySettings.setFrierenModCompatEnabled(context, enabled)
-
             DownfallImportPatchModule.id ->
                 CompatibilitySettings.setDownfallImportCompatEnabled(context, enabled)
-
-            VupShionImportPatchModule.id ->
-                CompatibilitySettings.setVupShionModCompatEnabled(context, enabled)
-
-            ChaofanModImportPatchModule.id ->
-                CompatibilitySettings.setChaofanModCompatEnabled(context, enabled)
 
             JacketNoAnoKoImportPatchModule.id ->
                 CompatibilitySettings.setJacketNoAnoKoModCompatEnabled(context, enabled)

@@ -3,15 +3,12 @@ package io.stamethyst.backend.mods.importing.patches
 import android.content.Context
 import io.stamethyst.backend.mods.ImportedModPatchInfo
 import io.stamethyst.backend.mods.importing.ImportPatchCategory
-import io.stamethyst.backend.mods.importing.patches.mods.chaofanmod.ChaofanModImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.downfall.DownfallImportPatchModule
-import io.stamethyst.backend.mods.importing.patches.mods.frieren.FrierenImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.firstperson.FirstPersonViewImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.jacketnoanoko.JacketNoAnoKoImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.ori.OriImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.spirebiomes.SpireBiomesImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.mods.superfastmode.SuperFastModeImportPatchModule
-import io.stamethyst.backend.mods.importing.patches.mods.vupshion.VupShionImportPatchModule
 import io.stamethyst.backend.mods.importing.patches.structure.DuplicateZipEntryPatchModule
 import io.stamethyst.backend.mods.importing.patches.structure.ManifestRootPatchModule
 import io.stamethyst.backend.mods.importing.patches.texture.AtlasFilterPatchModule
@@ -39,12 +36,9 @@ internal object ImportPatchRegistry {
         AtlasFilterPatchModule,
         AtlasOfflineDownscalePatchModule,
         JacketNoAnoKoImportPatchModule,
-        FrierenImportPatchModule,
         DownfallImportPatchModule,
         FirstPersonViewImportPatchModule,
         SuperFastModeImportPatchModule,
-        VupShionImportPatchModule,
-        ChaofanModImportPatchModule,
         OriImportPatchModule,
         SpireBiomesImportPatchModule
     )
