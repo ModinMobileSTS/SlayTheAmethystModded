@@ -1770,12 +1770,21 @@ internal class WorkshopViewModel : ViewModel() {
         )
         persistDownloadTaskAsync {
             WorkshopDownloadTaskStore(context).removeAndMarkDeleted(task.publishedFileId)
-            metadataStore?.remove(details.summary.appId, details.summary.publishedFileId)
-                    RuntimePaths.workshopItemDirs(
-                        context,
-                        details.summary.appId,
-                        details.summary.publishedFileId,
-                    ).forEach { it.deleteRecursively() }
+            val restored = metadataStore?.restoreInstalledOrRemove(details.summary.appId, details.summary.publishedFileId)
+            RuntimePaths.workshopItemDirs(
+                context,
+                details.summary.appId,
+                details.summary.publishedFileId,
+            ).forEach { it.deleteRecursively() }
+            if (restored != null) {
+                viewModelScope.launch {
+                    uiState = uiState.copy(
+                        installedMods = listOf(restored) + uiState.installedMods.filterNot {
+                            it.appId == restored.appId && it.publishedFileId == restored.publishedFileId
+                        },
+                    )
+                }
+            }
             WorkshopDownloadProcessService.startNextQueued(context)
         }
     }
@@ -1971,7 +1980,16 @@ internal class WorkshopViewModel : ViewModel() {
         )
         persistDownloadTaskAsync {
             WorkshopDownloadCenterStore.persistUpsert(queuedTask)
-            metadataStore?.upsert(queuedRecord)
+            val persisted = metadataStore?.markQueuedDownload(queuedRecord)
+            if (persisted != null && persisted != queuedRecord) {
+                viewModelScope.launch {
+                    uiState = uiState.copy(
+                        installedMods = listOf(persisted) + uiState.installedMods.filterNot {
+                            it.appId == persisted.appId && it.publishedFileId == persisted.publishedFileId
+                        },
+                    )
+                }
+            }
             WorkshopDownloadProcessService.startNextQueued(context)
         }
     }

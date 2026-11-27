@@ -2668,34 +2668,55 @@ class MainScreenViewModel : ViewModel() {
             taskStore.appendLog(pending.publishedFileId, "用户已选择 ${importFiles.size} 个 jar，进入市场导入修补")
             host.runOnUiThread { refresh(host) }
             var lastProgressMessage = ""
+            var lastPhaseMessage = ""
+            var lastTaskPersistAtMillis = 0L
+            var lastMetadataPersistAtMillis = 0L
             val importResult = WorkshopAutoImporter.importDownloadedJars(
                 context = appContext,
                 details = details,
                 jarFiles = importFiles,
                 onProgress = { progress ->
+                    val now = System.currentTimeMillis()
+                    val clampedPercent = progress.percent.coerceIn(0, 100)
                     val progressMessage = progress.toWorkshopImportStatusMessage()
-                    taskStore.upsertOrUpdateWorkshopImportTask(
-                        details = details,
-                        status = WorkshopDownloadTaskStatus.Downloading,
-                        message = progressMessage,
-                        progressPercent = progress.percent.coerceIn(0, 100),
-                    )
-                    metadataStore.updateState(
-                        appId = pending.appId,
-                        publishedFileId = pending.publishedFileId,
-                        state = WorkshopModCardState.Downloading,
-                        statusText = progressMessage,
-                    )
-                    if (progressMessage != lastProgressMessage) {
+                    val phaseChanged = progress.message != lastPhaseMessage
+                    val shouldPersistTask = lastTaskPersistAtMillis == 0L ||
+                        clampedPercent >= 100 ||
+                        phaseChanged ||
+                        now - lastTaskPersistAtMillis >= 500L
+                    if (shouldPersistTask) {
+                        taskStore.upsertOrUpdateWorkshopImportTask(
+                            details = details,
+                            status = WorkshopDownloadTaskStatus.Downloading,
+                            message = progressMessage,
+                            progressPercent = clampedPercent,
+                        )
+                        lastTaskPersistAtMillis = now
+                    }
+                    val shouldPersistMetadata = lastMetadataPersistAtMillis == 0L ||
+                        (phaseChanged && now - lastMetadataPersistAtMillis >= 1_500L)
+                    if (shouldPersistMetadata) {
+                        metadataStore.updateState(
+                            appId = pending.appId,
+                            publishedFileId = pending.publishedFileId,
+                            state = WorkshopModCardState.Downloading,
+                            statusText = progressMessage,
+                        )
+                        lastMetadataPersistAtMillis = now
+                    }
+                    if (phaseChanged || (clampedPercent >= 100 && progressMessage != lastProgressMessage)) {
                         taskStore.appendLog(pending.publishedFileId, progressMessage)
                         lastProgressMessage = progressMessage
+                    }
+                    if (phaseChanged) {
+                        lastPhaseMessage = progress.message
                     }
                     host.runOnUiThread {
                         setBusy(
                             busy = true,
                             message = UiText.DynamicString(progressMessage),
                             operation = UiBusyOperation.MOD_IMPORT,
-                            progressPercent = progress.percent.coerceIn(0, 100),
+                            progressPercent = clampedPercent,
                         )
                     }
                 },

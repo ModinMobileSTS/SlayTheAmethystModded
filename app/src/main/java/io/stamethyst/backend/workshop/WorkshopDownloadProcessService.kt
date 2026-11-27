@@ -412,7 +412,7 @@ class WorkshopDownloadProcessService : Service() {
             }
             StopReason.Cancel -> {
                 taskStore.removeAndMarkDeleted(publishedFileId)
-                WorkshopMetadataStore(applicationContext).remove(appId, publishedFileId)
+                WorkshopMetadataStore(applicationContext).restoreInstalledOrRemove(appId, publishedFileId)
                 RuntimePaths.workshopItemDirs(applicationContext, appId, publishedFileId)
                     .forEach { it.deleteRecursively() }
             }
@@ -713,36 +713,57 @@ class WorkshopDownloadProcessService : Service() {
                                 if (canAutoImportDownloadedJars) {
                                     val jarFiles = jarArtifacts.map { artifact -> File(outputDir, artifact.relativePath) }
                                     var lastAutoImportProgressMessage = ""
+                                    var lastAutoImportPhaseMessage = ""
+                                    var lastAutoImportTaskPersistAtMillis = 0L
+                                    var lastAutoImportMetadataPersistAtMillis = 0L
                                     when (val importResult = WorkshopAutoImporter.importDownloadedJars(
                                         context = applicationContext,
                                         details = details,
                                         jarFiles = jarFiles,
                                         onProgress = { progress ->
+                                            val now = System.currentTimeMillis()
+                                            val clampedPercent = progress.percent.coerceIn(0, 100)
                                             val progressMessage = progress.toDownloadStatusMessage()
-                                            taskStore.update(details.summary.publishedFileId) {
-                                                it.copy(
-                                                    status = WorkshopDownloadTaskStatus.Downloading,
-                                                    message = progressMessage,
-                                                    progressPercent = progress.percent.coerceIn(0, 100),
-                                                    updatedAtMillis = System.currentTimeMillis(),
-                                                    preservePartialDownload = false,
-                                                )
+                                            val phaseChanged = progress.message != lastAutoImportPhaseMessage
+                                            val shouldPersistTask = lastAutoImportTaskPersistAtMillis == 0L ||
+                                                clampedPercent >= 100 ||
+                                                phaseChanged ||
+                                                now - lastAutoImportTaskPersistAtMillis >= PROGRESS_PERSIST_INTERVAL_MS
+                                            if (shouldPersistTask) {
+                                                taskStore.update(details.summary.publishedFileId) {
+                                                    it.copy(
+                                                        status = WorkshopDownloadTaskStatus.Downloading,
+                                                        message = progressMessage,
+                                                        progressPercent = clampedPercent,
+                                                        updatedAtMillis = now,
+                                                        preservePartialDownload = false,
+                                                    )
+                                                }
+                                                lastAutoImportTaskPersistAtMillis = now
                                             }
-                                            metadataStore.updateState(
-                                                appId = details.summary.appId,
-                                                publishedFileId = details.summary.publishedFileId,
-                                                state = WorkshopModCardState.Downloading,
-                                                statusText = progressMessage,
-                                            )
-                                            if (progressMessage != lastAutoImportProgressMessage) {
+                                            val shouldPersistMetadata = lastAutoImportMetadataPersistAtMillis == 0L ||
+                                                (phaseChanged && now - lastAutoImportMetadataPersistAtMillis >= AUTO_IMPORT_METADATA_PERSIST_INTERVAL_MS)
+                                            if (shouldPersistMetadata) {
+                                                metadataStore.updateState(
+                                                    appId = details.summary.appId,
+                                                    publishedFileId = details.summary.publishedFileId,
+                                                    state = WorkshopModCardState.Downloading,
+                                                    statusText = progressMessage,
+                                                )
+                                                lastAutoImportMetadataPersistAtMillis = now
+                                            }
+                                            if (phaseChanged || (clampedPercent >= 100 && progressMessage != lastAutoImportProgressMessage)) {
                                                 taskStore.appendLog(details.summary.publishedFileId, progressMessage)
                                                 lastAutoImportProgressMessage = progressMessage
+                                            }
+                                            if (phaseChanged) {
+                                                lastAutoImportPhaseMessage = progress.message
                                             }
                                             sendProgress(
                                                 receiver = receiver,
                                                 message = progressMessage,
                                                 taskStatus = "Downloading",
-                                                progressPercent = progress.percent.coerceIn(0, 100),
+                                                progressPercent = clampedPercent,
                                             )
                                         },
                                     )) {
@@ -759,7 +780,12 @@ class WorkshopDownloadProcessService : Service() {
                                         is WorkshopAutoImportResult.Failed -> {
                                             message = "$downloadedMessage，自动导入失败：${importResult.message}"
                                             if (preserveExistingUntilAutoImportFinishes) {
-                                                existingRecord!!.withPendingInstall(details, jarArtifacts, message)
+                                                val current = metadataStore.findByPublishedFileId(
+                                                    details.summary.appId,
+                                                    details.summary.publishedFileId,
+                                                )
+                                                val latestExisting = mergeExistingRecordWithDiskState(existingRecord!!, current)
+                                                latestExisting.withPendingInstall(details, jarArtifacts, message)
                                             } else {
                                                 downloadedRecord.copy(statusText = "自动导入失败，请手动导入")
                                             }
@@ -772,7 +798,12 @@ class WorkshopDownloadProcessService : Service() {
                                         downloadedMessage
                                     }
                                     if (preserveExistingUntilAutoImportFinishes) {
-                                        existingRecord!!.withPendingInstall(details, jarArtifacts, message)
+                                        val current = metadataStore.findByPublishedFileId(
+                                            details.summary.appId,
+                                            details.summary.publishedFileId,
+                                        )
+                                        val latestExisting = mergeExistingRecordWithDiskState(existingRecord!!, current)
+                                        latestExisting.withPendingInstall(details, jarArtifacts, message)
                                     } else downloadedRecord
                                 }
                             } else {
@@ -827,6 +858,9 @@ class WorkshopDownloadProcessService : Service() {
                 }
             }
         } catch (throwable: Throwable) {
+            // Clear the worker thread's interrupt status before persisting pause/cancel/failure
+            // state so FileChannel locking and cleanup I/O cannot fail with ClosedByInterruptException.
+            Thread.interrupted()
             val revoked = generateSequence(throwable) { it.cause?.takeUnless { cause -> cause === it } }
                 .take(12).any { it is top.apricityx.workshop.steam.protocol.SteamSessionRevokedException }
             when (requestedStops[downloadKey] ?: StopReason.Pause.takeIf { revoked }) {
@@ -865,9 +899,22 @@ class WorkshopDownloadProcessService : Service() {
                     }
                     taskStore.appendLog(details.summary.publishedFileId, "下载已取消，已清理输出目录")
                     if (!explicitlyDeleted && existingRecord != null) {
-                        metadataStore.upsert(existingRecord)
+                        val current = metadataStore.findByPublishedFileId(
+                            details.summary.appId,
+                            details.summary.publishedFileId,
+                        )
+                        val restored = resolveRestoredWorkshopRecord(
+                            existingRecord = existingRecord,
+                            currentRecord = current,
+                            targetUpdatedAtMillis = details.summary.updatedAtMillis,
+                            fallbackStatusText = existingRecord.statusText,
+                            preservePendingInstall = false,
+                        )
+                        if (restored != null) {
+                            metadataStore.upsert(restored)
+                        }
                     } else {
-                        metadataStore.remove(details.summary.appId, details.summary.publishedFileId)
+                        metadataStore.restoreInstalledOrRemove(details.summary.appId, details.summary.publishedFileId)
                     }
                     receiver?.send(RESULT_CANCELLED, Bundle().apply {
                         putString(EXTRA_MESSAGE, "下载已取消")
@@ -1179,10 +1226,16 @@ class WorkshopDownloadProcessService : Service() {
     ) {
         if (existingRecord != null) {
             val current = metadataStore.findByPublishedFileId(details.summary.appId, details.summary.publishedFileId)
-            metadataStore.upsert(existingRecord.copy(
-                pendingInstall = current?.pendingInstall,
-                statusText = if (current?.pendingInstall != null) fallbackStatusText else existingRecord.statusText,
-            ))
+            val restored = resolveRestoredWorkshopRecord(
+                existingRecord = existingRecord,
+                currentRecord = current,
+                targetUpdatedAtMillis = details.summary.updatedAtMillis,
+                fallbackStatusText = fallbackStatusText,
+                preservePendingInstall = true,
+            )
+            if (restored != null) {
+                metadataStore.upsert(restored)
+            }
             return
         }
         metadataStore.updateState(
@@ -1435,8 +1488,67 @@ private fun WorkshopDownloadProgress.downloadLogLine(): String = buildString {
 }
 
 private const val PROGRESS_PERSIST_INTERVAL_MS = 500L
+private const val AUTO_IMPORT_METADATA_PERSIST_INTERVAL_MS = 1_500L
 private const val PROGRESS_LOG_INTERVAL_MS = 15_000L
 private const val PROGRESS_LOG_PERCENT_STEP = 5
+
+internal fun mergeExistingRecordWithDiskState(
+    existingRecord: WorkshopInstalledModRecord,
+    currentRecord: WorkshopInstalledModRecord?,
+): WorkshopInstalledModRecord {
+    if (currentRecord == null) return existingRecord
+    val mergedPreview = currentRecord.localPreviewImagePath.ifBlank { existingRecord.localPreviewImagePath }
+    val currentHasLiveInstalledPaths = currentRecord.hasLiveInstalledPayloadOnDisk()
+    return if (currentHasLiveInstalledPaths) {
+        existingRecord.copy(
+            localJarPath = currentRecord.localJarPath,
+            localJarPaths = currentRecord.localJarPaths,
+            contentKind = currentRecord.contentKind,
+            contentPath = currentRecord.contentPath,
+            localPreviewImagePath = mergedPreview,
+        )
+    } else {
+        existingRecord.copy(localPreviewImagePath = mergedPreview)
+    }
+}
+
+internal fun resolveRestoredWorkshopRecord(
+    existingRecord: WorkshopInstalledModRecord,
+    currentRecord: WorkshopInstalledModRecord?,
+    targetUpdatedAtMillis: Long,
+    fallbackStatusText: String,
+    preservePendingInstall: Boolean,
+): WorkshopInstalledModRecord? {
+    if (currentRecord != null &&
+        currentRecord.pendingInstall == null &&
+        (currentRecord.cardState == WorkshopModCardState.ImportedPatched ||
+            currentRecord.cardState == WorkshopModCardState.ContentPackageInstalled) &&
+        targetUpdatedAtMillis > 0L &&
+        currentRecord.updatedAtMillis >= targetUpdatedAtMillis &&
+        currentRecord.hasLiveInstalledPayloadOnDisk()
+    ) {
+        // The replacement install already completed and was committed; do not roll it back.
+        return null
+    }
+    val merged = mergeExistingRecordWithDiskState(existingRecord, currentRecord)
+    val pending = if (preservePendingInstall) currentRecord?.pendingInstall else null
+    return merged.copy(
+        pendingInstall = pending,
+        statusText = if (pending != null) fallbackStatusText else merged.statusText,
+    )
+}
+
+private fun WorkshopInstalledModRecord.hasLiveInstalledPayloadOnDisk(): Boolean {
+    if (contentKind == WorkshopInstalledContentKind.ContentPackage) {
+        val path = resolvedContentPath()
+        return path.isNotBlank() && File(path).isDirectory
+    }
+    val paths = allLocalJarPaths()
+    return paths.isNotEmpty() && paths.all { path ->
+        val file = File(path)
+        file.isAbsolute && file.isFile
+    }
+}
 
 private fun buildInitialDownloadLog(details: WorkshopItemDetails): String = buildString {
     appendLine("创意工坊下载日志")
