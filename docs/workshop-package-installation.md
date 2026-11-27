@@ -7,7 +7,7 @@
 - 创意工坊新安装统一写入 `sts/steamapps/workshop/content/<App ID>/<Workshop ID>/`，保留 Steam 原有文件名、层级、大小写、空目录及原始标签；启动器索引外置在 `sts/mod_packages/steam-layout/<App ID>/<Workshop ID>/`，不写入 Steam 文件树。本地导入的新安装写入 `sts/mod_packages/local/`。含可加载 JAR 的工坊包走现有导入修补流程；不含 JAR 的工坊包统一作为通用创意工坊内容包直接发布，不做针对 Texture Replacer 或特定模组的特判。包含可识别 MTS JAR 的本地 ZIP 可以连同旁置文件导入；不自动探测 ZIP 以外的本地归档格式。
 - `sts/mods_library` 里的已有 JAR、`sts/steamapps/common/SlayTheSpire/texPacks` 里的已有贴图包，以及旧版写入 `sts/mod_packages/workshop/` 的工坊包仍原地读取并继续通过现有 `.mts_mod_file_list`、`.workshop` 清单与缓存快启链路加载，不需要迁移。新旧 JAR 共用启用名单、优先级、分组和加载逻辑；同一工坊条目在新旧两处同时存在且更新时间相同时优先暴露 Steam 目录。新包文件在暂存与校验完成后才原子发布；更新同条目时替换旧树并继承原启用状态、显式优先级、收藏和备注。
 - Texture Replacer 等依赖 `Loader.WORKSHOP_INFOS` 或 `SteamUGC` 的模组直接从启动清单读到原本的 Workshop ID、标题、标签和内容目录，在游戏内对应模组配置面板中原生启用、关闭和排序（启动器不再单独读写 `pack_order.json` 或对贴图包做特殊分流）。混合包的 JAR 和旁置资源可以同时使用。不按模组名、简介或 ID 特判。
-- 当前缓存包会改变 JAR 的来源路径，而且按文件名命名缓存 JAR。选中的包有旁置文件，或两个选中 JAR 文件名相同，本次走普通启动，不修改全局缓存偏好。单 JAR 和独立无 JAR 工坊内容包不因新目录自动禁用快启。依赖旁置资源的包尚未验证在真正的缓存命中路径运行。
+- 快启缓存（`MtsPatchCache`，`schema|10`）改为原位只读加载原始模组 JAR，并通过 `mod-sources.tsv` 按 `Loader.MODINFOS` 顺序记录真实原路径与极小的按模组补丁覆盖包（`package/override-<index>.jar`，仅在存在指向该模组的 `OUTJAR` 补丁类时生成）；命中缓存时自动将 `Loader.MODINFOS[i].jarURL` 及被覆盖类的 `CodeSource` 还原为原始模组 JAR 路径。因此不再整包复制未改动模组 JAR，带旁置资源的包与同名 JAR 模组均支持快启，无需回退普通启动。
 - 若旧安装已经缺少原包的外置资源，需重新下载该条目；启动器不会猜测重建已删除的文件。
 
 ## 手动迁移旧库

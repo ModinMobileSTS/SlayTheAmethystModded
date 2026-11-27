@@ -21,7 +21,7 @@ import java.util.zip.ZipOutputStream
 
 class MtsPatchCacheCoordinatorTest {
     @Test
-    fun duplicateCoreAndBundledJarsAreReadOnceWithoutChangingSchemaNineMarker() {
+    fun duplicateCoreAndBundledJarsAreReadOnceWithoutChangingSchemaTenMarker() {
         val root = Files.createTempDirectory("mts-patch-cache-deduplicated-").toFile()
         try {
             val jars = listOf("desktop", "mts", "basemod", "stslib", "bridge", "gdx", "compat", "floating", "ram")
@@ -54,7 +54,7 @@ class MtsPatchCacheCoordinatorTest {
             }
             val gdx = jars.getValue("gdx")
             val expectedLines = listOf(
-                "schema|9",
+                "schema|10",
                 expectedLine("desktop", jars.getValue("desktop")),
                 expectedLine("modthespire", jars.getValue("mts")),
                 expectedLine("basemod", jars.getValue("basemod")),
@@ -459,6 +459,80 @@ class MtsPatchCacheCoordinatorTest {
                     cachedJar = cachedJar,
                     packageDir = packageDir,
                     expectedMarker = "$marker\nchanged"
+                )
+            )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cacheCurrentValidatesModSourceManifestEvenWithoutPackageJars() {
+        val root = Files.createTempDirectory("mts-patch-cache-manifest-current-").toFile()
+        try {
+            val cacheRoot = File(root, "mts_patch_cache").apply { mkdirs() }
+            val cachedJar = File(cacheRoot, "desktop-1.0-modded.jar").apply {
+                writeBytes(ByteArray(1024 * 1024) { 1 })
+            }
+            val packageDir = File(cacheRoot, "package").apply { mkdirs() }
+            val markerFile = File(cacheRoot, ".mts_patch_cache").apply {
+                writeText("expected-marker", StandardCharsets.UTF_8)
+            }
+            val modJarA = writeFile(root, "workshop/646570/111/Same.jar", "mod-a")
+            val modJarB = writeFile(root, "workshop/646570/222/Same.jar", "mod-b")
+            val overrideJarB = writeFile(packageDir, "override-1.jar", "override-b")
+
+            val enc = java.util.Base64.getEncoder()
+            fun row(source: File, overrideName: String): String =
+                "${enc.encodeToString(source.absolutePath.toByteArray(StandardCharsets.UTF_8))}\t" +
+                    enc.encodeToString(overrideName.toByteArray(StandardCharsets.UTF_8))
+
+            val manifest = File(cacheRoot, "mod-sources.tsv")
+            manifest.writeText("schema=1\n${row(modJarA, "")}\n", StandardCharsets.UTF_8)
+
+            // Valid with zero package/override jars when all listed source jars exist.
+            overrideJarB.delete()
+            assertTrue(
+                MtsPatchCacheCoordinator.isCacheCurrent(
+                    markerFile = markerFile,
+                    cachedJar = cachedJar,
+                    packageDir = packageDir,
+                    expectedMarker = "expected-marker"
+                )
+            )
+
+            // Requires referenced override jar when specified.
+            manifest.writeText(
+                "schema=1\n${row(modJarA, "")}\n${row(modJarB, "override-1.jar")}\n",
+                StandardCharsets.UTF_8
+            )
+            assertFalse(
+                MtsPatchCacheCoordinator.isCacheCurrent(
+                    markerFile = markerFile,
+                    cachedJar = cachedJar,
+                    packageDir = packageDir,
+                    expectedMarker = "expected-marker"
+                )
+            )
+
+            writeFile(packageDir, "override-1.jar", "override-b")
+            assertTrue(
+                MtsPatchCacheCoordinator.isCacheCurrent(
+                    markerFile = markerFile,
+                    cachedJar = cachedJar,
+                    packageDir = packageDir,
+                    expectedMarker = "expected-marker"
+                )
+            )
+
+            // Deleting an original mod jar invalidates cache even if packageDir still has jars.
+            assertTrue(modJarA.delete())
+            assertFalse(
+                MtsPatchCacheCoordinator.isCacheCurrent(
+                    markerFile = markerFile,
+                    cachedJar = cachedJar,
+                    packageDir = packageDir,
+                    expectedMarker = "expected-marker"
                 )
             )
         } finally {

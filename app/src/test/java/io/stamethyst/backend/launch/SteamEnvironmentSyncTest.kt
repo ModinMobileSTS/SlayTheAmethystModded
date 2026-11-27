@@ -336,13 +336,11 @@ class SteamEnvironmentSyncTest {
         SteamEnvironmentSync.syncForLaunch(context)
 
         // Legacy-only selection exposes the FULL installed Workshop catalog (including disabled
-        // Steam-layout packages and raw workshop directories) while keeping patch cache eligible
-        // because disabled sidecar packages are not selected.
+        // Steam-layout packages and raw workshop directories).
         val legacyOnlyList = File(roots.rootDir, "legacy-only.list")
         OptionalModStorageCoordinator.writeMtsModFileList(legacyOnlyList, listOf(legacyFlatJar, legacyPkgJar))
         val legacyOnlyArgs = ArrayList<String>()
-        val legacyRequiresOriginal = WorkshopLaunchCatalog.append(context, legacyOnlyArgs, legacyOnlyList)
-        assertFalse(legacyRequiresOriginal)
+        WorkshopLaunchCatalog.append(context, legacyOnlyArgs, legacyOnlyList)
         val legacyCatalog = parseWorkshopCatalog(File(legacyOnlyList.parentFile, "${legacyOnlyList.name}.workshop"))
         assertEquals(
             mapOf(
@@ -355,13 +353,15 @@ class SteamEnvironmentSyncTest {
             legacyCatalog,
         )
 
-        // Selecting the sidecar package disables patch cache as expected
+        // Selecting a sidecar package still publishes the full catalog and stays eligible for in-place cache
         val sidecarSelectedList = File(roots.rootDir, "sidecar-selected.list")
         OptionalModStorageCoordinator.writeMtsModFileList(
             sidecarSelectedList,
             listOf(legacyFlatJar, disabledSidecarPkg.jars.single()),
         )
-        assertTrue(WorkshopLaunchCatalog.append(context, ArrayList(), sidecarSelectedList))
+        val sidecarArgs = ArrayList<String>()
+        WorkshopLaunchCatalog.append(context, sidecarArgs, sidecarSelectedList)
+        assertTrue(sidecarArgs.any { it.startsWith("-Damethyst.mts.workshop_catalog=") })
 
         // Mixed selection prefers Steam-layout path when workshop IDs tie on updatedAt
         val mixedList = File(roots.rootDir, "mixed.list")

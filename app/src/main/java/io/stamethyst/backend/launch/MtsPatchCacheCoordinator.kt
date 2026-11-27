@@ -10,9 +10,12 @@ import java.io.FileInputStream
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import java.util.Base64
 
 internal object MtsPatchCacheCoordinator {
     private const val MIN_CACHE_JAR_BYTES = 1024L * 1024L
+    private const val MOD_SOURCES_MANIFEST_FILE_NAME = "mod-sources.tsv"
+    private const val MOD_SOURCES_MANIFEST_HEADER = "schema=1"
     private const val PROPERTY_ENABLED = "amethyst.mts.patch_cache.enabled"
     private const val PROPERTY_CURRENT = "amethyst.mts.patch_cache.current"
     private const val PROPERTY_JAR = "amethyst.mts.patch_cache.jar"
@@ -120,7 +123,7 @@ internal object MtsPatchCacheCoordinator {
         if (expectedMarker.isEmpty() || !cachedJar.isFile || cachedJar.length() < MIN_CACHE_JAR_BYTES) {
             return false
         }
-        if (!hasPackageJars(packageDir)) {
+        if (!hasValidModCacheArtifacts(cachedJar.parentFile, packageDir)) {
             return false
         }
         val actualMarker = try {
@@ -132,6 +135,55 @@ internal object MtsPatchCacheCoordinator {
             ""
         }
         return actualMarker == expectedMarker
+    }
+
+    private fun hasValidModCacheArtifacts(cacheRoot: File?, packageDir: File): Boolean {
+        val manifestFile = cacheRoot?.let { File(it, MOD_SOURCES_MANIFEST_FILE_NAME) }
+        if (manifestFile != null && manifestFile.isFile) {
+            return isValidModSourceManifest(manifestFile, packageDir)
+        }
+        return hasPackageJars(packageDir)
+    }
+
+    private fun isValidModSourceManifest(manifestFile: File, packageDir: File): Boolean {
+        return try {
+            val lines = manifestFile.readLines(StandardCharsets.UTF_8)
+            if (lines.isEmpty() || lines[0] != MOD_SOURCES_MANIFEST_HEADER) {
+                return false
+            }
+            val decoder = Base64.getDecoder()
+            for (index in 1 until lines.size) {
+                val line = lines[index]
+                if (line.isEmpty()) {
+                    continue
+                }
+                val tab = line.indexOf('\t')
+                if (tab <= 0 || line.indexOf('\t', tab + 1) >= 0) {
+                    return false
+                }
+                val sourcePath = String(decoder.decode(line.substring(0, tab)), StandardCharsets.UTF_8)
+                val overrideName = String(decoder.decode(line.substring(tab + 1)), StandardCharsets.UTF_8)
+                if (sourcePath.isEmpty()) {
+                    return false
+                }
+                val sourceJar = File(sourcePath)
+                if (!sourceJar.isFile || sourceJar.length() <= 0L) {
+                    return false
+                }
+                if (overrideName.isNotEmpty()) {
+                    if (overrideName.contains('/') || overrideName.contains('\\') || overrideName == "." || overrideName == "..") {
+                        return false
+                    }
+                    val overrideJar = File(packageDir, overrideName)
+                    if (!overrideJar.isFile || overrideJar.length() <= 0L) {
+                        return false
+                    }
+                }
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun hasPackageJars(packageDir: File): Boolean {
@@ -178,7 +230,7 @@ internal object MtsPatchCacheCoordinator {
             readJarFingerprint
         )
         val coreLines = listOf(
-            "schema|9",
+            "schema|10",
             fingerprints.line("desktop", desktopJar),
             fingerprints.line("modthespire", mtsJar),
             fingerprints.line("basemod", baseModJar),

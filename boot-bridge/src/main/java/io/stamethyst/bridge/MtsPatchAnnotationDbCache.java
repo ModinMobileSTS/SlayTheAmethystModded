@@ -207,6 +207,10 @@ final class MtsPatchAnnotationDbCache {
         if (path != null) {
             keys.add("path:" + path);
         }
+        try {
+            keys.add("canonical:" + new File(url.toURI()).getCanonicalPath());
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void addFileNameKeys(Set<String> keys, String fileName, File packageDir) {

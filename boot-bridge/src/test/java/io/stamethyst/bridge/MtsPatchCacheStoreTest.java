@@ -127,14 +127,23 @@ public class MtsPatchCacheStoreTest {
             ));
 
             File cachedJar = new File(root, "desktop-1.0-modded.jar");
-            File packageJar = new File(root, "package/Example Mod-modded.jar");
+            File overrideJar = new File(root, "package/override-0.jar");
+            File legacyPackageJar = new File(root, "package/Example Mod-modded.jar");
             assertTrue(cachedJar.isFile());
-            assertTrue(packageJar.isFile());
+            assertTrue(overrideJar.isFile());
+            assertFalse("unmodified mod jar must not be copied wholesale into package/", legacyPackageJar.exists());
+            assertTrue(MtsPatchModSourceManifest.exists(root));
+            java.util.List<MtsPatchModSourceManifest.Entry> manifest =
+                    MtsPatchModSourceManifest.readAndValidate(root, new File(root, "package"));
+            assertNotNull(manifest);
+            assertEquals(1, manifest.size());
+            assertEquals(modJar.getAbsolutePath(), manifest.get(0).sourceJar.getAbsolutePath());
+            assertEquals(overrideJar.getAbsolutePath(), manifest.get(0).overrideJar.getAbsolutePath());
             assertTrue(hasJarEntry(cachedJar, "META-INF/MANIFEST.MF"));
             assertTrue(java.util.Arrays.equals("base".getBytes("UTF-8"), readJarEntry(cachedJar, "base/Base.class")));
             assertTrue(java.util.Arrays.equals("patched".getBytes("UTF-8"), readJarEntry(cachedJar, "base/Patched.class")));
-            assertTrue(java.util.Arrays.equals("mod".getBytes("UTF-8"), readJarEntry(packageJar, "example/ExampleMod.class")));
-            assertTrue(java.util.Arrays.equals("generated".getBytes("UTF-8"), readJarEntry(packageJar, "example/Generated.class")));
+            assertFalse("override jar must contain only OUTJAR patched classes", hasJarEntry(overrideJar, "example/ExampleMod.class"));
+            assertTrue(java.util.Arrays.equals("generated".getBytes("UTF-8"), readJarEntry(overrideJar, "example/Generated.class")));
         } finally {
             clearCacheProperties();
             resetStubTracking();
@@ -201,26 +210,24 @@ public class MtsPatchCacheStoreTest {
                     new File(root, "desktop-1.0-modded.jar").getAbsolutePath()
             ));
 
-            File rpcPackageJar = new File(root, "package/rpc-mod-modded.jar");
-            File metricsPackageJar = new File(root, "package/metrics-modded.jar");
-            assertTrue(rpcPackageJar.isFile());
-            assertTrue(metricsPackageJar.isFile());
+            // Unpatched mods stay in place on disk, so both original jars retain all their
+            // directory entries (including shared `com/github/`) without writing package copies.
+            File packageDir = new File(root, "package");
+            assertFalse(new File(packageDir, "rpc-mod-modded.jar").exists());
+            assertFalse(new File(packageDir, "metrics-modded.jar").exists());
+            assertFalse(new File(packageDir, "override-0.jar").exists());
+            assertFalse(new File(packageDir, "override-1.jar").exists());
 
-            // Spring resolves `classpath*:com/github/**` by enumerating getResources("com/github/"),
-            // which only matches jars physically containing that directory entry. Both package jars
-            // must therefore keep the shared prefixes even though MTS assigned them to one mod.
-            assertTrue(hasJarEntry(rpcPackageJar, "com/github/"));
-            assertTrue(hasJarEntry(rpcPackageJar, "com/github/paopaoyue/"));
-            assertTrue(hasJarEntry(rpcPackageJar, "com/github/paopaoyue/rpcmod/"));
-            assertTrue(hasJarEntry(metricsPackageJar, "com/github/"));
-            assertTrue(hasJarEntry(metricsPackageJar, "com/github/paopaoyue/"));
-            assertTrue(hasJarEntry(metricsPackageJar, "com/github/paopaoyue/metrics/"));
-
-            // Class ownership must still be respected: no mod may leak another mod's classes.
-            assertTrue(hasJarEntry(rpcPackageJar, "com/github/paopaoyue/rpcmod/RpcApp.class"));
-            assertFalse(hasJarEntry(rpcPackageJar, "com/github/paopaoyue/metrics/MetricsCaller.class"));
-            assertTrue(hasJarEntry(metricsPackageJar, "com/github/paopaoyue/metrics/MetricsCaller.class"));
-            assertFalse(hasJarEntry(metricsPackageJar, "com/github/paopaoyue/rpcmod/RpcApp.class"));
+            java.util.List<MtsPatchModSourceManifest.Entry> manifest =
+                    MtsPatchModSourceManifest.readAndValidate(root, packageDir);
+            assertNotNull(manifest);
+            assertEquals(2, manifest.size());
+            assertEquals(rpcJar.getAbsolutePath(), manifest.get(0).sourceJar.getAbsolutePath());
+            assertNull(manifest.get(0).overrideJar);
+            assertEquals(metricsJar.getAbsolutePath(), manifest.get(1).sourceJar.getAbsolutePath());
+            assertNull(manifest.get(1).overrideJar);
+            assertTrue(hasJarEntry(rpcJar, "com/github/"));
+            assertTrue(hasJarEntry(metricsJar, "com/github/"));
         } finally {
             clearCacheProperties();
             resetStubTracking();
@@ -472,14 +479,21 @@ public class MtsPatchCacheStoreTest {
                     readJarEntry(cachedJar, "base/Base.class")
             );
 
-            // Overrides belong to the main jar only: mod package jars are untouched.
-            File packageJarFile = new File(root, "package/Example Mod-modded.jar");
-            assertTrue(packageJarFile.isFile());
+            // Overrides belong to the main jar only: unpatched mod jars are referenced in place
+            // without creating any override jar or copying base-game overrides into them.
+            assertFalse(new File(root, "package/Example Mod-modded.jar").exists());
+            assertFalse(new File(root, "package/override-0.jar").exists());
+            java.util.List<MtsPatchModSourceManifest.Entry> manifest =
+                    MtsPatchModSourceManifest.readAndValidate(root, new File(root, "package"));
+            assertNotNull(manifest);
+            assertEquals(1, manifest.size());
+            assertEquals(modJar.getAbsolutePath(), manifest.get(0).sourceJar.getAbsolutePath());
+            assertNull(manifest.get(0).overrideJar);
             assertArrayEquals(
                     "mod".getBytes("UTF-8"),
-                    readJarEntry(packageJarFile, "example/ExampleMod.class")
+                    readJarEntry(modJar, "example/ExampleMod.class")
             );
-            assertFalse(hasJarEntry(packageJarFile, "com/megacrit/brand/New.class"));
+            assertFalse(hasJarEntry(modJar, "com/megacrit/brand/New.class"));
         } finally {
             MtsPatchCacheStore.pendingCompiledClassOverrides = null;
             clearCacheProperties();
@@ -599,25 +613,31 @@ public class MtsPatchCacheStoreTest {
                     MtsPatchCacheStore.lastCacheJarThreadNames.size() > 1
             );
 
+            java.util.List<MtsPatchModSourceManifest.Entry> manifest =
+                    MtsPatchModSourceManifest.readAndValidate(root, new File(root, "package"));
+            assertNotNull(manifest);
+            assertEquals(modCount, manifest.size());
             for (int index = 0; index < modCount; index++) {
                 String modId = "mod" + index;
-                File packageJar = new File(root, "package/Mod" + index + "-modded.jar");
-                assertTrue("Missing package jar for " + modId, packageJar.isFile());                assertArrayEquals(
-                        "Mod body landed in the wrong package jar",
-                        ("body-" + index).getBytes("UTF-8"),
-                        readJarEntry(packageJar, modId + "/Entry.class")
+                File overrideJar = new File(root, "package/override-" + index + ".jar");
+                assertTrue("Missing override jar for " + modId, overrideJar.isFile());
+                assertEquals(modJars[index].getAbsolutePath(), manifest.get(index).sourceJar.getAbsolutePath());
+                assertEquals(overrideJar.getAbsolutePath(), manifest.get(index).overrideJar.getAbsolutePath());
+                assertNull(
+                        "Unpatched mod classes must stay in the original jar rather than override jar",
+                        readJarEntry(overrideJar, modId + "/Entry.class")
                 );
                 assertArrayEquals(
-                        "OUTJAR entry landed in the wrong package jar",
+                        "OUTJAR entry landed in the wrong override jar",
                         ("generated-" + index).getBytes("UTF-8"),
-                        readJarEntry(packageJar, modId + "/Generated.class")
+                        readJarEntry(overrideJar, modId + "/Generated.class")
                 );
-                // Each package jar must carry only its own mod's classes.
+                // Each override jar must carry only its own mod's OUTJAR classes.
                 for (int other = 0; other < modCount; other++) {
                     if (other != index) {
                         assertNull(
-                                "Package jar leaked another mod's class",
-                                readJarEntry(packageJar, "mod" + other + "/Entry.class")
+                                "Override jar leaked another mod's class",
+                                readJarEntry(overrideJar, "mod" + other + "/Generated.class")
                         );
                     }
                 }
@@ -630,7 +650,7 @@ public class MtsPatchCacheStoreTest {
     }
 
     @Test
-    public void packageJarFastPath_writesDuplicateTargetNamesSerially() throws Exception {
+    public void packageJarFastPath_preservesDuplicateBasenameModsWithoutCollision() throws Exception {
         File root = Files.createTempDirectory("mts-patch-cache-dupe-").toFile();
         try {
             setCacheProperties(root);
@@ -639,9 +659,8 @@ public class MtsPatchCacheStoreTest {
             writeJar(baseJar, "base/Base.class", "base");
             Loader.STS_JAR = baseJar.getAbsolutePath();
 
-            // Two mods whose source jars share a file name collapse onto one target
-            // path. Writing those concurrently would interleave into the same file,
-            // so they must fall back to a serial write and stay readable.
+            // Two mods whose source jars share a file name keep distinct manifest slots
+            // and index-named override jars instead of collapsing onto one basename.
             File firstDir = new File(root, "a");
             File secondDir = new File(root, "b");
             assertTrue(firstDir.mkdirs());
@@ -660,6 +679,16 @@ public class MtsPatchCacheStoreTest {
             entries.add(new PackageJar.Entry("base/Base.class", PackageJar.Type.BASEGAME));
             entries.add(new PackageJar.Entry("first/Entry.class", "first"));
             entries.add(new PackageJar.Entry("second/Entry.class", "second"));
+            entries.add(new PackageJar.Entry(
+                    "first/Patched.class",
+                    "first-patched".getBytes("UTF-8"),
+                    firstJar.toURI().toURL()
+            ));
+            entries.add(new PackageJar.Entry(
+                    "second/Patched.class",
+                    "second-patched".getBytes("UTF-8"),
+                    secondJar.toURI().toURL()
+            ));
 
             JarOutputStream openOutput = new JarOutputStream(
                     new FileOutputStream(new File(root, "desktop-1.0-modded.jar"))
@@ -672,13 +701,20 @@ public class MtsPatchCacheStoreTest {
                     new File(root, "desktop-1.0-modded.jar").getAbsolutePath()
             ));
 
-            // The jar must be intact and readable rather than a corrupted interleave.
-            File packageJar = new File(root, "package/Same-modded.jar");
-            assertTrue(packageJar.isFile());
-            assertTrue(hasJarEntry(packageJar, "second/Entry.class"));
+            File packageDir = new File(root, "package");
+            java.util.List<MtsPatchModSourceManifest.Entry> manifest =
+                    MtsPatchModSourceManifest.readAndValidate(root, packageDir);
+            assertNotNull(manifest);
+            assertEquals(2, manifest.size());
+            assertEquals(firstJar.getAbsolutePath(), manifest.get(0).sourceJar.getAbsolutePath());
+            assertEquals(secondJar.getAbsolutePath(), manifest.get(1).sourceJar.getAbsolutePath());
             assertArrayEquals(
-                    "second".getBytes("UTF-8"),
-                    readJarEntry(packageJar, "second/Entry.class")
+                    "first-patched".getBytes("UTF-8"),
+                    readJarEntry(manifest.get(0).overrideJar, "first/Patched.class")
+            );
+            assertArrayEquals(
+                    "second-patched".getBytes("UTF-8"),
+                    readJarEntry(manifest.get(1).overrideJar, "second/Patched.class")
             );
         } finally {
             clearCacheProperties();
@@ -706,6 +742,11 @@ public class MtsPatchCacheStoreTest {
             PackageJar.Entries entries = new PackageJar.Entries();
             entries.add(new PackageJar.Entry("base/Base.class", PackageJar.Type.BASEGAME));
             entries.add(new PackageJar.Entry("solo/Entry.class", "solo"));
+            entries.add(new PackageJar.Entry(
+                    "solo/Patched.class",
+                    "solo-patched".getBytes("UTF-8"),
+                    modJar.toURI().toURL()
+            ));
 
             JarOutputStream openOutput = new JarOutputStream(
                     new FileOutputStream(new File(root, "desktop-1.0-modded.jar"))
@@ -718,9 +759,9 @@ public class MtsPatchCacheStoreTest {
                     new File(root, "desktop-1.0-modded.jar").getAbsolutePath()
             ));
 
-            File packageJar = new File(root, "package/Solo-modded.jar");
-            assertTrue(packageJar.isFile());
-            assertArrayEquals("solo".getBytes("UTF-8"), readJarEntry(packageJar, "solo/Entry.class"));
+            File overrideJar = new File(root, "package/override-0.jar");
+            assertTrue(overrideJar.isFile());
+            assertArrayEquals("solo-patched".getBytes("UTF-8"), readJarEntry(overrideJar, "solo/Patched.class"));
             assertEquals(
                     "Override must force a single worker",
                     1,

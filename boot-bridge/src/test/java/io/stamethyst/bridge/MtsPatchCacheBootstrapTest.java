@@ -789,6 +789,341 @@ public class MtsPatchCacheBootstrapTest {
         }
     }
 
+    @Test
+    public void launchIfCurrent_loadsSidecarModInPlaceAndPreservesCodeSourceForOverriddenClasses() throws Exception {
+        File root = Files.createTempDirectory("mts-patch-cache-bootstrap-inplace-").toFile();
+        try {
+            File cacheRoot = new File(root, "cache");
+            File packageDir = new File(cacheRoot, "package");
+            File gameDir = new File(root, "game");
+            File workshopItemDir = new File(root, "workshop/646570/12345");
+            assertTrue(cacheRoot.mkdirs());
+            assertTrue(packageDir.mkdirs());
+            assertTrue(gameDir.mkdirs());
+            assertTrue(workshopItemDir.mkdirs());
+
+            File sidecarFile = new File(workshopItemDir, "sidecar.txt");
+            Files.write(sidecarFile.toPath(), "hello-sidecar".getBytes(StandardCharsets.UTF_8));
+
+            File modJar = new File(workshopItemDir, "SidecarMod.jar");
+            buildJarFromSources(
+                    new File(root, "mod-orig"),
+                    modJar,
+                    Collections.singletonMap("sidecar/resource.txt", "from-original-jar"),
+                    "sidecar/UnpatchedHelper.java",
+                    "package sidecar;\n" +
+                            "public final class UnpatchedHelper {\n" +
+                            "  public static String location() throws Exception {\n" +
+                            "    return new java.io.File(UnpatchedHelper.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getAbsolutePath();\n" +
+                            "  }\n" +
+                            "  public static String readSidecar() throws Exception {\n" +
+                            "    java.io.File dir = new java.io.File(UnpatchedHelper.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getParentFile();\n" +
+                            "    return new String(java.nio.file.Files.readAllBytes(new java.io.File(dir, \"sidecar.txt\").toPath()), java.nio.charset.StandardCharsets.UTF_8);\n" +
+                            "  }\n" +
+                            "  public static String resourceUrl() {\n" +
+                            "    return String.valueOf(UnpatchedHelper.class.getClassLoader().getResource(\"sidecar/resource.txt\"));\n" +
+                            "  }\n" +
+                            "}\n",
+                    "sidecar/PatchedHelper.java",
+                    "package sidecar;\n" +
+                            "public final class PatchedHelper {\n" +
+                            "  public static String version() { return \"original\"; }\n" +
+                            "  public static String location() throws Exception {\n" +
+                            "    return new java.io.File(PatchedHelper.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getAbsolutePath();\n" +
+                            "  }\n" +
+                            "  public static String pkgName() {\n" +
+                            "    return PatchedHelper.class.getPackage() == null ? \"null\" : PatchedHelper.class.getPackage().getName();\n" +
+                            "  }\n" +
+                            "}\n"
+            );
+
+            File overrideJar = new File(packageDir, "override-0.jar");
+            buildJarFromSources(
+                    new File(root, "mod-override"),
+                    overrideJar,
+                    Collections.<String, String>emptyMap(),
+                    "sidecar/PatchedHelper.java",
+                    "package sidecar;\n" +
+                            "public final class PatchedHelper {\n" +
+                            "  public static String version() { return \"patched\"; }\n" +
+                            "  public static String location() throws Exception {\n" +
+                            "    return new java.io.File(PatchedHelper.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getAbsolutePath();\n" +
+                            "  }\n" +
+                            "  public static String pkgName() {\n" +
+                            "    return PatchedHelper.class.getPackage() == null ? \"null\" : PatchedHelper.class.getPackage().getName();\n" +
+                            "  }\n" +
+                            "}\n"
+            );
+
+            File cachedJar = buildCustomPrepackagedJar(
+                    cacheRoot,
+                    modJar,
+                    "System.setProperty(\"amethyst.test.inplace.unpatched_loc\", sidecar.UnpatchedHelper.location());\n" +
+                            "System.setProperty(\"amethyst.test.inplace.sidecar_text\", sidecar.UnpatchedHelper.readSidecar());\n" +
+                            "System.setProperty(\"amethyst.test.inplace.res_url\", sidecar.UnpatchedHelper.resourceUrl());\n" +
+                            "System.setProperty(\"amethyst.test.inplace.patched_ver\", sidecar.PatchedHelper.version());\n" +
+                            "System.setProperty(\"amethyst.test.inplace.patched_loc\", sidecar.PatchedHelper.location());\n" +
+                            "System.setProperty(\"amethyst.test.inplace.patched_pkg\", sidecar.PatchedHelper.pkgName());\n" +
+                            "System.setProperty(\"amethyst.test.inplace.patched_res\", String.valueOf(sidecar.PatchedHelper.class.getClassLoader().getResource(\"sidecar/PatchedHelper.class\")));\n"
+            );
+            File marker = new File(cacheRoot, ".mts_patch_cache");
+            Files.write(marker.toPath(), "expected\n".getBytes(StandardCharsets.UTF_8));
+            MtsPatchModSourceManifest.write(
+                    cacheRoot,
+                    Collections.singletonList(new MtsPatchModSourceManifest.Entry(modJar, "override-0.jar", overrideJar))
+            );
+
+            setCacheProperties(cachedJar, marker, packageDir, "expected", gameDir);
+
+            assertTrue(MtsPatchCacheBootstrap.launchIfCurrent());
+            assertEquals(modJar.getAbsolutePath(), System.getProperty("amethyst.test.inplace.unpatched_loc"));
+            assertEquals("hello-sidecar", System.getProperty("amethyst.test.inplace.sidecar_text"));
+            assertTrue(System.getProperty("amethyst.test.inplace.res_url").contains(modJar.toURI().toURL().toExternalForm()));
+            assertEquals("patched", System.getProperty("amethyst.test.inplace.patched_ver"));
+            assertEquals(modJar.getAbsolutePath(), System.getProperty("amethyst.test.inplace.patched_loc"));
+            assertEquals("sidecar", System.getProperty("amethyst.test.inplace.patched_pkg"));
+            assertTrue(System.getProperty("amethyst.test.inplace.patched_res").contains(overrideJar.toURI().toURL().toExternalForm()));
+        } finally {
+            System.clearProperty("amethyst.test.inplace.unpatched_loc");
+            System.clearProperty("amethyst.test.inplace.sidecar_text");
+            System.clearProperty("amethyst.test.inplace.res_url");
+            System.clearProperty("amethyst.test.inplace.patched_ver");
+            System.clearProperty("amethyst.test.inplace.patched_loc");
+            System.clearProperty("amethyst.test.inplace.patched_pkg");
+            System.clearProperty("amethyst.test.inplace.patched_res");
+            clearCacheProperties();
+            deleteRecursively(root);
+        }
+    }
+
+    @Test
+    public void launchIfCurrent_loadsDuplicateBasenameModsInPlaceWithoutPackageJars() throws Exception {
+        File root = Files.createTempDirectory("mts-patch-cache-bootstrap-dup-inplace-").toFile();
+        try {
+            File cacheRoot = new File(root, "cache");
+            File packageDir = new File(cacheRoot, "package");
+            File gameDir = new File(root, "game");
+            File modDirA = new File(root, "workshop/646570/111");
+            File modDirB = new File(root, "workshop/646570/222");
+            assertTrue(cacheRoot.mkdirs());
+            assertTrue(packageDir.mkdirs());
+            assertTrue(gameDir.mkdirs());
+            assertTrue(modDirA.mkdirs());
+            assertTrue(modDirB.mkdirs());
+
+            File jarA = new File(modDirA, "Mod.jar");
+            File jarB = new File(modDirB, "Mod.jar");
+            buildJarFromSources(
+                    new File(root, "mod-a"),
+                    jarA,
+                    Collections.<String, String>emptyMap(),
+                    "moda/Alpha.java",
+                    "package moda;\npublic final class Alpha { public static String id() throws Exception { return new java.io.File(Alpha.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getAbsolutePath(); } }\n"
+            );
+            buildJarFromSources(
+                    new File(root, "mod-b"),
+                    jarB,
+                    Collections.<String, String>emptyMap(),
+                    "modb/Beta.java",
+                    "package modb;\npublic final class Beta { public static String id() throws Exception { return new java.io.File(Beta.class.getProtectionDomain().getCodeSource().getLocation().toURI()).getAbsolutePath(); } }\n"
+            );
+
+            File cachedJar = buildCustomPrepackagedJar(
+                    cacheRoot,
+                    null,
+                    "Class<?> a = Class.forName(\"moda.Alpha\", true, Thread.currentThread().getContextClassLoader());\n" +
+                            "Class<?> b = Class.forName(\"modb.Beta\", true, Thread.currentThread().getContextClassLoader());\n" +
+                            "System.setProperty(\"amethyst.test.dup.a\", String.valueOf(a.getMethod(\"id\").invoke(null)));\n" +
+                            "System.setProperty(\"amethyst.test.dup.b\", String.valueOf(b.getMethod(\"id\").invoke(null)));\n"
+            );
+            File marker = new File(cacheRoot, ".mts_patch_cache");
+            Files.write(marker.toPath(), "expected\n".getBytes(StandardCharsets.UTF_8));
+            MtsPatchModSourceManifest.write(
+                    cacheRoot,
+                    java.util.Arrays.asList(
+                            new MtsPatchModSourceManifest.Entry(jarA, "", null),
+                            new MtsPatchModSourceManifest.Entry(jarB, "", null)
+                    )
+            );
+
+            // Empty packageDir with zero override jars is valid in manifest mode.
+            setCacheProperties(cachedJar, marker, packageDir, "expected", gameDir);
+
+            assertTrue(MtsPatchCacheBootstrap.launchIfCurrent());
+            assertEquals(jarA.getAbsolutePath(), System.getProperty("amethyst.test.dup.a"));
+            assertEquals(jarB.getAbsolutePath(), System.getProperty("amethyst.test.dup.b"));
+
+            // Deleting an original mod jar referenced by the manifest must trigger a cache miss,
+            // even if a stray legacy jar sits inside packageDir.
+            writeFakePackageJar(packageDir);
+            assertTrue(jarB.delete());
+            assertFalse(MtsPatchCacheBootstrap.launchIfCurrent());
+        } finally {
+            System.clearProperty("amethyst.test.dup.a");
+            System.clearProperty("amethyst.test.dup.b");
+            clearCacheProperties();
+            deleteRecursively(root);
+        }
+    }
+
+    @Test
+    public void preparePrepackagedPackageUrls_restoresOriginalUrlsAndDistinctAnnotationDbsForDuplicateBasenames() throws Throwable {
+        File root = Files.createTempDirectory("mts-patch-cache-bootstrap-dup-urls-").toFile();
+        ClassLoader previousLoader = Thread.currentThread().getContextClassLoader();
+        try {
+            File cacheRoot = new File(root, "cache");
+            File cachedJar = new File(cacheRoot, "desktop-1.0-modded.jar");
+            File packageDir = new File(cacheRoot, "package");
+            File dirA = new File(root, "workshop/646570/111");
+            File dirB = new File(root, "workshop/646570/222");
+            assertTrue(cacheRoot.mkdirs());
+            assertTrue(packageDir.mkdirs());
+            assertTrue(dirA.mkdirs());
+            assertTrue(dirB.mkdirs());
+            assertTrue(cachedJar.createNewFile());
+
+            File jarA = new File(dirA, "Same.jar");
+            File jarB = new File(dirB, "Same.jar");
+            Files.write(jarA.toPath(), "a".getBytes(StandardCharsets.UTF_8));
+            Files.write(jarB.toPath(), "b".getBytes(StandardCharsets.UTF_8));
+            MtsPatchModSourceManifest.write(
+                    cacheRoot,
+                    java.util.Arrays.asList(
+                            new MtsPatchModSourceManifest.Entry(jarA, "", null),
+                            new MtsPatchModSourceManifest.Entry(jarB, "", null)
+                    )
+            );
+
+            File runtimeJar = buildFakeMtsRuntimeJar(root);
+            URLClassLoader cachedLoader = new URLClassLoader(new URL[]{runtimeJar.toURI().toURL()}, null);
+            Thread.currentThread().setContextClassLoader(cachedLoader);
+            System.setProperty(PROP_JAR, cachedJar.getAbsolutePath());
+            System.setProperty(PROP_PACKAGE_DIR, packageDir.getAbsolutePath());
+
+            MtsPatchCacheBootstrap.preparePrepackagedPackageUrls();
+
+            Class<?> loader = cachedLoader.loadClass("com.evacipated.cardcrawl.modthespire.Loader");
+            Object modInfos = loader.getField("MODINFOS").get(null);
+            Object first = Array.get(modInfos, 0);
+            Object second = Array.get(modInfos, 1);
+            assertEquals(jarA.toURI().toURL(), first.getClass().getField("jarURL").get(first));
+            assertEquals(jarB.toURI().toURL(), second.getClass().getField("jarURL").get(second));
+            cachedLoader.close();
+        } finally {
+            Thread.currentThread().setContextClassLoader(previousLoader);
+            clearCacheProperties();
+            deleteRecursively(root);
+        }
+    }
+
+    private static void buildJarFromSources(
+            File workDir,
+            File targetJar,
+            Map<String, String> extraResources,
+            String... relativePathAndSourcePairs
+    ) throws Exception {
+        File srcDir = new File(workDir, "src");
+        File classDir = new File(workDir, "classes");
+        assertTrue(srcDir.mkdirs() || srcDir.isDirectory());
+        assertTrue(classDir.mkdirs() || classDir.isDirectory());
+
+        java.util.List<String> compilerArgs = new java.util.ArrayList<String>();
+        compilerArgs.add("-d");
+        compilerArgs.add(classDir.getAbsolutePath());
+        for (int i = 0; i < relativePathAndSourcePairs.length; i += 2) {
+            File srcFile = new File(srcDir, relativePathAndSourcePairs[i]);
+            assertTrue(srcFile.getParentFile().mkdirs() || srcFile.getParentFile().isDirectory());
+            Files.write(srcFile.toPath(), relativePathAndSourcePairs[i + 1].getBytes(StandardCharsets.UTF_8));
+            compilerArgs.add(srcFile.getAbsolutePath());
+        }
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        assertNotNull(compiler);
+        assertEquals(0, compiler.run(null, null, null, compilerArgs.toArray(new String[0])));
+
+        JarOutputStream jarOut = new JarOutputStream(new FileOutputStream(targetJar));
+        try {
+            addDirectoryClasses(jarOut, classDir, classDir);
+            for (Map.Entry<String, String> res : extraResources.entrySet()) {
+                jarOut.putNextEntry(new JarEntry(res.getKey()));
+                jarOut.write(res.getValue().getBytes(StandardCharsets.UTF_8));
+                jarOut.closeEntry();
+            }
+        } finally {
+            jarOut.close();
+        }
+    }
+
+    private static void addDirectoryClasses(JarOutputStream jarOut, File rootDir, File current) throws Exception {
+        File[] files = current.listFiles();
+        if (files == null) {
+            return;
+        }
+        for (File file : files) {
+            if (file.isDirectory()) {
+                addDirectoryClasses(jarOut, rootDir, file);
+            } else if (file.getName().endsWith(".class")) {
+                String rel = rootDir.toURI().relativize(file.toURI()).getPath();
+                jarOut.putNextEntry(new JarEntry(rel));
+                Files.copy(file.toPath(), jarOut);
+                jarOut.closeEntry();
+            }
+        }
+    }
+
+    private static File buildCustomPrepackagedJar(File cacheRoot, File classpathJar, String mainBody) throws Exception {
+        File workDir = new File(cacheRoot, "launcher-build");
+        File srcDir = new File(workDir, "src");
+        File classDir = new File(workDir, "classes");
+        File pkgDir = new File(srcDir, "com/evacipated/cardcrawl/modthespire");
+        assertTrue(pkgDir.mkdirs());
+        assertTrue(classDir.mkdirs());
+
+        File source = new File(pkgDir, "PackageJar.java");
+        Files.write(
+                source.toPath(),
+                (
+                        "package com.evacipated.cardcrawl.modthespire;\n" +
+                                "public final class PackageJar {\n" +
+                                "  public static final class PrepackagedLauncher {\n" +
+                                "    public static void main(String[] args) throws Exception {\n" +
+                                mainBody +
+                                "    }\n" +
+                                "  }\n" +
+                                "}\n"
+                ).getBytes(StandardCharsets.UTF_8)
+        );
+        JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
+        assertNotNull(compiler);
+        int rc = classpathJar == null
+                ? compiler.run(null, null, null, "-d", classDir.getAbsolutePath(), source.getAbsolutePath())
+                : compiler.run(
+                null,
+                null,
+                null,
+                "-classpath",
+                classpathJar.getAbsolutePath(),
+                "-d",
+                classDir.getAbsolutePath(),
+                source.getAbsolutePath()
+        );
+        assertEquals(0, rc);
+
+        File jar = new File(cacheRoot, "desktop-1.0-modded.jar");
+        JarOutputStream jarOut = new JarOutputStream(new FileOutputStream(jar));
+        try {
+            addClass(jarOut, classDir, "com/evacipated/cardcrawl/modthespire/PackageJar.class");
+            addClass(jarOut, classDir, "com/evacipated/cardcrawl/modthespire/PackageJar$PrepackagedLauncher.class");
+            jarOut.putNextEntry(new JarEntry("amethyst-cache-padding.bin"));
+            byte[] padding = new byte[1024 * 1024];
+            new Random(42L).nextBytes(padding);
+            jarOut.write(padding);
+            jarOut.closeEntry();
+        } finally {
+            jarOut.close();
+        }
+        return jar;
+    }
+
     private static void setCacheProperties(File cachedJar, File marker, File packageDir, String expected, File gameDir) {
         System.setProperty(PROP_ENABLED, "true");
         System.setProperty(PROP_CURRENT, "true");

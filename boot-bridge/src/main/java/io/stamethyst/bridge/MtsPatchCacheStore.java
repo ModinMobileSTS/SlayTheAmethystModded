@@ -51,12 +51,12 @@ public final class MtsPatchCacheStore {
     private static final String PROPERTY_PACKAGE_JAR_THREADS = "amethyst.mts.patch_cache.package_jar_threads";
     private static final String PROPERTY_MIN_FREE_BYTES = "amethyst.mts.patch_cache.min_free_bytes";
     /**
-     * The main jar embeds the base game jar and the package jars add roughly another
-     * copy spread across mods, so two base-jar equivalents plus headroom for the
-     * apostrophe alias copies and metadata. Deliberately an estimate, not a prediction.
+     * The main jar embeds the base game jar plus patched classes, while mods load in
+     * place with only tiny per-mod override jars for patched mod classes. Two base-jar
+     * equivalents give comfortable headroom for the main jar plus metadata caches.
      */
-    private static final long CACHE_BUILD_SIZE_FACTOR = 3L;
-    private static final long MIN_CACHE_BUILD_BYTES = 256L * 1024L * 1024L;
+    private static final long CACHE_BUILD_SIZE_FACTOR = 2L;
+    private static final long MIN_CACHE_BUILD_BYTES = 128L * 1024L * 1024L;
     private static final int MAX_PACKAGE_JAR_THREADS = 4;
     /**
      * Copy buffer for the fallback merge rewrite. The primary path folds compiled
@@ -175,18 +175,21 @@ public final class MtsPatchCacheStore {
                 throw new IllegalStateException("Failed to create cache package dir: " + packageDir.getAbsolutePath());
             }
 
+            OverrideBuildPlan overridePlan = buildModOverridePlan(reflection, snapshots, packageDir);
             int packageThreads = writeFastCacheJars(
                     reflection,
                     snapshots,
                     cachedJar,
-                    packageDir,
+                    overridePlan,
                     pendingCompiledClassOverrides
             );
+            MtsPatchModSourceManifest.write(parent != null ? parent : cachedJar.getAbsoluteFile().getParentFile(), overridePlan.manifestEntries);
             lastPackageJarFastPathTookOver = true;
             logStep(
                     "packageJarFastPath entries=" + snapshots.size() +
                             " cacheBytes=" + (cachedJar.isFile() ? cachedJar.length() : 0L) +
-                            " packageJars=" + countPackageJars(packageDir) +
+                            " mods=" + overridePlan.manifestEntries.size() +
+                            " overrideJars=" + overridePlan.overrideTasks.size() +
                             " jarThreads=" + packageThreads,
                     startNs
             );
@@ -229,6 +232,7 @@ public final class MtsPatchCacheStore {
             deleteIfExists(diagnosticFile);
             File parent = cachedJar.getParentFile();
             if (parent != null) {
+                MtsPatchModSourceManifest.delete(parent);
                 MtsPatchAnnotationDbCache.delete(parent);
                 MtsPatchMainJarSpireEnumCache.delete(parent);
             }
@@ -304,14 +308,18 @@ public final class MtsPatchCacheStore {
                             " packageJars=" + countPackageJars(packageDir) +
                             " mergedCompiledClasses=" + mergedCompiledClasses
             );
-            if (countPackageJars(packageDir) == 0 && !sameFile(packageDir, generatedPackageDir)) {
-                long migrateStartNs = System.nanoTime();
-                migratePackageJars(generatedPackageDir, packageDir, diagnosticFile);
-                logStep("migratePackageJars packageJars=" + countPackageJars(packageDir), migrateStartNs);
+            File cacheRoot = parent != null ? parent : cachedJar.getAbsoluteFile().getParentFile();
+            boolean hasModManifest = MtsPatchModSourceManifest.exists(cacheRoot);
+            if (!hasModManifest) {
+                if (countPackageJars(packageDir) == 0 && !sameFile(packageDir, generatedPackageDir)) {
+                    long migrateStartNs = System.nanoTime();
+                    migratePackageJars(generatedPackageDir, packageDir, diagnosticFile);
+                    logStep("migratePackageJars packageJars=" + countPackageJars(packageDir), migrateStartNs);
+                }
+                long aliasStartNs = System.nanoTime();
+                createJsonEscapedPackageAliases(packageDir);
+                logStep("createJsonEscapedPackageAliases packageJars=" + countPackageJars(packageDir), aliasStartNs);
             }
-            long aliasStartNs = System.nanoTime();
-            createJsonEscapedPackageAliases(packageDir);
-            logStep("createJsonEscapedPackageAliases packageJars=" + countPackageJars(packageDir), aliasStartNs);
             long validateStartNs = System.nanoTime();
             if (!cachedJar.isFile() || cachedJar.length() < MIN_CACHE_JAR_BYTES) {
                 throw new IllegalStateException(
@@ -322,7 +330,14 @@ public final class MtsPatchCacheStore {
                 );
             }
             int packageJarCount = countPackageJars(packageDir);
-            if (packageJarCount == 0) {
+            if (hasModManifest) {
+                if (MtsPatchModSourceManifest.readAndValidate(cacheRoot, packageDir) == null) {
+                    throw new IllegalStateException(
+                            "Cache mod source manifest is invalid: " +
+                                    MtsPatchModSourceManifest.resolve(cacheRoot).getAbsolutePath()
+                    );
+                }
+            } else if (packageJarCount == 0) {
                 throw new IllegalStateException("Cache package jars were not created: " + packageDir.getAbsolutePath());
             }
             logStep("validateCacheArtifacts packageJars=" + packageJarCount, validateStartNs);
@@ -345,6 +360,7 @@ public final class MtsPatchCacheStore {
             deleteIfExists(cachedJar);
             File parent = cachedJar.getParentFile();
             if (parent != null) {
+                MtsPatchModSourceManifest.delete(parent);
                 MtsPatchAnnotationDbCache.delete(parent);
                 MtsPatchMainJarSpireEnumCache.delete(parent);
             }
@@ -550,18 +566,16 @@ public final class MtsPatchCacheStore {
     }
 
     /**
-     * Writes the merged main jar and every mod's package jar. The main jar and each
-     * package jar target a distinct file and share only immutable state, so all of them
-     * run on one pool rather than the main jar blocking the package jars. The main jar
-     * is the single largest write (it carries the whole base game jar), so overlapping
-     * it with the package jars is where most of the wall-clock saving comes from.
+     * Writes the merged main jar and only the tiny per-mod override jars for mods whose
+     * own classes received Javassist patches. Unpatched mod jars stay in place on disk
+     * and are referenced through {@link MtsPatchModSourceManifest}.
      * Returns the number of worker threads actually used.
      */
     private static int writeFastCacheJars(
             PackageJarReflection reflection,
             List<EntrySnapshot> entries,
             File cachedJar,
-            File packageDir,
+            OverrideBuildPlan overridePlan,
             Map<String, byte[]> compiledOverrides
     ) throws Exception {
         List<Callable<Void>> tasks = new ArrayList<Callable<Void>>();
@@ -570,7 +584,7 @@ public final class MtsPatchCacheStore {
         // overrides map comes from the same thread's store() call and is only read
         // inside the tasks.
         tasks.add(mainJarTask(reflection, entries, cachedJar, compiledOverrides));
-        tasks.addAll(packageJarTasks(reflection, entries, packageDir));
+        tasks.addAll(overridePlan.overrideTasks);
         return runCacheJarTasks(tasks);
     }
 
@@ -729,38 +743,62 @@ public final class MtsPatchCacheStore {
     }
 
     /**
-     * Builds one task per mod package jar. Each mod reads its own source jar and writes
-     * its own target jar, sharing only immutable state.
+     * Builds the manifest of original mod JARs and schedules tiny override JARs only for
+     * mods that have patched OUTJAR classes targeting their own JAR.
      */
-    private static List<PackageJarTask> packageJarTasks(
+    private static OverrideBuildPlan buildModOverridePlan(
             PackageJarReflection reflection,
             List<EntrySnapshot> entries,
             File packageDir
     ) throws Exception {
-        final Map<String, EntrySnapshot> entriesByPath = mapEntriesByPath(entries);
-        final List<EntrySnapshot> sharedEntries = entries;
         Object[] modInfos = reflection.modInfos();
+        List<MtsPatchModSourceManifest.Entry> manifestEntries =
+                new ArrayList<MtsPatchModSourceManifest.Entry>(modInfos.length);
+        List<OverrideJarTask> overrideTasks = new ArrayList<OverrideJarTask>();
 
-        // Group by target path first. Two mods whose source jars share a file name
-        // collapse onto one target; MTS's serial loop let the later mod overwrite the
-        // earlier one, and running them concurrently would instead interleave both
-        // into the same file. Keeping only the last mod per target both preserves the
-        // original last-wins result and removes the collision.
-        Map<String, PackageJarTask> tasksByTarget = new LinkedHashMap<String, PackageJarTask>();
+        List<EntrySnapshot> modOutJarEntries = new ArrayList<EntrySnapshot>();
+        for (EntrySnapshot entry : entries) {
+            if ("OUTJAR".equals(entry.type) && entry.locationUrl != null && entry.bytes != null) {
+                modOutJarEntries.add(entry);
+            }
+        }
+
         for (int index = 0; index < modInfos.length; index++) {
             Object modInfo = modInfos[index];
             URL jarUrl = reflection.modJarUrl(modInfo);
-            String modId = reflection.modId(modInfo);
             File sourceJar = new File(jarUrl.toURI());
-            File targetJar = new File(packageDir, reflection.createModdedJarName(sourceJar.getName()));
-            PackageJarTask task =
-                    new PackageJarTask(sharedEntries, entriesByPath, jarUrl, modId, sourceJar, targetJar);
-            PackageJarTask displaced = tasksByTarget.put(targetJar.getAbsolutePath(), task);
-            if (displaced != null) {
-                log("Duplicate package jar target, keeping last mod: " + targetJar.getName());
+            if (!sourceJar.isFile()) {
+                throw new IOException("Missing mod source jar: " + sourceJar.getAbsolutePath());
+            }
+
+            List<EntrySnapshot> matchedOverrides = new ArrayList<EntrySnapshot>();
+            for (EntrySnapshot entry : modOutJarEntries) {
+                if (matchesModLocation(entry.locationUrl, jarUrl, sourceJar)) {
+                    matchedOverrides.add(entry);
+                }
+            }
+
+            if (matchedOverrides.isEmpty()) {
+                manifestEntries.add(new MtsPatchModSourceManifest.Entry(sourceJar, "", null));
+            } else {
+                String overrideFileName = "override-" + index + ".jar";
+                File overrideJar = new File(packageDir, overrideFileName);
+                overrideTasks.add(new OverrideJarTask(matchedOverrides, overrideJar));
+                manifestEntries.add(new MtsPatchModSourceManifest.Entry(sourceJar, overrideFileName, overrideJar));
             }
         }
-        return new ArrayList<PackageJarTask>(tasksByTarget.values());
+        return new OverrideBuildPlan(manifestEntries, overrideTasks);
+    }
+
+    private static boolean matchesModLocation(URL entryLocation, URL modJarUrl, File modSourceJar) {
+        if (entryLocation == null) {
+            return false;
+        }
+        if (entryLocation.equals(modJarUrl)) {
+            return true;
+        }
+        File entryJar = resolveOriginJar(entryLocation);
+        return entryJar != null && sameFile(entryJar, modSourceJar);
     }
 
     private static int packageJarThreadCount(int taskCount) {
@@ -782,12 +820,8 @@ public final class MtsPatchCacheStore {
         return Math.max(1, Math.min(Math.min(cpus, MAX_PACKAGE_JAR_THREADS), taskCount));
     }
 
-    private static void writeSinglePackageJar(
-            List<EntrySnapshot> entries,
-            Map<String, EntrySnapshot> entriesByPath,
-            URL jarUrl,
-            String modId,
-            File sourceJar,
+    private static void writeOverrideJar(
+            List<EntrySnapshot> overrideEntries,
             File targetJar
     ) throws Exception {
         Set<String> written = new HashSet<String>();
@@ -796,8 +830,9 @@ public final class MtsPatchCacheStore {
             JarOutputStream output = new JarOutputStream(fileOutput);
             try {
                 output.setLevel(Deflater.NO_COMPRESSION);
-                writeOutJarEntries(output, written, entries, jarUrl, null);
-                writeSelectedJarEntries(output, written, entriesByPath, new FileInputStream(sourceJar), modId, "MOD", null);
+                for (EntrySnapshot entry : overrideEntries) {
+                    writeByteArrayEntry(output, written, entry.path, entry.bytes);
+                }
             } finally {
                 output.close();
             }
@@ -806,38 +841,35 @@ public final class MtsPatchCacheStore {
         }
     }
 
+    private static final class OverrideBuildPlan {
+        final List<MtsPatchModSourceManifest.Entry> manifestEntries;
+        final List<OverrideJarTask> overrideTasks;
+
+        OverrideBuildPlan(
+                List<MtsPatchModSourceManifest.Entry> manifestEntries,
+                List<OverrideJarTask> overrideTasks
+        ) {
+            this.manifestEntries = manifestEntries;
+            this.overrideTasks = overrideTasks;
+        }
+    }
+
     /**
-     * One mod's package jar write. Holds only immutable shared state; {@code written}
-     * is created per call so tasks never touch each other's data.
+     * One mod's patched-class override jar write. Holds only immutable snapshot bytes.
      */
-    private static final class PackageJarTask implements Callable<Void> {
-        private final List<EntrySnapshot> entries;
-        private final Map<String, EntrySnapshot> entriesByPath;
-        private final URL jarUrl;
-        private final String modId;
-        private final File sourceJar;
+    private static final class OverrideJarTask implements Callable<Void> {
+        private final List<EntrySnapshot> overrideEntries;
         private final File targetJar;
 
-        PackageJarTask(
-                List<EntrySnapshot> entries,
-                Map<String, EntrySnapshot> entriesByPath,
-                URL jarUrl,
-                String modId,
-                File sourceJar,
-                File targetJar
-        ) {
-            this.entries = entries;
-            this.entriesByPath = entriesByPath;
-            this.jarUrl = jarUrl;
-            this.modId = modId;
-            this.sourceJar = sourceJar;
+        OverrideJarTask(List<EntrySnapshot> overrideEntries, File targetJar) {
+            this.overrideEntries = overrideEntries;
             this.targetJar = targetJar;
         }
 
         @Override
         public Void call() throws Exception {
             lastCacheJarThreadNames.add(Thread.currentThread().getName());
-            writeSinglePackageJar(entries, entriesByPath, jarUrl, modId, sourceJar, targetJar);
+            writeOverrideJar(overrideEntries, targetJar);
             return null;
         }
     }
@@ -1424,6 +1456,7 @@ public final class MtsPatchCacheStore {
             }
         }
         if (cacheRoot != null) {
+            tasks.add(fsyncTask(MtsPatchModSourceManifest.resolve(cacheRoot)));
             tasks.add(fsyncTask(MtsPatchAnnotationDbCache.resolve(cacheRoot)));
             tasks.add(fsyncTask(MtsPatchMainJarSpireEnumCache.resolve(cacheRoot)));
         }

@@ -1,7 +1,9 @@
 package io.stamethyst.bridge;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Array;
 import java.lang.reflect.Constructor;
@@ -13,14 +15,19 @@ import java.net.URLClassLoader;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.security.CodeSource;
+import java.security.cert.Certificate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.jar.JarEntry;
+import java.util.jar.JarFile;
 
 public final class MtsPatchCacheBootstrap {
     private static final String PROPERTY_ENABLED = "amethyst.mts.patch_cache.enabled";
@@ -63,7 +70,15 @@ public final class MtsPatchCacheBootstrap {
             log("Patch cache miss: cached jar is missing");
             return false;
         }
-        if (!hasPackageJars(packageDir)) {
+        File cacheRoot = cachedJar.getParentFile();
+        List<MtsPatchModSourceManifest.Entry> modSources = null;
+        if (MtsPatchModSourceManifest.exists(cacheRoot)) {
+            modSources = MtsPatchModSourceManifest.readAndValidate(cacheRoot, packageDir);
+            if (modSources == null) {
+                log("Patch cache miss: mod source manifest or referenced jars are missing");
+                return false;
+            }
+        } else if (!hasPackageJars(packageDir)) {
             log("Patch cache miss: package jars are missing");
             return false;
         }
@@ -74,7 +89,7 @@ public final class MtsPatchCacheBootstrap {
 
         try {
             log("Launching cached MTS patch jar: " + cachedJar.getAbsolutePath());
-            invokeCachedLauncher(cachedJar, baseJar, packageDir, readMtsArgs());
+            invokeCachedLauncher(cachedJar, baseJar, packageDir, modSources, readMtsArgs());
             return true;
         } catch (CachedGameLaunchFailure gameFailure) {
             // The cached launcher had already started the game when this failed, so
@@ -386,8 +401,28 @@ public final class MtsPatchCacheBootstrap {
         }
 
         File packageDir = resolvePackageDir();
+        File cacheRoot = resolveCacheRoot(packageDir);
         Class<?> modInfoClass = Class.forName(MTS_MOD_INFO, false, loader);
         java.lang.reflect.Field jarUrlField = modInfoClass.getField("jarURL");
+        if (MtsPatchModSourceManifest.exists(cacheRoot)) {
+            List<MtsPatchModSourceManifest.Entry> entries = MtsPatchModSourceManifest.read(cacheRoot, packageDir);
+            int modCount = Array.getLength(modInfos);
+            if (entries == null || entries.size() != modCount) {
+                throw new IOException(
+                        "Cached MTS mod source manifest count mismatch: manifest=" +
+                                (entries == null ? -1 : entries.size()) +
+                                " mods=" + modCount
+                );
+            }
+            for (int i = 0; i < modCount; i++) {
+                Object modInfo = Array.get(modInfos, i);
+                jarUrlField.set(modInfo, entries.get(i).sourceJar.toURI().toURL());
+            }
+            log("Prepared cached MTS in-place mod URLs: mods=" + modCount);
+            logElapsed("Prepared cached MTS package URLs", startedAtNs);
+            return;
+        }
+
         int prepared = 0;
         for (int i = 0; i < Array.getLength(modInfos); i++) {
             Object modInfo = Array.get(modInfos, i);
@@ -404,6 +439,17 @@ public final class MtsPatchCacheBootstrap {
         }
         log("Prepared cached MTS package URLs: mods=" + prepared + " packageDir=" + packageDir.getAbsolutePath());
         logElapsed("Prepared cached MTS package URLs", startedAtNs);
+    }
+
+    private static File resolveCacheRoot(File packageDir) {
+        String rawJar = System.getProperty(PROPERTY_JAR, "").trim();
+        if (rawJar.length() != 0) {
+            File parent = new File(rawJar).getParentFile();
+            if (parent != null) {
+                return parent;
+            }
+        }
+        return packageDir == null ? null : packageDir.getParentFile();
     }
 
     private static void markSettingsAsModded(ClassLoader loader) throws Throwable {
@@ -489,14 +535,31 @@ public final class MtsPatchCacheBootstrap {
                 .replace("u0027", "'");
     }
 
-    private static void invokeCachedLauncher(File cachedJar, File baseJar, File packageDir, String[] args) throws Throwable {
+    private static void invokeCachedLauncher(
+            File cachedJar,
+            File baseJar,
+            File packageDir,
+            List<MtsPatchModSourceManifest.Entry> modSources,
+            String[] args
+    ) throws Throwable {
         long urlStartNs = System.nanoTime();
-        URL[] urls = buildCacheUrls(cachedJar, baseJar, packageDir);
-        logElapsed("Built cached MTS URL classpath entries=" + urls.length, urlStartNs);
+        URL[] urls = modSources != null
+                ? buildInPlaceCacheUrls(cachedJar, baseJar, modSources)
+                : buildCacheUrls(cachedJar, baseJar, packageDir);
+        OverrideIndex overrideIndex = modSources != null
+                ? loadOverrideIndex(modSources)
+                : OverrideIndex.EMPTY;
+        logElapsed(
+                "Built cached MTS URL classpath entries=" + urls.length +
+                        " overrideClasses=" + overrideIndex.classes.size(),
+                urlStartNs
+        );
         long loaderStartNs = System.nanoTime();
         ChildFirstJarClassLoader loader = new ChildFirstJarClassLoader(
                 urls,
-                MtsPatchCacheBootstrap.class.getClassLoader()
+                MtsPatchCacheBootstrap.class.getClassLoader(),
+                overrideIndex.classes,
+                overrideIndex.resources
         );
         logElapsed("Created cached MTS classloader", loaderStartNs);
         Thread thread = Thread.currentThread();
@@ -539,6 +602,87 @@ public final class MtsPatchCacheBootstrap {
         }
     }
 
+    private static URL[] buildInPlaceCacheUrls(
+            File cachedJar,
+            File baseJar,
+            List<MtsPatchModSourceManifest.Entry> modSources
+    ) throws Exception {
+        List<URL> urls = new ArrayList<URL>(modSources.size() + 2);
+        urls.add(cachedJar.toURI().toURL());
+        for (MtsPatchModSourceManifest.Entry entry : modSources) {
+            urls.add(entry.sourceJar.toURI().toURL());
+        }
+        if (baseJar.isFile()) {
+            urls.add(baseJar.toURI().toURL());
+        }
+        return urls.toArray(new URL[urls.size()]);
+    }
+
+    private static OverrideIndex loadOverrideIndex(
+            List<MtsPatchModSourceManifest.Entry> modSources
+    ) throws IOException {
+        Map<String, OverrideClassEntry> classes = null;
+        Map<String, URL> resources = null;
+        byte[] buffer = new byte[8192];
+        for (MtsPatchModSourceManifest.Entry entry : modSources) {
+            if (entry.overrideJar == null) {
+                continue;
+            }
+            if (classes == null) {
+                classes = new LinkedHashMap<String, OverrideClassEntry>();
+                resources = new LinkedHashMap<String, URL>();
+            }
+            URL sourceJarUrl = entry.sourceJar.toURI().toURL();
+            URL overrideJarUrl = entry.overrideJar.toURI().toURL();
+            JarFile jarFile = new JarFile(entry.overrideJar);
+            try {
+                Enumeration<JarEntry> jarEntries = jarFile.entries();
+                while (jarEntries.hasMoreElements()) {
+                    JarEntry jarEntry = jarEntries.nextElement();
+                    if (jarEntry.isDirectory()) {
+                        continue;
+                    }
+                    String name = jarEntry.getName();
+                    if (name.startsWith("META-INF/")) {
+                        continue;
+                    }
+                    if (!resources.containsKey(name)) {
+                        resources.put(name, new URL("jar:" + overrideJarUrl.toExternalForm() + "!/" + name));
+                    }
+                    if (name.endsWith(".class")) {
+                        String className = name.substring(0, name.length() - ".class".length()).replace('/', '.');
+                        if (!classes.containsKey(className)) {
+                            classes.put(
+                                    className,
+                                    new OverrideClassEntry(readAllBytes(jarFile, jarEntry, buffer), sourceJarUrl)
+                            );
+                        }
+                    }
+                }
+            } finally {
+                jarFile.close();
+            }
+        }
+        if (classes == null || classes.isEmpty()) {
+            return OverrideIndex.EMPTY;
+        }
+        return new OverrideIndex(classes, resources);
+    }
+
+    private static byte[] readAllBytes(JarFile jarFile, JarEntry entry, byte[] buffer) throws IOException {
+        InputStream input = jarFile.getInputStream(entry);
+        try {
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            int count;
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+            }
+            return output.toByteArray();
+        } finally {
+            input.close();
+        }
+    }
+
     private static URL[] buildCacheUrls(File cachedJar, File baseJar, File packageDir) throws Exception {
         List<URL> urls = new ArrayList<URL>();
         urls.add(cachedJar.toURI().toURL());
@@ -565,6 +709,30 @@ public final class MtsPatchCacheBootstrap {
         log(message + " took " + elapsedMs + "ms");
     }
 
+    private static final class OverrideClassEntry {
+        final byte[] bytes;
+        final URL codeSourceUrl;
+
+        OverrideClassEntry(byte[] bytes, URL codeSourceUrl) {
+            this.bytes = bytes;
+            this.codeSourceUrl = codeSourceUrl;
+        }
+    }
+
+    private static final class OverrideIndex {
+        static final OverrideIndex EMPTY = new OverrideIndex(
+                Collections.<String, OverrideClassEntry>emptyMap(),
+                Collections.<String, URL>emptyMap()
+        );
+        final Map<String, OverrideClassEntry> classes;
+        final Map<String, URL> resources;
+
+        OverrideIndex(Map<String, OverrideClassEntry> classes, Map<String, URL> resources) {
+            this.classes = classes;
+            this.resources = resources;
+        }
+    }
+
     static final class ChildFirstJarClassLoader extends URLClassLoader {
         static {
             // Without this the JVM serializes every loadClass call on a single lock.
@@ -575,8 +743,80 @@ public final class MtsPatchCacheBootstrap {
             registerAsParallelCapable();
         }
 
+        private final Map<String, OverrideClassEntry> overrideClasses;
+        private final Map<String, URL> overrideResources;
+
         ChildFirstJarClassLoader(URL[] urls, ClassLoader parent) {
+            this(
+                    urls,
+                    parent,
+                    Collections.<String, OverrideClassEntry>emptyMap(),
+                    Collections.<String, URL>emptyMap()
+            );
+        }
+
+        ChildFirstJarClassLoader(
+                URL[] urls,
+                ClassLoader parent,
+                Map<String, OverrideClassEntry> overrideClasses,
+                Map<String, URL> overrideResources
+        ) {
             super(urls, parent);
+            this.overrideClasses = overrideClasses == null
+                    ? Collections.<String, OverrideClassEntry>emptyMap()
+                    : overrideClasses;
+            this.overrideResources = overrideResources == null
+                    ? Collections.<String, URL>emptyMap()
+                    : overrideResources;
+        }
+
+        @Override
+        protected Class<?> findClass(String name) throws ClassNotFoundException {
+            OverrideClassEntry override = overrideClasses.get(name);
+            if (override != null) {
+                definePackageIfAbsent(name);
+                CodeSource codeSource = new CodeSource(override.codeSourceUrl, (Certificate[]) null);
+                return defineClass(name, override.bytes, 0, override.bytes.length, codeSource);
+            }
+            return super.findClass(name);
+        }
+
+        private void definePackageIfAbsent(String className) {
+            int dot = className.lastIndexOf('.');
+            if (dot <= 0) {
+                return;
+            }
+            String pkgName = className.substring(0, dot);
+            if (getPackage(pkgName) != null) {
+                return;
+            }
+            try {
+                definePackage(pkgName, null, null, null, null, null, null, null);
+            } catch (IllegalArgumentException ignored) {
+                // Another thread won the parallel classloading race for this package.
+            }
+        }
+
+        @Override
+        public URL findResource(String name) {
+            URL override = overrideResources.get(name);
+            if (override != null) {
+                return override;
+            }
+            return super.findResource(name);
+        }
+
+        @Override
+        public Enumeration<URL> findResources(String name) throws IOException {
+            URL override = overrideResources.get(name);
+            Enumeration<URL> base = super.findResources(name);
+            if (override == null) {
+                return base;
+            }
+            List<URL> ordered = new ArrayList<URL>();
+            ordered.add(override);
+            addAll(ordered, base);
+            return Collections.enumeration(ordered);
         }
 
         @Override

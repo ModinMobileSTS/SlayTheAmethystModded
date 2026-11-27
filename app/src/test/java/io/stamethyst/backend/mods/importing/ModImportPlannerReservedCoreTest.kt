@@ -166,8 +166,8 @@ class ModImportPlannerReservedCoreTest {
                     }
                     val mods = File(roots.rootDir, "launch-list").apply { writeText(installed.jars.joinToString("\n")) }
                     val args = mutableListOf<String>()
-                    val normal = io.stamethyst.backend.launch.WorkshopLaunchCatalog.append(context, args, mods)
-                    assertEquals(jars.isNotEmpty() && relative.size > jars.size, normal)
+                    io.stamethyst.backend.launch.WorkshopLaunchCatalog.append(context, args, mods)
+                    assertTrue(args.any { it.startsWith("-Damethyst.mts.workshop_catalog=") })
                     val info = File(mods.parentFile, mods.name + ".workshop").readText().split('\t').map {
                         String(java.util.Base64.getDecoder().decode(it))
                     }
