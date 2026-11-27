@@ -64,6 +64,8 @@ object RuntimePaths {
     private const val ACHIEVEMENT_LOCK_COMMAND_FILE_NAME = ".achievement_lock_command"
     private const val HARNESS_EXIT_REQUEST_FILE_NAME = ".harness_exit_request"
     private const val RICH_PRESENCE_FILE_NAME = ".rich_presence_state"
+    private const val STEAM_FRIEND_AVATAR_REQUEST_FILE_NAME = ".steam_avatar_request"
+    private const val STEAM_FRIEND_AVATAR_CACHE_DIR_NAME = "steam-friend-avatars"
     private const val JVM_HISTOGRAM_DIR_NAME = "jvm_histograms"
     private const val LOGCAT_DIR_NAME = "logcat"
     private const val WINDOW_DIAGNOSTICS_DIR_NAME = "window"
@@ -186,6 +188,18 @@ object RuntimePaths {
     @JvmStatic
     fun steamRuntimeWorkshopCatalogFile(context: Context): File =
         File(stsRoot(context), ".steam_workshop_catalog.tsv")
+
+    @JvmStatic
+    fun steamRuntimeFriendsCatalogFile(context: Context): File =
+        File(stsRoot(context), ".steam_friends_catalog.tsv")
+
+    @JvmStatic
+    fun steamFriendAvatarCacheDir(context: Context): File =
+        File(transientFilesRoot(context), STEAM_FRIEND_AVATAR_CACHE_DIR_NAME)
+
+    @JvmStatic
+    fun steamFriendAvatarRequestFile(context: Context): File =
+        File(stsRoot(context), STEAM_FRIEND_AVATAR_REQUEST_FILE_NAME)
 
     @JvmStatic
     fun stsHome(context: Context): File = File(stsRoot(context), "home")

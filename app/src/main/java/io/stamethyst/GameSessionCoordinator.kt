@@ -33,6 +33,7 @@ import io.stamethyst.backend.runtime.RuntimePackInstaller
 import io.stamethyst.backend.steamcloud.SteamAchievementSyncService
 import io.stamethyst.backend.steamcloud.AchievementSyncLogStore
 import io.stamethyst.backend.steamcloud.SteamCloudAuthStore
+import io.stamethyst.backend.steamcloud.SteamFriendsSyncService
 import io.stamethyst.backend.steamcloud.SteamGamePresenceService
 import io.stamethyst.backend.steamcloud.shouldAutoSyncRuntimeAchievementRequest
 import io.stamethyst.config.BackBehavior
@@ -118,6 +119,7 @@ internal class GameSessionCoordinator(
     private var requestPollingInitialized = false
     private var lastAchievementRequestKey = ""
     private var lastInvalidAchievementPayload = ""
+    private var lastSteamAvatarRequestPayload = ""
     private var rescueToastShown = false
     @Volatile
     private var destroyed = false
@@ -132,6 +134,7 @@ internal class GameSessionCoordinator(
             RuntimePaths.runtimeRescueToastRequestFile(activity).name,
             RuntimePaths.achievementRequestFile(activity).name,
             RuntimePaths.harnessExitRequestFile(activity).name,
+            RuntimePaths.steamFriendAvatarRequestFile(activity).name,
         )
     }
     private var requestFileObserver: FileObserver? = null
@@ -191,6 +194,7 @@ internal class GameSessionCoordinator(
             pollRuntimeRescueToastRequest(changedFiles)
             pollHarnessExitRequest(changedFiles)
             pollAchievementRequest(changedFiles)
+            pollSteamAvatarRequest(changedFiles)
             if (!destroyed && requestPollingStarted) {
                 mainHandler.postDelayed(
                     this,
@@ -265,6 +269,7 @@ internal class GameSessionCoordinator(
                 updateFloatingMouseVisibility()
                 startRuntimeRequestPolling()
                 SteamGamePresenceService.startIfEnabled(activity)
+                SteamFriendsSyncService.syncIfStaleAsync(activity)
                 updatePerformanceOverlayVisibility()
                 updateSystemGameState()
                 trySchedulePostBootSurfaceSoftRefresh("runtime_ready")
@@ -598,6 +603,7 @@ internal class GameSessionCoordinator(
         )
 
         clearStaleAchievementRequestBeforeLaunch()
+        runCatching { RuntimePaths.steamFriendAvatarRequestFile(activity).delete() }
         syncRuntimeForegroundState(true)
         ExpectedGameExitNotice.clearExpectedGameExit(activity)
         jvmLaunchStartedWallTimeMs = System.currentTimeMillis()
@@ -1190,6 +1196,7 @@ internal class GameSessionCoordinator(
             RuntimePaths.runtimeRescueToastRequestFile(activity).delete()
             lastAchievementRequestKey = ""
             lastInvalidAchievementPayload = ""
+            lastSteamAvatarRequestPayload = ""
             AchievementSyncLogStore.append(activity, "polling_started")
             requestFileReader.clear()
             pendingRequestFileNames.clear()
@@ -1429,6 +1436,19 @@ internal class GameSessionCoordinator(
         if (!requested) return
         requestFile.delete()
         requestBackExitToLauncher()
+    }
+
+    private fun pollSteamAvatarRequest(changedFiles: Set<String>) {
+        if (!jvmLaunchController.runtimeLifecycleReady || backExitRequested) return
+        val requestFile = RuntimePaths.steamFriendAvatarRequestFile(activity)
+        val payload = try {
+            readChangedRuntimeRequest(requestFile, changedFiles)
+        } catch (_: Throwable) {
+            ""
+        }
+        if (payload.isEmpty() || payload == lastSteamAvatarRequestPayload) return
+        lastSteamAvatarRequestPayload = payload
+        SteamFriendsSyncService.fulfillAvatarRequestsAsync(activity.applicationContext, payload)
     }
 
     private fun trySchedulePostBootSurfaceSoftRefresh(triggerReason: String) {

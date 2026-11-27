@@ -31,19 +31,19 @@ final class SteamUtilsNative {
     }
 
     static int getImageWidth(int image) {
-        return 0;
+        return AmethystSteamRuntime.getImageWidth(image);
     }
 
     static int getImageHeight(int image) {
-        return 0;
+        return AmethystSteamRuntime.getImageHeight(image);
     }
 
     static boolean getImageSize(int image, int[] size) {
-        return false;
+        return AmethystSteamRuntime.getImageSize(image, size);
     }
 
     static boolean getImageRGBA(int image, ByteBuffer dest, int offset, int size) {
-        return false;
+        return AmethystSteamRuntime.getImageRGBA(image, dest, offset, size);
     }
 
     static int getAppID() {

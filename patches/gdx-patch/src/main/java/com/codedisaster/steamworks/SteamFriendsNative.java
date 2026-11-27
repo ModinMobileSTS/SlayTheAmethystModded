@@ -31,25 +31,23 @@ final class SteamFriendsNative {
     }
 
     static int getFriendCount(int friendFlags) {
-        return 0;
+        return AmethystSteamRuntime.getFriendCount(friendFlags);
     }
 
     static long getFriendByIndex(int friend, int friendFlags) {
-        return 0L;
+        return AmethystSteamRuntime.getFriendByIndex(friend, friendFlags);
     }
 
     static int getFriendRelationship(long steamIDFriend) {
-        return 0; // None
+        return AmethystSteamRuntime.getFriendRelationship(steamIDFriend);
     }
 
     static int getFriendPersonaState(long steamIDFriend) {
-        return steamIDFriend == AmethystSteamRuntime.getSteamId() ? 1 : 0;
+        return AmethystSteamRuntime.getFriendPersonaState(steamIDFriend);
     }
 
     static String getFriendPersonaName(long steamIDFriend) {
-        return steamIDFriend == AmethystSteamRuntime.getSteamId()
-                ? AmethystSteamRuntime.getPersonaName()
-                : "";
+        return AmethystSteamRuntime.getFriendPersonaName(steamIDFriend);
     }
 
     static boolean getFriendGamePlayed(long steamIDFriend, SteamFriends.FriendGameInfo friendGameInfo) {
@@ -60,19 +58,19 @@ final class SteamFriendsNative {
     }
 
     static int getSmallFriendAvatar(long steamID) {
-        return 0;
+        return AmethystSteamRuntime.getFriendAvatar(steamID, "small");
     }
 
     static int getMediumFriendAvatar(long steamID) {
-        return 0;
+        return AmethystSteamRuntime.getFriendAvatar(steamID, "medium");
     }
 
     static int getLargeFriendAvatar(long steamID) {
-        return 0;
+        return AmethystSteamRuntime.getFriendAvatar(steamID, "large");
     }
 
     static boolean requestUserInformation(long steamID, boolean requireNameOnly) {
-        return false;
+        return AmethystSteamRuntime.requestUserInformation(steamID, requireNameOnly);
     }
 
     static void activateGameOverlay(String dialog) {

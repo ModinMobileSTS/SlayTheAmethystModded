@@ -8,6 +8,8 @@ import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
@@ -25,6 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -51,15 +54,39 @@ final class AmethystSteamRuntime {
     private static final String PROP_GAME_DIR = "amethyst.steam.game_dir";
     private static final String PROP_STS_ROOT = "amethyst.steam.sts_root";
     private static final String PROP_WORKSHOP_CATALOG = "amethyst.steam.workshop_catalog";
+    private static final String PROP_FRIENDS_CATALOG = "amethyst.steam.friends_catalog";
+    private static final String PROP_AVATAR_DIR = "amethyst.steam.avatar_dir";
+    private static final String PROP_AVATAR_REQUEST_PATH = "amethyst.steam.avatar_request_path";
     private static final String PROP_BRIDGE_MODE = "amethyst.bridge.mode";
     private static final String PROP_RICH_PRESENCE_PATH = "amethyst.richpresence.path";
     private static final String PROP_ACHIEVEMENT_REQUEST_PATH = "amethyst.achievement.request_path";
 
+    private static final int AVATAR_RGBA_MAGIC = 0x41565452; // "AVTR"
+    private static final int AVATAR_RGBA_HEADER_BYTES = 12;
+    private static final int MAX_AVATAR_DIMENSION = 512;
+    private static final int MAX_PENDING_AVATAR_REQUESTS = 64;
+    private static final long AVATAR_POLL_INTERVAL_MS = 100L;
+    private static final long AVATAR_PENDING_TIMEOUT_MS = 20_000L;
+    private static final long AVATAR_RETRY_COOLDOWN_MS = 60_000L;
+    private static final String FRIENDS_CATALOG_SCHEMA_PREFIX = "schema=1";
+    private static final String ZERO_AVATAR_HASH = "0000000000000000000000000000000000000000";
+
+    private static final int FRIEND_FLAG_BLOCKED = 0x1;
+    private static final int FRIEND_FLAG_FRIENDSHIP_REQUESTED = 0x2;
+    private static final int FRIEND_FLAG_IMMEDIATE = 0x4;
+    private static final int FRIEND_FLAG_REQUESTING_FRIENDSHIP = 0x80;
+    private static final int FRIEND_FLAG_IGNORED = 0x200;
+    private static final int FRIEND_FLAG_IGNORED_FRIEND = 0x400;
+
     private static final AtomicBoolean RUNNING = new AtomicBoolean(false);
     private static final AtomicLong HANDLE_SEQ = new AtomicLong(1000L);
+    private static final AtomicInteger IMAGE_HANDLE_SEQ = new AtomicInteger(0);
+    private static final AtomicLong AVATAR_REQUEST_SEQ = new AtomicLong(0L);
     private static final ConcurrentHashMap<Long, Object> CALLBACKS = new ConcurrentHashMap<Long, Object>();
     private static final CopyOnWriteArrayList<SteamUserStatsCallbackAdapter> USER_STATS_ADAPTERS =
             new CopyOnWriteArrayList<SteamUserStatsCallbackAdapter>();
+    private static final CopyOnWriteArrayList<SteamFriendsCallbackAdapter> FRIENDS_ADAPTERS =
+            new CopyOnWriteArrayList<SteamFriendsCallbackAdapter>();
     private static final ConcurrentLinkedQueue<Runnable> CALLBACK_QUEUE = new ConcurrentLinkedQueue<Runnable>();
     private static final ConcurrentHashMap<Long, List<WorkshopEntry>> UGC_QUERIES =
             new ConcurrentHashMap<Long, List<WorkshopEntry>>();
@@ -67,6 +94,10 @@ final class AmethystSteamRuntime {
             new ConcurrentHashMap<Long, String>();
     private static final ConcurrentHashMap<String, Long> LEADERBOARD_HANDLES =
             new ConcurrentHashMap<String, Long>();
+    private static final ConcurrentHashMap<Integer, AvatarHandleEntry> AVATAR_BY_HANDLE =
+            new ConcurrentHashMap<Integer, AvatarHandleEntry>();
+    private static final ConcurrentHashMap<String, Integer> AVATAR_HANDLE_BY_KEY =
+            new ConcurrentHashMap<String, Integer>();
 
     private static final Object STATE_LOCK = new Object();
     private static final Map<String, Integer> INT_STATS = new LinkedHashMap<String, Integer>();
@@ -74,6 +105,10 @@ final class AmethystSteamRuntime {
     private static final Map<String, Boolean> ACHIEVEMENTS = new LinkedHashMap<String, Boolean>();
     private static final Map<String, String> RICH_PRESENCE = new LinkedHashMap<String, String>();
     private static final List<String> PENDING_ACHIEVEMENT_CALLBACKS = new ArrayList<String>();
+    private static final Map<String, PendingAvatarRequest> PENDING_AVATAR_REQUESTS =
+            new LinkedHashMap<String, PendingAvatarRequest>();
+    private static final Map<String, Long> TIMED_OUT_AVATAR_REQUESTS =
+            new LinkedHashMap<String, Long>();
 
     private static volatile long startedAtMillis = System.currentTimeMillis();
     private static volatile String personaNameOverride;
@@ -83,6 +118,13 @@ final class AmethystSteamRuntime {
     private static volatile List<WorkshopEntry> cachedWorkshopEntries;
     private static volatile String cachedWorkshopSourceKey;
     private static volatile long cachedWorkshopLastModified = -1L;
+    private static volatile Map<Long, FriendEntry> cachedFriendsById;
+    private static volatile List<FriendEntry> cachedFriendsList;
+    private static volatile String cachedFriendsSourceKey;
+    private static volatile long cachedFriendsOwnerSteamId = -1L;
+    private static volatile long cachedFriendsLastModified = -1L;
+    private static volatile long cachedFriendsLength = -1L;
+    private static volatile long lastAvatarPollMs = 0L;
 
     private static Field installInfoFolderField;
     private static Field installInfoSizeField;
@@ -105,6 +147,50 @@ final class AmethystSteamRuntime {
         }
     }
 
+    static final class FriendEntry {
+        final long steamId64;
+        final int relationship;
+        final String personaName;
+        final int personaState;
+        final String avatarHashHex;
+
+        FriendEntry(long steamId64, int relationship, String personaName, int personaState, String avatarHashHex) {
+            this.steamId64 = steamId64;
+            this.relationship = Math.max(0, relationship);
+            this.personaName = personaName == null ? "" : personaName;
+            this.personaState = Math.max(0, personaState);
+            this.avatarHashHex = avatarHashHex == null ? "" : avatarHashHex;
+        }
+    }
+
+    private static final class AvatarHandleEntry {
+        final int handle;
+        final int width;
+        final int height;
+        final File file;
+
+        AvatarHandleEntry(int handle, int width, int height, File file) {
+            this.handle = handle;
+            this.width = width;
+            this.height = height;
+            this.file = file;
+        }
+    }
+
+    private static final class PendingAvatarRequest {
+        final long steamId64;
+        final String size;
+        final String avatarHashHex;
+        final long requestedAtMs;
+
+        PendingAvatarRequest(long steamId64, String size, String avatarHashHex, long requestedAtMs) {
+            this.steamId64 = steamId64;
+            this.size = size;
+            this.avatarHashHex = avatarHashHex;
+            this.requestedAtMs = requestedAtMs;
+        }
+    }
+
     private AmethystSteamRuntime() {
     }
 
@@ -120,7 +206,11 @@ final class AmethystSteamRuntime {
         CALLBACK_QUEUE.clear();
         CALLBACKS.clear();
         USER_STATS_ADAPTERS.clear();
+        FRIENDS_ADAPTERS.clear();
         UGC_QUERIES.clear();
+        synchronized (STATE_LOCK) {
+            PENDING_AVATAR_REQUESTS.clear();
+        }
     }
 
     static boolean isRunning() {
@@ -136,6 +226,8 @@ final class AmethystSteamRuntime {
             ACHIEVEMENTS.clear();
             RICH_PRESENCE.clear();
             PENDING_ACHIEVEMENT_CALLBACKS.clear();
+            PENDING_AVATAR_REQUESTS.clear();
+            TIMED_OUT_AVATAR_REQUESTS.clear();
             statsLoaded = false;
             statsLoadedPath = null;
             personaNameOverride = null;
@@ -143,6 +235,17 @@ final class AmethystSteamRuntime {
             cachedWorkshopEntries = null;
             cachedWorkshopSourceKey = null;
             cachedWorkshopLastModified = -1L;
+            cachedFriendsById = null;
+            cachedFriendsList = null;
+            cachedFriendsSourceKey = null;
+            cachedFriendsOwnerSteamId = -1L;
+            cachedFriendsLastModified = -1L;
+            cachedFriendsLength = -1L;
+            lastAvatarPollMs = 0L;
+            AVATAR_BY_HANDLE.clear();
+            AVATAR_HANDLE_BY_KEY.clear();
+            IMAGE_HANDLE_SEQ.set(0);
+            AVATAR_REQUEST_SEQ.set(0L);
             LEADERBOARD_NAMES.clear();
             LEADERBOARD_HANDLES.clear();
         }
@@ -158,6 +261,8 @@ final class AmethystSteamRuntime {
             CALLBACKS.put(handle, adapter);
             if (adapter instanceof SteamUserStatsCallbackAdapter) {
                 USER_STATS_ADAPTERS.addIfAbsent((SteamUserStatsCallbackAdapter) adapter);
+            } else if (adapter instanceof SteamFriendsCallbackAdapter) {
+                FRIENDS_ADAPTERS.addIfAbsent((SteamFriendsCallbackAdapter) adapter);
             }
         }
         return handle;
@@ -170,6 +275,8 @@ final class AmethystSteamRuntime {
         Object removed = CALLBACKS.remove(handle);
         if (removed instanceof SteamUserStatsCallbackAdapter) {
             USER_STATS_ADAPTERS.remove(removed);
+        } else if (removed instanceof SteamFriendsCallbackAdapter) {
+            FRIENDS_ADAPTERS.remove(removed);
         }
     }
 
@@ -190,6 +297,7 @@ final class AmethystSteamRuntime {
     }
 
     static void runCallbacks() {
+        pollPendingAvatarRequests();
         int remaining = Math.max(64, CALLBACK_QUEUE.size());
         while (remaining-- > 0) {
             Runnable task = CALLBACK_QUEUE.poll();
@@ -498,6 +606,424 @@ final class AmethystSteamRuntime {
             }
         }
         return total;
+    }
+
+    // ---- Friends & Avatars (local snapshot + file-IPC on-demand avatar cache) ----
+
+    private static File getFriendsCatalogFile() {
+        String configured = trimOrEmpty(System.getProperty(PROP_FRIENDS_CATALOG));
+        if (!configured.isEmpty()) {
+            return new File(configured);
+        }
+        return new File(getStsRootDir(), ".steam_friends_catalog.tsv");
+    }
+
+    private static File getAvatarDir() {
+        String configured = trimOrEmpty(System.getProperty(PROP_AVATAR_DIR));
+        return configured.isEmpty() ? null : new File(configured);
+    }
+
+    private static File getAvatarRequestFile() {
+        String configured = trimOrEmpty(System.getProperty(PROP_AVATAR_REQUEST_PATH));
+        return configured.isEmpty() ? null : new File(configured);
+    }
+
+    private static void ensureFriendsLoaded() {
+        File catalogFile = getFriendsCatalogFile();
+        String sourceKey = catalogFile.getAbsolutePath();
+        long ownerSteamId = getSteamId();
+        boolean exists = catalogFile.isFile();
+        long modified = exists ? catalogFile.lastModified() : -1L;
+        long length = exists ? catalogFile.length() : -1L;
+        if (cachedFriendsById != null
+                && sourceKey.equals(cachedFriendsSourceKey)
+                && ownerSteamId == cachedFriendsOwnerSteamId
+                && modified == cachedFriendsLastModified
+                && length == cachedFriendsLength) {
+            return;
+        }
+        Map<Long, FriendEntry> loadedById = new LinkedHashMap<Long, FriendEntry>();
+        if (exists) {
+            try {
+                List<String> lines = Files.readAllLines(catalogFile.toPath(), StandardCharsets.UTF_8);
+                if (!lines.isEmpty()) {
+                    String[] header = lines.get(0).split("\t", -1);
+                    if (header.length >= 2 && FRIENDS_CATALOG_SCHEMA_PREFIX.equals(header[0])) {
+                        long fileOwner = parseLong(header[1], 0L);
+                        if (fileOwner == ownerSteamId && isValidSteamId(fileOwner)) {
+                            for (int i = 1; i < lines.size(); i++) {
+                                String line = lines.get(i);
+                                if (line == null || line.isEmpty()) {
+                                    continue;
+                                }
+                                String[] cols = line.split("\t", -1);
+                                if (cols.length < 5) {
+                                    continue;
+                                }
+                                try {
+                                    long id = Long.parseLong(decodeBase64(cols[0]));
+                                    int relationship = Math.max(0, parseInt(decodeBase64(cols[1]), 0));
+                                    String name = decodeBase64(cols[2]);
+                                    int state = Math.max(0, parseInt(decodeBase64(cols[3]), 0));
+                                    String avatarHash = normalizeAvatarHashHex(decodeBase64(cols[4]));
+                                    if (isValidSteamId(id)) {
+                                        loadedById.put(id, new FriendEntry(id, relationship, name, state, avatarHash));
+                                    }
+                                } catch (IllegalArgumentException ignored) {
+                                }
+                            }
+                        }
+                    }
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        List<FriendEntry> sorted = new ArrayList<FriendEntry>(loadedById.values());
+        Collections.sort(sorted, new Comparator<FriendEntry>() {
+            @Override
+            public int compare(FriendEntry left, FriendEntry right) {
+                return Long.compare(left.steamId64, right.steamId64);
+            }
+        });
+        cachedFriendsById = Collections.unmodifiableMap(loadedById);
+        cachedFriendsList = Collections.unmodifiableList(sorted);
+        cachedFriendsSourceKey = sourceKey;
+        cachedFriendsOwnerSteamId = ownerSteamId;
+        cachedFriendsLastModified = modified;
+        cachedFriendsLength = length;
+    }
+
+    private static int relationshipToFriendFlag(int relationship) {
+        switch (relationship) {
+            case 1: return FRIEND_FLAG_BLOCKED;
+            case 2: return FRIEND_FLAG_FRIENDSHIP_REQUESTED;
+            case 3: return FRIEND_FLAG_IMMEDIATE;
+            case 4: return FRIEND_FLAG_REQUESTING_FRIENDSHIP;
+            case 5: return FRIEND_FLAG_IGNORED;
+            case 6: return FRIEND_FLAG_IGNORED_FRIEND;
+            default: return 0;
+        }
+    }
+
+    static int getFriendCount(int friendFlags) {
+        if (friendFlags == 0) return 0;
+        ensureFriendsLoaded();
+        List<FriendEntry> friends = cachedFriendsList;
+        if (friends == null || friends.isEmpty()) return 0;
+        long selfId = getSteamId();
+        int count = 0;
+        for (int i = 0; i < friends.size(); i++) {
+            FriendEntry entry = friends.get(i);
+            if (entry.steamId64 != selfId && (relationshipToFriendFlag(entry.relationship) & friendFlags) != 0) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    static long getFriendByIndex(int index, int friendFlags) {
+        if (index < 0 || friendFlags == 0) return 0L;
+        ensureFriendsLoaded();
+        List<FriendEntry> friends = cachedFriendsList;
+        if (friends == null || friends.isEmpty()) return 0L;
+        long selfId = getSteamId();
+        int matched = 0;
+        for (int i = 0; i < friends.size(); i++) {
+            FriendEntry entry = friends.get(i);
+            if (entry.steamId64 != selfId && (relationshipToFriendFlag(entry.relationship) & friendFlags) != 0) {
+                if (matched == index) {
+                    return entry.steamId64;
+                }
+                matched++;
+            }
+        }
+        return 0L;
+    }
+
+    static int getFriendRelationship(long steamId) {
+        if (steamId == getSteamId()) return 0;
+        ensureFriendsLoaded();
+        Map<Long, FriendEntry> map = cachedFriendsById;
+        FriendEntry entry = map == null ? null : map.get(steamId);
+        if (entry == null) return 0;
+        return entry.relationship <= 6 ? entry.relationship : 0;
+    }
+
+    static int getFriendPersonaState(long steamId) {
+        if (steamId == getSteamId()) return 1;
+        ensureFriendsLoaded();
+        Map<Long, FriendEntry> map = cachedFriendsById;
+        FriendEntry entry = map == null ? null : map.get(steamId);
+        if (entry == null) return 0;
+        return entry.personaState <= 7 ? entry.personaState : 0;
+    }
+
+    static String getFriendPersonaName(long steamId) {
+        if (steamId == getSteamId()) return getPersonaName();
+        ensureFriendsLoaded();
+        Map<Long, FriendEntry> map = cachedFriendsById;
+        FriendEntry entry = map == null ? null : map.get(steamId);
+        return entry == null ? "" : entry.personaName;
+    }
+
+    static boolean requestUserInformation(long steamId, boolean requireNameOnly) {
+        if (steamId == getSteamId()) return false;
+        ensureFriendsLoaded();
+        Map<Long, FriendEntry> map = cachedFriendsById;
+        FriendEntry entry = map == null ? null : map.get(steamId);
+        if (entry != null && !requireNameOnly && !entry.avatarHashHex.isEmpty()) {
+            getFriendAvatar(steamId, "large");
+        }
+        return false;
+    }
+
+    static int getFriendAvatar(long steamId, String size) {
+        if (size == null || (!"small".equals(size) && !"medium".equals(size) && !"large".equals(size))) {
+            return 0;
+        }
+        ensureFriendsLoaded();
+        Map<Long, FriendEntry> map = cachedFriendsById;
+        FriendEntry entry = map == null ? null : map.get(steamId);
+        if (entry == null || entry.avatarHashHex.isEmpty()) {
+            return 0;
+        }
+        File avatarDir = getAvatarDir();
+        if (avatarDir == null) {
+            return 0;
+        }
+        String cacheKey = entry.avatarHashHex + "_" + size;
+        File rgbaFile = new File(avatarDir, cacheKey + ".rgba");
+        int loadedHandle = tryLoadAvatarHandle(cacheKey, rgbaFile);
+        if (loadedHandle > 0) {
+            return loadedHandle;
+        }
+        File requestFile = getAvatarRequestFile();
+        if (requestFile == null) {
+            return 0;
+        }
+        String pendingKey = steamId + ":" + size + ":" + entry.avatarHashHex;
+        List<PendingAvatarRequest> snapshotToWrite = null;
+        long now = System.currentTimeMillis();
+        synchronized (STATE_LOCK) {
+            if (PENDING_AVATAR_REQUESTS.containsKey(pendingKey)) {
+                return -1;
+            }
+            Long timedOutAt = TIMED_OUT_AVATAR_REQUESTS.get(pendingKey);
+            if (timedOutAt != null && now - timedOutAt.longValue() < AVATAR_RETRY_COOLDOWN_MS) {
+                return 0;
+            }
+            if (PENDING_AVATAR_REQUESTS.size() >= MAX_PENDING_AVATAR_REQUESTS) {
+                return 0;
+            }
+            PENDING_AVATAR_REQUESTS.put(pendingKey, new PendingAvatarRequest(steamId, size, entry.avatarHashHex, now));
+            lastAvatarPollMs = 0L;
+            snapshotToWrite = new ArrayList<PendingAvatarRequest>(PENDING_AVATAR_REQUESTS.values());
+        }
+        writeAvatarRequestsFile(requestFile, snapshotToWrite);
+        return -1;
+    }
+
+    private static int tryLoadAvatarHandle(String cacheKey, File rgbaFile) {
+        Integer existingHandle = AVATAR_HANDLE_BY_KEY.get(cacheKey);
+        if (existingHandle != null) {
+            AvatarHandleEntry existing = AVATAR_BY_HANDLE.get(existingHandle);
+            if (existing != null && existing.file.isFile()) {
+                return existingHandle.intValue();
+            }
+        }
+        int[] dims = readAvatarRgbaHeader(rgbaFile);
+        if (dims == null) {
+            return 0;
+        }
+        synchronized (STATE_LOCK) {
+            Integer raced = AVATAR_HANDLE_BY_KEY.get(cacheKey);
+            if (raced != null) {
+                AvatarHandleEntry entry = AVATAR_BY_HANDLE.get(raced);
+                if (entry != null && entry.file.isFile()) {
+                    return raced.intValue();
+                }
+            }
+            int handle = IMAGE_HANDLE_SEQ.incrementAndGet();
+            AvatarHandleEntry created = new AvatarHandleEntry(handle, dims[0], dims[1], rgbaFile);
+            AVATAR_BY_HANDLE.put(handle, created);
+            AVATAR_HANDLE_BY_KEY.put(cacheKey, handle);
+            return handle;
+        }
+    }
+
+    private static void pollPendingAvatarRequests() {
+        File avatarDir = getAvatarDir();
+        if (avatarDir == null) return;
+        List<PendingAvatarRequest> snapshot;
+        long now = System.currentTimeMillis();
+        synchronized (STATE_LOCK) {
+            if (PENDING_AVATAR_REQUESTS.isEmpty()) {
+                return;
+            }
+            if (now - lastAvatarPollMs < AVATAR_POLL_INTERVAL_MS) {
+                return;
+            }
+            lastAvatarPollMs = now;
+            snapshot = new ArrayList<PendingAvatarRequest>(PENDING_AVATAR_REQUESTS.values());
+        }
+        List<AvatarReadyNotification> ready = null;
+        for (int i = 0; i < snapshot.size(); i++) {
+            PendingAvatarRequest req = snapshot.get(i);
+            String pendingKey = req.steamId64 + ":" + req.size + ":" + req.avatarHashHex;
+            String cacheKey = req.avatarHashHex + "_" + req.size;
+            File rgbaFile = new File(avatarDir, cacheKey + ".rgba");
+            int handle = tryLoadAvatarHandle(cacheKey, rgbaFile);
+            if (handle > 0) {
+                AvatarHandleEntry entry = AVATAR_BY_HANDLE.get(handle);
+                synchronized (STATE_LOCK) {
+                    PENDING_AVATAR_REQUESTS.remove(pendingKey);
+                    TIMED_OUT_AVATAR_REQUESTS.remove(pendingKey);
+                }
+                if (entry != null) {
+                    if (ready == null) {
+                        ready = new ArrayList<AvatarReadyNotification>();
+                    }
+                    ready.add(new AvatarReadyNotification(req.steamId64, handle, entry.width, entry.height));
+                }
+            } else if (now - req.requestedAtMs >= AVATAR_PENDING_TIMEOUT_MS) {
+                synchronized (STATE_LOCK) {
+                    PENDING_AVATAR_REQUESTS.remove(pendingKey);
+                    TIMED_OUT_AVATAR_REQUESTS.put(pendingKey, now);
+                }
+            }
+        }
+        if (ready != null && !ready.isEmpty()) {
+            List<SteamFriendsCallbackAdapter> adapters = FRIENDS_ADAPTERS;
+            for (int i = 0; i < ready.size(); i++) {
+                AvatarReadyNotification item = ready.get(i);
+                for (int j = 0; j < adapters.size(); j++) {
+                    try {
+                        adapters.get(j).onAvatarImageLoaded(item.steamId64, item.handle, item.width, item.height);
+                    } catch (Throwable error) {
+                        System.err.println("[AmethystSteam] Avatar callback error: " + error);
+                    }
+                }
+            }
+        }
+    }
+
+    private static final class AvatarReadyNotification {
+        final long steamId64;
+        final int handle;
+        final int width;
+        final int height;
+
+        AvatarReadyNotification(long steamId64, int handle, int width, int height) {
+            this.steamId64 = steamId64;
+            this.handle = handle;
+            this.width = width;
+            this.height = height;
+        }
+    }
+
+    private static void writeAvatarRequestsFile(File requestFile, List<PendingAvatarRequest> requests) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("#seq=").append(AVATAR_REQUEST_SEQ.incrementAndGet()).append('\n');
+        for (int i = 0; i < requests.size(); i++) {
+            PendingAvatarRequest req = requests.get(i);
+            sb.append(req.steamId64).append('\t').append(req.size).append('\t').append(req.avatarHashHex).append('\n');
+        }
+        writeTextAtomically(requestFile, sb.toString());
+    }
+
+    static int getImageWidth(int image) {
+        AvatarHandleEntry entry = AVATAR_BY_HANDLE.get(image);
+        return entry == null ? 0 : entry.width;
+    }
+
+    static int getImageHeight(int image) {
+        AvatarHandleEntry entry = AVATAR_BY_HANDLE.get(image);
+        return entry == null ? 0 : entry.height;
+    }
+
+    static boolean getImageSize(int image, int[] size) {
+        if (size == null || size.length < 2) return false;
+        AvatarHandleEntry entry = AVATAR_BY_HANDLE.get(image);
+        if (entry == null) return false;
+        size[0] = entry.width;
+        size[1] = entry.height;
+        return true;
+    }
+
+    static boolean getImageRGBA(int image, ByteBuffer dest, int offset, int size) {
+        if (dest == null || offset < 0 || size <= 0) return false;
+        AvatarHandleEntry entry = AVATAR_BY_HANDLE.get(image);
+        if (entry == null || !entry.file.isFile()) return false;
+        int expectedBytes = entry.width * entry.height * 4;
+        if (expectedBytes <= 0 || size < expectedBytes || offset + expectedBytes > dest.capacity()) {
+            return false;
+        }
+        try {
+            byte[] raw = Files.readAllBytes(entry.file.toPath());
+            if (raw.length != AVATAR_RGBA_HEADER_BYTES + expectedBytes) {
+                return false;
+            }
+            ByteBuffer header = ByteBuffer.wrap(raw, 0, AVATAR_RGBA_HEADER_BYTES).order(ByteOrder.BIG_ENDIAN);
+            int magic = header.getInt();
+            int width = header.getInt();
+            int height = header.getInt();
+            if (magic != AVATAR_RGBA_MAGIC || width != entry.width || height != entry.height) {
+                return false;
+            }
+            // Write via duplicate() to preserve caller ByteBuffer position/limit just like JNI GetDirectBufferAddress.
+            ByteBuffer dup = dest.duplicate();
+            dup.position(offset);
+            dup.limit(offset + expectedBytes);
+            dup.put(raw, AVATAR_RGBA_HEADER_BYTES, expectedBytes);
+            return true;
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    private static int[] readAvatarRgbaHeader(File file) {
+        if (file == null || !file.isFile()) return null;
+        long length = file.length();
+        if (length < AVATAR_RGBA_HEADER_BYTES) return null;
+        byte[] header = new byte[AVATAR_RGBA_HEADER_BYTES];
+        try (FileInputStream input = new FileInputStream(file)) {
+            int offset = 0;
+            while (offset < header.length) {
+                int read = input.read(header, offset, header.length - offset);
+                if (read <= 0) return null;
+                offset += read;
+            }
+        } catch (IOException ignored) {
+            return null;
+        }
+        ByteBuffer buf = ByteBuffer.wrap(header).order(ByteOrder.BIG_ENDIAN);
+        int magic = buf.getInt();
+        int width = buf.getInt();
+        int height = buf.getInt();
+        if (magic != AVATAR_RGBA_MAGIC
+                || width <= 0 || width > MAX_AVATAR_DIMENSION
+                || height <= 0 || height > MAX_AVATAR_DIMENSION) {
+            return null;
+        }
+        long expectedLength = AVATAR_RGBA_HEADER_BYTES + ((long) width) * ((long) height) * 4L;
+        if (length != expectedLength) {
+            return null;
+        }
+        return new int[]{width, height};
+    }
+
+    private static String normalizeAvatarHashHex(String raw) {
+        if (raw == null) return "";
+        String normalized = raw.trim().toLowerCase(Locale.ROOT);
+        if (normalized.length() != 40 || ZERO_AVATAR_HASH.equals(normalized)) {
+            return "";
+        }
+        for (int i = 0; i < 40; i++) {
+            char c = normalized.charAt(i);
+            boolean hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+            if (!hex) return "";
+        }
+        return normalized;
     }
 
     // ---- Stats & Achievements ----

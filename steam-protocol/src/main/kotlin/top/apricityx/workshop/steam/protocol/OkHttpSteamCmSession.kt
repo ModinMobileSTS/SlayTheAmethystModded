@@ -43,10 +43,12 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.ByteString.Companion.toByteString
+import java.io.Closeable
 import java.io.IOException
 import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicLong
 
 class OkHttpSteamCmSession(
@@ -67,6 +69,7 @@ class OkHttpSteamCmSession(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val pendingRequests = ConcurrentHashMap<Long, PendingRequest<out MessageLite>>()
+    private val incomingPacketListeners = CopyOnWriteArrayList<(SessionContext?, SteamPacket) -> Unit>()
     private val _currentSession = MutableStateFlow<SessionContext?>(null)
     private val nextJobId = AtomicLong(1L)
     private val transportGeneration = AtomicLong(0L)
@@ -96,6 +99,13 @@ class OkHttpSteamCmSession(
     private var selectionJob: Job? = null
 
     override val currentSession: StateFlow<SessionContext?> = _currentSession
+
+    override fun addIncomingPacketListener(
+        listener: (SessionContext?, SteamPacket) -> Unit,
+    ): Closeable {
+        incomingPacketListeners.add(listener)
+        return Closeable { incomingPacketListeners.remove(listener) }
+    }
 
     override suspend fun connect(servers: List<CmServer>) = connectMutex.withLock {
         synchronized(transportLock) {
@@ -496,6 +506,10 @@ class OkHttpSteamCmSession(
                 )
                 failActiveState(failure)
             }
+        }
+        val sessionSnapshot = _currentSession.value
+        for (listener in incomingPacketListeners) {
+            runCatching { listener(sessionSnapshot, packet) }
         }
     }
 

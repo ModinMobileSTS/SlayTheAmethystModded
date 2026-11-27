@@ -253,6 +253,8 @@ interface SteamCmSession : Closeable {
     suspend fun requestDepotDecryptionKey(appId: UInt, depotId: UInt): ByteArray
     suspend fun requestAppProductInfo(appId: UInt): SteamAppProductInfo
 
+    fun addIncomingPacketListener(listener: (SessionContext?, SteamPacket) -> Unit): Closeable = Closeable {}
+
     val currentSession: kotlinx.coroutines.flow.StateFlow<SessionContext?>
 }
 

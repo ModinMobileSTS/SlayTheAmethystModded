@@ -10,6 +10,8 @@ import io.stamethyst.backend.steamcloud.SteamCloudLiveSaveInUseException
 import io.stamethyst.backend.steamcloud.SteamCloudOperationMutex
 import io.stamethyst.backend.steamcloud.SteamCloudSaveProfileManager
 import io.stamethyst.backend.steamcloud.SteamCloudSyncProcessService
+import io.stamethyst.backend.steamcloud.SteamFriendsStore
+import io.stamethyst.backend.steamcloud.SteamFriendsSyncService
 import io.stamethyst.backend.steamcloud.SteamGamePresenceService
 import io.stamethyst.backend.workshop.SharedSteamCmSessions
 import io.stamethyst.backend.workshop.WorkshopService
@@ -75,6 +77,8 @@ internal object SteamAccountLogoutCoordinator {
                 cleanup { SteamCloudAvatarCacheStore.clear(appContext) }
                 cleanup { SteamCloudManifestStore.clear(appContext) }
                 cleanup { SteamCloudBaselineStore.clear(appContext) }
+                cleanup { SteamFriendsSyncService.clearSessionMemoryState() }
+                cleanup { SteamFriendsStore.clear(appContext) }
                 if (clearDiagnostics) cleanup { SteamCloudDiagnosticsStore.clear(appContext) }
             }
 

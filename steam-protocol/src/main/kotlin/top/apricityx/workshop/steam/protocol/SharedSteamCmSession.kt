@@ -1,5 +1,7 @@
 package top.apricityx.workshop.steam.protocol
 
+import java.io.Closeable
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,12 +29,23 @@ class SharedSteamCmSession(
     private val mutex = Mutex()
     private val stateLock = Any()
     private var underlying: SteamCmSession? = null
+    private val incomingPacketListeners = CopyOnWriteArrayList<(SessionContext?, SteamPacket) -> Unit>()
     private val disconnected = MutableStateFlow<SessionContext?>(null)
     @Volatile private var revoked = false
     @Volatile private var loggedOnAccount: SteamAccountSession? = null
     private var failedLogon: FailedLogon? = null
 
     private data class FailedLogon(val account: SteamAccountSession?, val error: Exception, val retryAfterNanos: Long)
+
+    /**
+     * Registers a listener for unsolicited/broadcast CM protobuf packets across
+     * all underlying transports created by this shared session.
+     */
+    fun addIncomingPacketListener(listener: (SessionContext?, SteamPacket) -> Unit): Closeable {
+        if (revoked) return Closeable {}
+        incomingPacketListeners.add(listener)
+        return Closeable { incomingPacketListeners.remove(listener) }
+    }
 
     /**
      * Returns a [SteamCmSession] handle whose close() never closes the shared
@@ -42,7 +55,14 @@ class SharedSteamCmSession(
 
     private fun transport(): SteamCmSession = synchronized(stateLock) {
         checkActive()
-        underlying ?: sessionFactory().also { underlying = it }
+        underlying ?: sessionFactory().also { created ->
+            created.addIncomingPacketListener { session, packet ->
+                for (listener in incomingPacketListeners) {
+                    runCatching { listener(session, packet) }
+                }
+            }
+            underlying = created
+        }
     }
 
     val currentSession: StateFlow<SessionContext?>
@@ -121,12 +141,33 @@ class SharedSteamCmSession(
     }
 
     /**
+     * Sends a fire-and-forget client message only if the shared transport is
+     * already logged on for [expectedSteamId]. Never triggers a new connection.
+     */
+    suspend fun sendClientMessageIfLoggedOn(
+        expectedSteamId: Long,
+        emsg: Int,
+        request: com.google.protobuf.MessageLite,
+    ): Boolean {
+        if (revoked || expectedSteamId <= 0L) return false
+        val account = runCatching { currentAccount() }.getOrNull() ?: return false
+        if (account.steamId != expectedSteamId) return false
+        val activeTransport = synchronized(stateLock) {
+            if (revoked || loggedOnAccount?.steamId != expectedSteamId) null else underlying
+        } ?: return false
+        if (activeTransport.currentSession.value?.steamId != expectedSteamId) return false
+        activeTransport.sendClientMessage(emsg, request)
+        return true
+    }
+
+    /**
      * Permanently revokes this manager and all of its borrowed handles, including
      * queued/in-flight connects. The owner must create a new manager afterwards.
      */
     fun invalidate() {
         synchronized(stateLock) {
             revoked = true
+            incomingPacketListeners.clear()
             underlying?.close()
             underlying = null
             loggedOnAccount = null
@@ -208,6 +249,10 @@ class SharedSteamCmSession(
 
         override suspend fun requestAppProductInfo(appId: UInt): SteamAppProductInfo =
             checkedTransport().requestAppProductInfo(appId)
+
+        override fun addIncomingPacketListener(
+            listener: (SessionContext?, SteamPacket) -> Unit,
+        ): Closeable = this@SharedSteamCmSession.addIncomingPacketListener(listener)
 
         /** Borrowed handle: the shared transport stays open for other features. */
         override fun close() = Unit

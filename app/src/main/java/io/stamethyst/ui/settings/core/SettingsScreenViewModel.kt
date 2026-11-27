@@ -1957,6 +1957,7 @@ class SettingsScreenViewModel : ViewModel() {
                         avatarUrl = "",
                     )
                 }
+                io.stamethyst.backend.steamcloud.SteamFriendsSyncService.syncIfStaleAsync(host, force = true)
                 runCatching {
                     SteamCloudDiagnosticsStore.writeSummary(
                         context = host,

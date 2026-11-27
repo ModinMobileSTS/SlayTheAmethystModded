@@ -3,6 +3,7 @@ package io.stamethyst.backend.launch
 import android.content.Context
 import io.stamethyst.backend.mods.InstalledModPackages
 import io.stamethyst.backend.steamcloud.SteamCloudAuthStore
+import io.stamethyst.backend.steamcloud.SteamFriendsStore
 import io.stamethyst.backend.workshop.WorkshopInstalledModRecord
 import io.stamethyst.backend.workshop.WorkshopJsonFileStore
 import io.stamethyst.backend.workshop.WorkshopMetadataStore
@@ -335,8 +336,13 @@ object SteamEnvironmentSync {
         val stsRoot = RuntimePaths.stsRoot(context)
         val gameDir = RuntimePaths.gameDir(context)
         val authSnapshot = runCatching { SteamCloudAuthStore.readSnapshot(context) }.getOrNull()
-        val steamId64 = authSnapshot?.steamId64?.trim()
-            ?.takeIf { it.toLongOrNull()?.let { id -> id > 0L } == true }
+        val authenticatedSteamId = authSnapshot?.steamId64?.trim()
+            ?.toLongOrNull()
+            ?.takeIf(SteamFriendsStore::isIndividualSteamId)
+        runCatching { SteamFriendsStore.ensureOwnerOrClear(context, authenticatedSteamId) }
+        val steamId64 = authenticatedSteamId?.toString()
+            ?: authSnapshot?.steamId64?.trim()
+                ?.takeIf { it.toLongOrNull()?.let { id -> id > 0L } == true }
             ?: "76561198000000001"
         val personaName = authSnapshot?.personaName?.trim()?.takeIf(String::isNotEmpty)
             ?: authSnapshot?.accountName?.trim()?.takeIf(String::isNotEmpty)
@@ -348,6 +354,18 @@ object SteamEnvironmentSync {
         args.add(
             "-Damethyst.steam.workshop_catalog=" +
                 RuntimePaths.steamRuntimeWorkshopCatalogFile(context).absolutePath
+        )
+        args.add(
+            "-Damethyst.steam.friends_catalog=" +
+                RuntimePaths.steamRuntimeFriendsCatalogFile(context).absolutePath
+        )
+        args.add(
+            "-Damethyst.steam.avatar_dir=" +
+                RuntimePaths.steamFriendAvatarCacheDir(context).absolutePath
+        )
+        args.add(
+            "-Damethyst.steam.avatar_request_path=" +
+                RuntimePaths.steamFriendAvatarRequestFile(context).absolutePath
         )
         args.add("-Damethyst.steam.steam_id=$steamId64")
         args.add("-Damethyst.steam.persona_name=$personaName")

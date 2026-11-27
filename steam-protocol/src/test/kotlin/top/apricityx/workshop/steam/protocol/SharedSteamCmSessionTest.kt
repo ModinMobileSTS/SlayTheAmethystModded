@@ -1,15 +1,31 @@
 package top.apricityx.workshop.steam.protocol
 
+import com.google.protobuf.ByteString
 import com.google.protobuf.MessageLite
 import com.google.protobuf.Parser
+import java.io.ByteArrayOutputStream
+import java.io.Closeable
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString.Companion.toByteString
 import org.junit.Assert.*
 import org.junit.Test
+import top.apricityx.workshop.steam.proto.CMsgClientHeartBeat
+import top.apricityx.workshop.steam.proto.CMsgClientLogonResponse
+import top.apricityx.workshop.steam.proto.CMsgMulti
+import top.apricityx.workshop.steam.proto.CMsgProtoBufHeader
 
 class SharedSteamCmSessionTest {
     private val servers = listOf(CmServer("cm.example:443", "websockets"))
@@ -137,13 +153,152 @@ class SharedSteamCmSessionTest {
         assertEquals(listOf(saved), recovered.logons)
     }
 
+    @Test fun incomingPacketListenerSurvivesTransportCreationAndSendIfLoggedOnChecksAccount() = runBlocking {
+        val transport = FakeSession()
+        val shared = SharedSteamCmSession({ transport }, { account })
+        val received = mutableListOf<Pair<Long?, Int>>()
+        val registration = shared.addIncomingPacketListener { session, packet ->
+            received += session?.steamId to packet.emsg
+        }
+
+        // Not logged on yet -> sendClientMessageIfLoggedOn returns false without creating transport or connecting.
+        assertFalse(
+            shared.sendClientMessageIfLoggedOn(
+                expectedSteamId = account.steamId,
+                emsg = SteamPacketCodec.emsgClientRequestFriendData,
+                request = CMsgClientHeartBeat.getDefaultInstance(),
+            )
+        )
+
+        shared.asCmSession().connectWithRefreshToken(servers, account)
+        transport.emitIncoming(
+            SteamPacket(
+                emsg = SteamPacketCodec.emsgClientFriendsList,
+                header = CMsgProtoBufHeader.newBuilder().setSteamid(account.steamId).build(),
+                body = byteArrayOf(1, 2, 3),
+            )
+        )
+        assertEquals(listOf(account.steamId to SteamPacketCodec.emsgClientFriendsList), received)
+
+        assertTrue(
+            shared.sendClientMessageIfLoggedOn(
+                expectedSteamId = account.steamId,
+                emsg = SteamPacketCodec.emsgClientRequestFriendData,
+                request = CMsgClientHeartBeat.getDefaultInstance(),
+            )
+        )
+        assertEquals(listOf(SteamPacketCodec.emsgClientRequestFriendData), transport.sentEmsgs)
+        assertFalse(
+            shared.sendClientMessageIfLoggedOn(
+                expectedSteamId = account.steamId + 1,
+                emsg = SteamPacketCodec.emsgClientRequestFriendData,
+                request = CMsgClientHeartBeat.getDefaultInstance(),
+            )
+        )
+
+        registration.close()
+        transport.emitIncoming(
+            SteamPacket(
+                emsg = SteamPacketCodec.emsgClientPersonaState,
+                header = CMsgProtoBufHeader.newBuilder().setSteamid(account.steamId).build(),
+                body = byteArrayOf(4),
+            )
+        )
+        assertEquals(1, received.size)
+    }
+
+    @Test fun okHttpSessionDeliversUnsolicitedPushPacketsIncludingInsideMulti() = runBlocking {
+        var activeListener: WebSocketListener? = null
+        var activeSocket: WebSocket? = null
+        val factory = SteamWebSocketFactory { request, listener ->
+            activeListener = listener
+            val socket = object : WebSocket {
+                override fun request(): Request = request
+                override fun queueSize(): Long = 0L
+                override fun send(text: String): Boolean = true
+                override fun send(bytes: okio.ByteString): Boolean {
+                    val emsg = SteamPacketCodec.peekBaseMessageId(bytes.toByteArray())
+                    if (emsg == SteamPacketCodec.emsgClientLogon) {
+                        val logonResp = SteamPacketCodec.encode(
+                            emsg = SteamPacketCodec.emsgClientLogOnResponse,
+                            header = CMsgProtoBufHeader.newBuilder()
+                                .setClientSessionid(42)
+                                .setSteamid(account.steamId)
+                                .build(),
+                            body = CMsgClientLogonResponse.newBuilder()
+                                .setEresult(1)
+                                .setCellId(7)
+                                .setHeartbeatSeconds(30)
+                                .build(),
+                        )
+                        val friendsPush = SteamPacketCodec.encode(
+                            emsg = SteamPacketCodec.emsgClientFriendsList,
+                            header = CMsgProtoBufHeader.newBuilder()
+                                .setSteamid(account.steamId)
+                                .build(),
+                            body = CMsgClientHeartBeat.getDefaultInstance(),
+                        )
+                        val multiPayload = ByteArrayOutputStream().apply {
+                            for (chunk in listOf(logonResp, friendsPush)) {
+                                write(ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(chunk.size).array())
+                                write(chunk)
+                            }
+                        }.toByteArray()
+                        val multiPacket = SteamPacketCodec.encode(
+                            emsg = SteamPacketCodec.emsgMulti,
+                            header = CMsgProtoBufHeader.getDefaultInstance(),
+                            body = CMsgMulti.newBuilder()
+                                .setSizeUnzipped(0)
+                                .setMessageBody(ByteString.copyFrom(multiPayload))
+                                .build(),
+                        )
+                        listener.onMessage(this, multiPacket.toByteString())
+                    }
+                    return true
+                }
+                override fun close(code: Int, reason: String?): Boolean = true
+                override fun cancel() = Unit
+            }
+            activeSocket = socket
+            val response = Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .code(101)
+                .message("Switching Protocols")
+                .build()
+            listener.onOpen(socket, response)
+            socket
+        }
+
+        val received = mutableListOf<Pair<Long?, Int>>()
+        OkHttpSteamCmSession(webSocketFactory = factory).use { session ->
+            session.addIncomingPacketListener { ctx, packet ->
+                received += ctx?.steamId to packet.emsg
+            }
+            val ctx = session.connectWithRefreshToken(servers, account)
+            assertEquals(account.steamId, ctx.steamId)
+
+            val personaPush = SteamPacketCodec.encode(
+                emsg = SteamPacketCodec.emsgClientPersonaState,
+                header = CMsgProtoBufHeader.newBuilder().setSteamid(account.steamId).build(),
+                body = CMsgClientHeartBeat.getDefaultInstance(),
+            )
+            activeListener!!.onMessage(activeSocket!!, personaPush.toByteString())
+        }
+
+        assertTrue(received.contains(account.steamId to SteamPacketCodec.emsgClientFriendsList))
+        assertTrue(received.contains(account.steamId to SteamPacketCodec.emsgClientPersonaState))
+    }
+
     private suspend fun assertRevoked(block: suspend () -> Unit) {
         try { block(); fail("Expected terminal revocation") } catch (_: SteamSessionRevokedException) { }
     }
 
     private class FakeSession(private val beforeLogon: suspend () -> Unit = {}) : SteamCmSession {
         override val currentSession = MutableStateFlow<SessionContext?>(null)
+        private val listeners = CopyOnWriteArrayList<(SessionContext?, SteamPacket) -> Unit>()
         val logons = mutableListOf<SteamAccountSession?>()
+        val sentEmsgs = mutableListOf<Int>()
         var closed = false
         override suspend fun connect(servers: List<CmServer>) = Unit
         override suspend fun connectAnonymous(servers: List<CmServer>) = logon(null)
@@ -156,10 +311,22 @@ class SharedSteamCmSessionTest {
             logons += account
             return SessionContext(1, account?.steamId ?: 0L, 0u, 30).also { currentSession.value = it }
         }
+        fun emitIncoming(packet: SteamPacket) {
+            val session = currentSession.value
+            listeners.forEach { it(session, packet) }
+        }
+        override fun addIncomingPacketListener(listener: (SessionContext?, SteamPacket) -> Unit): Closeable {
+            listeners += listener
+            return Closeable { listeners -= listener }
+        }
         override suspend fun <T : MessageLite> callServiceMethod(methodName: String, request: MessageLite, parser: Parser<T>): T = error("unused")
         override suspend fun <T : MessageLite> sendClientMessage(emsg: Int, request: MessageLite, responseEmsg: Int, parser: Parser<T>): T = error("unused")
-        override suspend fun sendClientMessage(emsg: Int, request: MessageLite) = Unit
-        override suspend fun sendClientMessage(emsg: Int, request: MessageLite, routingAppId: UInt) = Unit
+        override suspend fun sendClientMessage(emsg: Int, request: MessageLite) {
+            sentEmsgs += emsg
+        }
+        override suspend fun sendClientMessage(emsg: Int, request: MessageLite, routingAppId: UInt) {
+            sentEmsgs += emsg
+        }
         override suspend fun requestDepotDecryptionKey(appId: UInt, depotId: UInt) = byteArrayOf(1)
         override suspend fun requestAppProductInfo(appId: UInt): SteamAppProductInfo = error("unused")
         override fun close() { closed = true; currentSession.value = null }

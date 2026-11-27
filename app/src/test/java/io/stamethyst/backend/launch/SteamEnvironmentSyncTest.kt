@@ -171,6 +171,21 @@ class SteamEnvironmentSyncTest {
                 "-Damethyst.steam.workshop_catalog=${RuntimePaths.steamRuntimeWorkshopCatalogFile(context).absolutePath}"
             )
         )
+        assertTrue(
+            jvmArgs.contains(
+                "-Damethyst.steam.friends_catalog=${RuntimePaths.steamRuntimeFriendsCatalogFile(context).absolutePath}"
+            )
+        )
+        assertTrue(
+            jvmArgs.contains(
+                "-Damethyst.steam.avatar_dir=${RuntimePaths.steamFriendAvatarCacheDir(context).absolutePath}"
+            )
+        )
+        assertTrue(
+            jvmArgs.contains(
+                "-Damethyst.steam.avatar_request_path=${RuntimePaths.steamFriendAvatarRequestFile(context).absolutePath}"
+            )
+        )
         assertTrue(jvmArgs.any { it.startsWith("-Damethyst.steam.steam_id=") })
         assertTrue(jvmArgs.any { it.startsWith("-Damethyst.steam.persona_name=") })
 

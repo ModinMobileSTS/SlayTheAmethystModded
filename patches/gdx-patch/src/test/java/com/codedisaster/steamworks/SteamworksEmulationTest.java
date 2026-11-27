@@ -13,6 +13,7 @@ import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -71,6 +72,9 @@ public class SteamworksEmulationTest {
                 "amethyst.steam.game_dir",
                 "amethyst.steam.sts_root",
                 "amethyst.steam.workshop_catalog",
+                "amethyst.steam.friends_catalog",
+                "amethyst.steam.avatar_dir",
+                "amethyst.steam.avatar_request_path",
                 "amethyst.bridge.mode",
                 "amethyst.richpresence.path",
                 "amethyst.achievement.request_path",
@@ -364,6 +368,214 @@ public class SteamworksEmulationTest {
             }
         }
         assertTrue("Steamworks classes still declare native methods: " + nativeMethods, nativeMethods.isEmpty());
+    }
+
+    @Test
+    public void steamFriendsReadsLocalCatalogFiltersByFlagsAndEnforcesOwnerIsolation() throws Exception {
+        File friendsCatalog = new File(stsRoot, ".steam_friends_catalog.tsv");
+        System.setProperty("amethyst.steam.friends_catalog", friendsCatalog.getAbsolutePath());
+
+        long selfId = 76561198123456789L;
+        long aliceId = 76561198000000101L;
+        long bobId = 76561198000000102L;
+        long blockedId = 76561198000000103L;
+        String aliceHash = "0123456789abcdef0123456789abcdef01234567";
+
+        // Catalog belonging to another owner must never be exposed.
+        writeFriendsCatalog(friendsCatalog, 76561198999999999L, new Object[][]{
+                {aliceId, 3, "WrongOwnerFriend", 1, aliceHash},
+        });
+
+        SteamAPI.loadLibraries();
+        assertTrue(SteamAPI.init());
+        SteamFriends friends = new SteamFriends(noopFriendsCallback());
+        assertEquals(0, friends.getFriendCount(SteamFriends.FriendFlags.All));
+
+        // Catalog for active owner exposes friends with exact FriendFlags filtering (excluding self).
+        writeFriendsCatalog(friendsCatalog, selfId, new Object[][]{
+                {aliceId, 3, "Alice", 1, aliceHash},
+                {bobId, 3, "Bob", 3, ""},
+                {blockedId, 1, "BlockedUser", 0, ""},
+                {selfId, 0, "SelfEntry", 1, aliceHash},
+        });
+
+        assertEquals(2, friends.getFriendCount(SteamFriends.FriendFlags.Immediate));
+        assertEquals(3, friends.getFriendCount(SteamFriends.FriendFlags.All));
+        assertEquals(1, friends.getFriendCount(SteamFriends.FriendFlags.Blocked));
+
+        SteamID first = friends.getFriendByIndex(0, SteamFriends.FriendFlags.Immediate);
+        SteamID second = friends.getFriendByIndex(1, SteamFriends.FriendFlags.Immediate);
+        assertEquals(aliceId, SteamNativeHandle.getNativeHandle(first));
+        assertEquals(bobId, SteamNativeHandle.getNativeHandle(second));
+        assertEquals(SteamFriends.FriendRelationship.Friend, friends.getFriendRelationship(first));
+        assertEquals("Alice", friends.getFriendPersonaName(first));
+        assertEquals(SteamFriends.PersonaState.Online, friends.getFriendPersonaState(first));
+        assertEquals("Bob", friends.getFriendPersonaName(second));
+        assertEquals(SteamFriends.PersonaState.Away, friends.getFriendPersonaState(second));
+
+        SteamID blocked = friends.getFriendByIndex(0, SteamFriends.FriendFlags.Blocked);
+        assertEquals(blockedId, SteamNativeHandle.getNativeHandle(blocked));
+        assertEquals(SteamFriends.FriendRelationship.Blocked, friends.getFriendRelationship(blocked));
+
+        friends.dispose();
+    }
+
+    @Test
+    public void steamFriendsAndUtilsSupportSyncHitAndAsyncOnDemandAvatarFlow() throws Exception {
+        File friendsCatalog = new File(stsRoot, ".steam_friends_catalog.tsv");
+        File avatarDir = new File(stsRoot, "avatars");
+        avatarDir.mkdirs();
+        File avatarRequestFile = new File(stsRoot, ".steam_avatar_request");
+        System.setProperty("amethyst.steam.friends_catalog", friendsCatalog.getAbsolutePath());
+        System.setProperty("amethyst.steam.avatar_dir", avatarDir.getAbsolutePath());
+        System.setProperty("amethyst.steam.avatar_request_path", avatarRequestFile.getAbsolutePath());
+
+        long selfId = 76561198123456789L;
+        long cachedFriendId = 76561198000000201L;
+        long asyncFriendId = 76561198000000202L;
+        long noAvatarFriendId = 76561198000000203L;
+        String cachedHash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        String asyncHash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+        writeFriendsCatalog(friendsCatalog, selfId, new Object[][]{
+                {cachedFriendId, 3, "CachedFriend", 1, cachedHash},
+                {asyncFriendId, 3, "AsyncFriend", 1, asyncHash},
+                {noAvatarFriendId, 3, "NoAvatarFriend", 0, ""},
+        });
+
+        byte[] cachedPixels = new byte[]{
+                (byte) 0x10, (byte) 0x20, (byte) 0x30, (byte) 0xFF,
+                (byte) 0x40, (byte) 0x50, (byte) 0x60, (byte) 0xFF,
+                (byte) 0x70, (byte) 0x80, (byte) 0x90, (byte) 0xFF,
+                (byte) 0xA0, (byte) 0xB0, (byte) 0xC0, (byte) 0xFF,
+        };
+        writeAvatarRgbaFile(new File(avatarDir, cachedHash + "_large.rgba"), 2, 2, cachedPixels);
+
+        SteamAPI.loadLibraries();
+        assertTrue(SteamAPI.init());
+
+        final AtomicReference<SteamID> loadedSteamId = new AtomicReference<SteamID>();
+        final AtomicInteger loadedHandle = new AtomicInteger(0);
+        final AtomicInteger loadedWidth = new AtomicInteger(0);
+        final AtomicInteger loadedHeight = new AtomicInteger(0);
+
+        SteamFriends friends = new SteamFriends(new SteamFriendsCallback() {
+            @Override public void onSetPersonaNameResponse(boolean success, boolean localSuccess, SteamResult result) {}
+            @Override public void onPersonaStateChange(SteamID steamID, SteamFriends.PersonaChange change) {}
+            @Override public void onGameOverlayActivated(boolean active) {}
+            @Override public void onGameLobbyJoinRequested(SteamID steamIDLobby, SteamID steamIDFriend) {}
+            @Override public void onAvatarImageLoaded(SteamID steamID, int image, int width, int height) {
+                loadedSteamId.set(steamID);
+                loadedHandle.set(image);
+                loadedWidth.set(width);
+                loadedHeight.set(height);
+            }
+            @Override public void onFriendRichPresenceUpdate(SteamID steamIDFriend, int appID) {}
+            @Override public void onGameRichPresenceJoinRequested(SteamID steamIDFriend, String connect) {}
+            @Override public void onGameServerChangeRequested(String server, String password) {}
+        });
+        SteamUtils utils = new SteamUtils(new SteamUtilsCallback() {
+            @Override public void onSteamShutdown() {}
+        });
+
+        // 1. Friend without avatar hash returns 0 and writes no request.
+        assertEquals(0, friends.getLargeFriendAvatar(SteamID.createFromNativeHandle(noAvatarFriendId)));
+        assertFalse(avatarRequestFile.exists());
+
+        // 2. Pre-cached avatar returns positive handle immediately and preserves ByteBuffer position like JNI.
+        int syncHandle = friends.getLargeFriendAvatar(SteamID.createFromNativeHandle(cachedFriendId));
+        assertTrue("Expected positive image handle, got " + syncHandle, syncHandle > 0);
+        assertEquals(2, utils.getImageWidth(syncHandle));
+        assertEquals(2, utils.getImageHeight(syncHandle));
+        int[] dims = new int[2];
+        assertTrue(utils.getImageSize(syncHandle, dims));
+        assertEquals(2, dims[0]);
+        assertEquals(2, dims[1]);
+        ByteBuffer syncBuf = ByteBuffer.allocateDirect(dims[0] * dims[1] * 4);
+        assertTrue(utils.getImageRGBA(syncHandle, syncBuf));
+        assertEquals("ByteBuffer position must remain untouched like JNI", 0, syncBuf.position());
+        byte[] readCached = new byte[cachedPixels.length];
+        syncBuf.get(readCached);
+        assertTrue(Arrays.equals(cachedPixels, readCached));
+
+        // 3. Uncached avatar returns -1, writes request file, and fires onAvatarImageLoaded once materialized.
+        SteamID asyncSteamId = SteamID.createFromNativeHandle(asyncFriendId);
+        assertEquals(-1, friends.getLargeFriendAvatar(asyncSteamId));
+        assertTrue(avatarRequestFile.isFile());
+        String requestText = new String(Files.readAllBytes(avatarRequestFile.toPath()), StandardCharsets.UTF_8);
+        assertTrue(requestText.contains(asyncFriendId + "\tlarge\t" + asyncHash));
+
+        // Simulate Android side finishing download & RGBA decode.
+        byte[] asyncPixels = new byte[]{(byte) 0xDE, (byte) 0xAD, (byte) 0xBE, (byte) 0xEF};
+        writeAvatarRgbaFile(new File(avatarDir, asyncHash + "_large.rgba"), 1, 1, asyncPixels);
+
+        SteamAPI.runCallbacks();
+        assertNotNull(loadedSteamId.get());
+        assertEquals(asyncFriendId, SteamNativeHandle.getNativeHandle(loadedSteamId.get()));
+        assertTrue(loadedHandle.get() > 0);
+        assertEquals(1, loadedWidth.get());
+        assertEquals(1, loadedHeight.get());
+
+        int[] asyncDims = new int[2];
+        assertTrue(utils.getImageSize(loadedHandle.get(), asyncDims));
+        assertEquals(1, asyncDims[0]);
+        assertEquals(1, asyncDims[1]);
+        ByteBuffer asyncBuf = ByteBuffer.allocateDirect(4);
+        assertTrue(utils.getImageRGBA(loadedHandle.get(), asyncBuf));
+        assertEquals(0, asyncBuf.position());
+        byte[] readAsync = new byte[4];
+        asyncBuf.get(readAsync);
+        assertTrue(Arrays.equals(asyncPixels, readAsync));
+
+        // Subsequent getLargeFriendAvatar returns the same cached handle synchronously.
+        assertEquals(loadedHandle.get(), friends.getLargeFriendAvatar(asyncSteamId));
+
+        friends.dispose();
+        utils.dispose();
+    }
+
+    private static SteamFriendsCallback noopFriendsCallback() {
+        return new SteamFriendsCallback() {
+            @Override public void onSetPersonaNameResponse(boolean success, boolean localSuccess, SteamResult result) {}
+            @Override public void onPersonaStateChange(SteamID steamID, SteamFriends.PersonaChange change) {}
+            @Override public void onGameOverlayActivated(boolean active) {}
+            @Override public void onGameLobbyJoinRequested(SteamID steamIDLobby, SteamID steamIDFriend) {}
+            @Override public void onAvatarImageLoaded(SteamID steamID, int image, int width, int height) {}
+            @Override public void onFriendRichPresenceUpdate(SteamID steamIDFriend, int appID) {}
+            @Override public void onGameRichPresenceJoinRequested(SteamID steamIDFriend, String connect) {}
+            @Override public void onGameServerChangeRequested(String server, String password) {}
+        };
+    }
+
+    private static void writeFriendsCatalog(File target, long ownerSteamId, Object[][] rows) throws Exception {
+        Base64.Encoder enc = Base64.getEncoder();
+        StringBuilder sb = new StringBuilder();
+        sb.append("schema=1\t").append(ownerSteamId).append("\t1720000000000\n");
+        for (int i = 0; i < rows.length; i++) {
+            Object[] row = rows[i];
+            String[] cols = {
+                    Long.toString(((Long) row[0]).longValue()),
+                    Integer.toString(((Integer) row[1]).intValue()),
+                    (String) row[2],
+                    Integer.toString(((Integer) row[3]).intValue()),
+                    (String) row[4]
+            };
+            for (int c = 0; c < cols.length; c++) {
+                if (c > 0) sb.append('\t');
+                sb.append(enc.encodeToString(cols[c].getBytes(StandardCharsets.UTF_8)));
+            }
+            sb.append('\n');
+        }
+        Files.write(target.toPath(), sb.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static void writeAvatarRgbaFile(File target, int width, int height, byte[] rgbaBytes) throws Exception {
+        ByteBuffer buf = ByteBuffer.allocate(12 + rgbaBytes.length).order(ByteOrder.BIG_ENDIAN);
+        buf.putInt(0x41565452); // "AVTR"
+        buf.putInt(width);
+        buf.putInt(height);
+        buf.put(rgbaBytes);
+        Files.write(target.toPath(), buf.array());
     }
 
     private static void writeCatalogLine(
