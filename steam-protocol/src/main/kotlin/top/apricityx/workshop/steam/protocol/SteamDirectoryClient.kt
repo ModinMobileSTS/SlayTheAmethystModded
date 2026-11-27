@@ -1,6 +1,12 @@
 package top.apricityx.workshop.steam.protocol
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -9,6 +15,9 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Call
 import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 class SteamDirectoryClient(
     private val client: Call.Factory = newDefaultOkHttpClient(),
@@ -27,7 +36,7 @@ class SteamDirectoryClient(
             )
             .build()
 
-        client.newCall(request).execute().use { response ->
+        client.newCall(request).executeCancellable { response ->
             if (!response.isSuccessful) {
                 throw SteamProtocolException("Steam directory request failed: ${response.code}")
             }
@@ -51,7 +60,7 @@ class SteamDirectoryClient(
             )
             .build()
 
-        client.newCall(request).execute().use { response ->
+        client.newCall(request).executeCancellable { response ->
             if (!response.isSuccessful) {
                 throw SteamProtocolException("Steam content directory request failed: ${response.code}")
             }
@@ -75,6 +84,27 @@ class SteamDirectoryClient(
                     priorityClass = it.priorityClass.toUInt(),
                 )
             }
+        }
+    }
+
+    private suspend fun <T> Call.executeCancellable(block: (Response) -> T): T = coroutineScope {
+        currentCoroutineContext().ensureActive()
+        val finished = AtomicBoolean(false)
+        val watcher = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                if (!finished.get()) cancel()
+            }
+        }
+        try {
+            execute().use(block)
+        } catch (error: IOException) {
+            currentCoroutineContext().ensureActive()
+            throw error
+        } finally {
+            finished.set(true)
+            watcher.cancel()
         }
     }
 }

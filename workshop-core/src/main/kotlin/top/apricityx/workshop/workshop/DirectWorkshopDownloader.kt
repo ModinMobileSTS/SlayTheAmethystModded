@@ -57,6 +57,7 @@ class DirectWorkshopDownloader(
         var transferred = 0L
 
         for (attempt in 1..MAX_DIRECT_DOWNLOAD_ATTEMPTS) {
+            currentCoroutineContext().ensureActive()
             val existingBytes = partialFile.takeIf(File::exists)?.length() ?: 0L
             if (existingBytes > 0L) {
                 log("Resuming direct file_url download from $existingBytes bytes")
@@ -72,11 +73,11 @@ class DirectWorkshopDownloader(
                     }
                     .build()
 
-                client.newCall(request).execute().use { response ->
+                client.newCall(request).executeCancellable { response ->
                     if (existingBytes > 0L && response.code == 200) {
                         log("Direct download server ignored range request, restarting from zero")
                         partialFile.delete()
-                        return@use
+                        return@executeCancellable
                     }
 
                     if (!response.isSuccessful) {

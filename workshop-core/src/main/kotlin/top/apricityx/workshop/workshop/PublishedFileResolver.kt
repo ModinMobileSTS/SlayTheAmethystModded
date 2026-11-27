@@ -1,6 +1,12 @@
 package top.apricityx.workshop.workshop
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -10,6 +16,9 @@ import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Call
 import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 
 class PublishedFileResolver(
     private val client: Call.Factory,
@@ -42,7 +51,7 @@ class PublishedFileResolver(
             .post(requestBody)
             .build()
 
-        client.newCall(request).execute().use { response ->
+        client.newCall(request).executeCancellable { response ->
             if (!response.isSuccessful) {
                 throw WorkshopDownloadException("GetPublishedFileDetails failed: ${response.code}")
             }
@@ -101,6 +110,27 @@ class PublishedFileResolver(
         const val WORKSHOP_FILE_TYPE_COMMUNITY = 0
         const val WORKSHOP_FILE_TYPE_COLLECTION = 2
         val supportedFileTypes = setOf(0, 3, 5, 10, 11, 12)
+    }
+}
+
+internal suspend fun <T> Call.executeCancellable(block: suspend (Response) -> T): T = coroutineScope {
+    currentCoroutineContext().ensureActive()
+    val finished = AtomicBoolean(false)
+    val watcher = launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) {
+        try {
+            awaitCancellation()
+        } finally {
+            if (!finished.get()) cancel()
+        }
+    }
+    try {
+        execute().use { response -> block(response) }
+    } catch (error: IOException) {
+        currentCoroutineContext().ensureActive()
+        throw error
+    } finally {
+        finished.set(true)
+        watcher.cancel()
     }
 }
 
