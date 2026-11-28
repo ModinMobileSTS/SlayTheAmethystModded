@@ -78,12 +78,20 @@ class ModDetailsUiHelpersTest {
             statusText = "  ")).detailsStatusText())
     }
 
-    @Test fun technicalDependenciesAreTrimmedUniqueAndInManifestOrder() {
-        assertEquals(listOf("basemod", "stslib"), mod.copy(
-            dependencies = listOf(" basemod ", "", "stslib", "basemod", "  "),
+    @Test fun visibleDependenciesAreTrimmedUniqueAndInManifestOrder() {
+        assertEquals(listOf("SharedLibrary", "CardsPack"), mod.copy(
+            dependencies = listOf(" SharedLibrary ", "", "CardsPack", "sharedlibrary", "  "),
         ).detailsDependencies())
         assertTrue(mod.copy(dependencies = listOf(" ", "")).detailsDependencies().isEmpty())
         assertTrue(mod.detailsDependencies().isEmpty())
+    }
+
+    @Test fun dependencyDetailsHideOnlyTheThreeCorePrerequisites() {
+        assertEquals(listOf("RamSaver", "amethyst-runtime-compat", "basemod-extra", "stslib-addon"), mod.copy(
+            dependencies = listOf(" mts ", "ModTheSpire", " BaseMod ", "StSLib", "stsblib",
+                "RamSaver", "amethyst-runtime-compat", "basemod-extra", "stslib-addon"),
+        ).detailsDependencies())
+        assertTrue(mod.copy(dependencies = listOf("MTS", "basemod", "stslib")).detailsDependencies().isEmpty())
     }
 
     @Test fun technicalPathUsesLocalStorageBeforeWorkshopFallback() {

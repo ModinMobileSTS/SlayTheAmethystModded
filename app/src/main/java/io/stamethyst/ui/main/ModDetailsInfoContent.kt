@@ -46,7 +46,9 @@ import androidx.compose.ui.unit.dp
 import io.stamethyst.R
 import io.stamethyst.backend.mods.ModJarSupport
 import io.stamethyst.model.ModItemUi
+import io.stamethyst.ui.ModDependencyVisibility
 import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -129,6 +131,7 @@ internal fun ModDetailsInfoContent(
             suggestionContent()
         }
         ModDetailsDescription(mod)
+        ModDetailsDependencies(mod)
         relationsContent()
         ModDetailsTechnicalInfo(mod)
     }
@@ -152,6 +155,23 @@ private fun ModDetailsDescription(mod: ModItemUi) {
                 Icon(painterResource(R.drawable.ic_expand_more), null,
                     Modifier.size(16.dp).rotate(if (expanded) 180f else 0f))
             }
+        }
+    }
+}
+
+@Composable
+private fun ModDetailsDependencies(mod: ModItemUi) {
+    val dependencies = mod.detailsDependencies()
+    if (dependencies.isEmpty()) return
+    Column(Modifier.fillMaxWidth().testTag("mod_details_section_dependencies"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ModDetailsSectionTitle(stringResource(R.string.mod_details_dependencies))
+        SelectionContainer {
+            Text(
+                dependencies.joinToString(", "),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -184,7 +204,6 @@ private fun ModDetailsTechnicalInfo(mod: ModItemUi) {
     val context = LocalContext.current
     val path = mod.detailsStoragePath()
     val pathLabel = stringResource(R.string.mod_details_file_location)
-    val dependencies = mod.detailsDependencies()
     Column(Modifier.fillMaxWidth().testTag("mod_details_technical")) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
         Row(
@@ -206,10 +225,6 @@ private fun ModDetailsTechnicalInfo(mod: ModItemUi) {
                 ModDetailsTechnicalValue(
                     stringResource(R.string.mod_details_load_priority),
                     mod.effectivePriority?.let { "#$it" } ?: stringResource(R.string.mod_details_priority_default),
-                )
-                ModDetailsTechnicalValue(
-                    stringResource(R.string.mod_details_dependencies),
-                    dependencies.joinToString(", ").ifBlank { stringResource(R.string.mod_details_dependencies_none) },
                 )
                 if (path != null) {
                     Column {
@@ -245,7 +260,10 @@ private fun ModDetailsTechnicalValue(label: String, value: String) {
     }
 }
 
-internal fun ModItemUi.detailsDependencies(): List<String> = dependencies.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+internal fun ModItemUi.detailsDependencies(): List<String> = dependencies
+    .map { it.trim() }
+    .filter { it.isNotEmpty() && !ModDependencyVisibility.isHiddenModId(it) }
+    .distinctBy { it.lowercase(Locale.ROOT) }
 
 internal fun ModItemUi.detailsStoragePath(): String? = if (isToggleableContentPackage) {
     workshop?.localJarPath?.takeIf { it.isNotBlank() } ?: storagePath.takeIf { it.isNotBlank() }

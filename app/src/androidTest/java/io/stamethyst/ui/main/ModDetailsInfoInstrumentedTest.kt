@@ -84,11 +84,31 @@ class ModDetailsInfoInstrumentedTest {
         compose.onNodeWithTag("mod_details_technical_toggle").performScrollTo().performClick()
         compose.onNodeWithText(mod.manifestModId).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("#10").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("basemod, stslib").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("mod_details_section_dependencies").assertDoesNotExist()
+        compose.onNodeWithText("basemod, stslib").assertDoesNotExist()
         compose.onNodeWithText(mod.storagePath).performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("mod_details_copy_path").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("mod_details_technical_toggle").performScrollTo().performClick()
         compose.onNodeWithTag("mod_details_technical_content").assertDoesNotExist()
+    }
+
+    @Test fun manifestDependenciesAreVisibleWithoutExpandingTechnicalInformation() {
+        openCard(item = mod.copy(dependencies = listOf(
+            " mts ", "BaseMod", "StSLib", " SharedLibrary ", "CardsPack", "sharedlibrary",
+        )))
+        compose.onNodeWithTag("mod_details_technical_content").assertDoesNotExist()
+        compose.onNodeWithTag("mod_details_section_dependencies").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("SharedLibrary, CardsPack").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.mod_details_dependencies)).assertIsDisplayed()
+        compose.onNodeWithText("BaseMod").assertDoesNotExist()
+        compose.onNodeWithText("StSLib").assertDoesNotExist()
+        compose.onNodeWithText("mts").assertDoesNotExist()
+        compose.onNodeWithTag("mod_manager_tab_1").assertIsSelected()
+    }
+
+    @Test fun noManifestDependenciesDoesNotLeaveAnEmptySection() {
+        openCard(item = mod.copy(dependencies = emptyList()))
+        compose.onNodeWithTag("mod_details_section_dependencies").assertDoesNotExist()
     }
 
     @Test fun shortDescriptionDoesNotOfferExpansion() {
