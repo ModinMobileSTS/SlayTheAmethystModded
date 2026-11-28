@@ -807,6 +807,22 @@ class WorkshopDownloadProcessService : Service() {
                                     } else downloadedRecord
                                 }
                             } else {
+                                // Ensure upgrade migration runs before recording a newly downloaded
+                                // content package so pre-existing packages stay enabled while new
+                                // downloads start disabled by default.
+                                if (!WorkshopContentPackageSelectionStore.isInitialized(applicationContext)) {
+                                    val preExistingKeys = metadataStore.load()
+                                        .filter {
+                                            it.contentKind == WorkshopInstalledContentKind.ContentPackage &&
+                                                !(it.appId == details.summary.appId &&
+                                                    it.publishedFileId == details.summary.publishedFileId) &&
+                                                it.resolvedContentPath().takeIf(String::isNotBlank)?.let(::File)?.isDirectory == true
+                                        }
+                                        .map { WorkshopContentPackageSelectionStore.keyOf(it.appId, it.publishedFileId) }
+                                    runCatching {
+                                        WorkshopContentPackageSelectionStore.initializeIfNeeded(applicationContext, preExistingKeys)
+                                    }
+                                }
                                 val previewImagePath = downloadPreviewImageIfNeeded(service, metadataStore, details)
                                 val contentDir = WorkshopPackageInstall.installContentPackage(applicationContext, details, outputDir)
                                 installedContentPackage = contentDir

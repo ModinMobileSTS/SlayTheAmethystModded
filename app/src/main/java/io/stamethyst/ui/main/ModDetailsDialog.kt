@@ -44,6 +44,7 @@ internal fun ModDetailsDialog(
     mod: ModItemUi,
     showModFileName: Boolean,
     fileActionsEnabled: Boolean,
+    favoriteEnabled: Boolean = fileActionsEnabled,
     startAtActions: Boolean = false,
     onDismiss: () -> Unit,
     onFavoriteChange: (Boolean) -> Unit,
@@ -74,14 +75,14 @@ internal fun ModDetailsDialog(
                 IconToggleButton(
                     checked = mod.favorite,
                     onCheckedChange = onFavoriteChange,
-                    enabled = fileActionsEnabled,
+                    enabled = favoriteEnabled,
                     modifier = Modifier.testTag("mod_details_favorite"),
                 ) {
                     Icon(
                         painterResource(if (mod.favorite) R.drawable.ic_favorite_heart else R.drawable.ic_favorite_outline),
                         stringResource(if (mod.favorite) R.string.main_mod_favorite_remove else R.string.main_mod_favorite_add),
                         tint = (if (mod.favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                            .copy(alpha = if (fileActionsEnabled) 1f else 0.38f),
+                            .copy(alpha = if (favoriteEnabled) 1f else 0.38f),
                     )
                 }
             }
@@ -149,13 +150,13 @@ internal fun ModItemUi.showsInstallControl(): Boolean =
     workshop?.state == WorkshopModState.ImportedUnpatched || workshop?.state == WorkshopModState.UpdatePendingInstall
 
 internal fun ModItemUi.showsEnableControl(): Boolean =
-    installed && when (workshop?.state) {
+    isToggleableContentPackage || (installed && when (workshop?.state) {
         null, WorkshopModState.ImportedPatched, WorkshopModState.UpdateAvailable -> true
         else -> false
-    }
+    })
 
 /** Successful install messages repeat information already shown by the header and status. */
 internal fun ModItemUi.detailsStatusText(): String? = when (workshop?.state) {
-    null, WorkshopModState.ImportedPatched -> null
+    null, WorkshopModState.ImportedPatched, WorkshopModState.ContentPackageInstalled -> null
     else -> workshop.statusText.trim().takeIf { it.isNotBlank() }
 }

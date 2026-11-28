@@ -156,6 +156,7 @@ class ModImportPlannerReservedCoreTest {
                             contentPath = content.absolutePath,
                             cardState = io.stamethyst.backend.workshop.WorkshopModCardState.ContentPackageInstalled,
                         ))
+                        io.stamethyst.backend.workshop.WorkshopContentPackageSelectionStore.setEnabled(context, 646570u, id.toULong(), true)
                         io.stamethyst.backend.mods.InstalledModPackages.list(context).single { it.content == content }
                     }
                     source.deleteRecursively()

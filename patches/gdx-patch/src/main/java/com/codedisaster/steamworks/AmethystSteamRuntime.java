@@ -57,6 +57,8 @@ final class AmethystSteamRuntime {
     private static final String PROP_FRIENDS_CATALOG = "amethyst.steam.friends_catalog";
     private static final String PROP_AVATAR_DIR = "amethyst.steam.avatar_dir";
     private static final String PROP_AVATAR_REQUEST_PATH = "amethyst.steam.avatar_request_path";
+    private static final String PROP_USERSTATS_REQUEST_PATH = "amethyst.steam.userstats_request_path";
+    private static final String PROP_USERSTATS_RESPONSE_DIR = "amethyst.steam.userstats_response_dir";
     private static final String PROP_BRIDGE_MODE = "amethyst.bridge.mode";
     private static final String PROP_RICH_PRESENCE_PATH = "amethyst.richpresence.path";
     private static final String PROP_ACHIEVEMENT_REQUEST_PATH = "amethyst.achievement.request_path";
@@ -68,6 +70,18 @@ final class AmethystSteamRuntime {
     private static final long AVATAR_POLL_INTERVAL_MS = 100L;
     private static final long AVATAR_PENDING_TIMEOUT_MS = 20_000L;
     private static final long AVATAR_RETRY_COOLDOWN_MS = 60_000L;
+    private static final int MAX_PENDING_USERSTATS_REQUESTS = 32;
+    private static final long USERSTATS_POLL_INTERVAL_MS = 50L;
+    private static final long USERSTATS_PENDING_TIMEOUT_MS = 15_000L;
+    private static final long LEADERBOARD_META_TTL_MS = 5L * 60L * 1000L;
+    private static final int MAX_CACHED_LEADERBOARD_ENTRIES_HANDLES = 32;
+    private static final int MAX_RESOLVED_PERSONA_NAMES = 2048;
+    private static final int MAX_LEADERBOARD_USERS_PER_QUERY = 100;
+    private static final String USERSTATS_IPC_SCHEMA = "schema=1";
+    private static final String OP_FIND_LB = "find_lb";
+    private static final String OP_GET_LB_ENTRIES = "get_lb_entries";
+    private static final String OP_GLOBAL_STATS = "global_stats";
+    private static final String OP_CURRENT_PLAYERS = "current_players";
     private static final String FRIENDS_CATALOG_SCHEMA_PREFIX = "schema=1";
     private static final String ZERO_AVATAR_HASH = "0000000000000000000000000000000000000000";
 
@@ -82,6 +96,7 @@ final class AmethystSteamRuntime {
     private static final AtomicLong HANDLE_SEQ = new AtomicLong(1000L);
     private static final AtomicInteger IMAGE_HANDLE_SEQ = new AtomicInteger(0);
     private static final AtomicLong AVATAR_REQUEST_SEQ = new AtomicLong(0L);
+    private static final AtomicLong USERSTATS_REQUEST_SEQ = new AtomicLong(0L);
     private static final ConcurrentHashMap<Long, Object> CALLBACKS = new ConcurrentHashMap<Long, Object>();
     private static final CopyOnWriteArrayList<SteamUserStatsCallbackAdapter> USER_STATS_ADAPTERS =
             new CopyOnWriteArrayList<SteamUserStatsCallbackAdapter>();
@@ -90,10 +105,14 @@ final class AmethystSteamRuntime {
     private static final ConcurrentLinkedQueue<Runnable> CALLBACK_QUEUE = new ConcurrentLinkedQueue<Runnable>();
     private static final ConcurrentHashMap<Long, List<WorkshopEntry>> UGC_QUERIES =
             new ConcurrentHashMap<Long, List<WorkshopEntry>>();
-    private static final ConcurrentHashMap<Long, String> LEADERBOARD_NAMES =
-            new ConcurrentHashMap<Long, String>();
+    private static final ConcurrentHashMap<Long, LeaderboardMeta> LEADERBOARDS_BY_HANDLE =
+            new ConcurrentHashMap<Long, LeaderboardMeta>();
     private static final ConcurrentHashMap<String, Long> LEADERBOARD_HANDLES =
             new ConcurrentHashMap<String, Long>();
+    private static final ConcurrentHashMap<String, GlobalStatEntry> GLOBAL_STATS_BY_NAME =
+            new ConcurrentHashMap<String, GlobalStatEntry>();
+    private static final ConcurrentHashMap<String, GlobalStatEntry> GLOBAL_STATS_BY_LOWER_NAME =
+            new ConcurrentHashMap<String, GlobalStatEntry>();
     private static final ConcurrentHashMap<Integer, AvatarHandleEntry> AVATAR_BY_HANDLE =
             new ConcurrentHashMap<Integer, AvatarHandleEntry>();
     private static final ConcurrentHashMap<String, Integer> AVATAR_HANDLE_BY_KEY =
@@ -109,6 +128,22 @@ final class AmethystSteamRuntime {
             new LinkedHashMap<String, PendingAvatarRequest>();
     private static final Map<String, Long> TIMED_OUT_AVATAR_REQUESTS =
             new LinkedHashMap<String, Long>();
+    private static final Map<Long, PendingUserStatsRequest> PENDING_USERSTATS_REQUESTS =
+            new LinkedHashMap<Long, PendingUserStatsRequest>();
+    private static final Map<Long, List<LeaderboardEntryData>> LEADERBOARD_ENTRIES_BY_HANDLE =
+            new LinkedHashMap<Long, List<LeaderboardEntryData>>(16, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<Long, List<LeaderboardEntryData>> eldest) {
+                    return size() > MAX_CACHED_LEADERBOARD_ENTRIES_HANDLES;
+                }
+            };
+    private static final Map<Long, String> RESOLVED_PERSONA_NAMES =
+            new LinkedHashMap<Long, String>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<Long, String> eldest) {
+                    return size() > MAX_RESOLVED_PERSONA_NAMES;
+                }
+            };
 
     private static volatile long startedAtMillis = System.currentTimeMillis();
     private static volatile String personaNameOverride;
@@ -125,6 +160,8 @@ final class AmethystSteamRuntime {
     private static volatile long cachedFriendsLastModified = -1L;
     private static volatile long cachedFriendsLength = -1L;
     private static volatile long lastAvatarPollMs = 0L;
+    private static volatile long lastUserStatsPollMs = 0L;
+    static volatile long userStatsTimeoutMsOverride = 0L;
 
     private static Field installInfoFolderField;
     private static Field installInfoSizeField;
@@ -191,6 +228,88 @@ final class AmethystSteamRuntime {
         }
     }
 
+    private static final class LeaderboardMeta {
+        final long handle;
+        final String name;
+        final int entryCount;
+        final int sortMethod;
+        final int displayType;
+        final long fetchedAtMs;
+
+        LeaderboardMeta(long handle, String name, int entryCount, int sortMethod, int displayType, long fetchedAtMs) {
+            this.handle = handle;
+            this.name = name == null ? "" : name;
+            this.entryCount = Math.max(0, entryCount);
+            this.sortMethod = sortMethod;
+            this.displayType = displayType;
+            this.fetchedAtMs = fetchedAtMs;
+        }
+    }
+
+    private static final class LeaderboardEntryData {
+        final long steamId64;
+        final int globalRank;
+        final int score;
+        final int[] details;
+
+        LeaderboardEntryData(long steamId64, int globalRank, int score, int[] details) {
+            this.steamId64 = steamId64;
+            this.globalRank = globalRank;
+            this.score = score;
+            this.details = details == null ? new int[0] : details;
+        }
+    }
+
+    private static final class GlobalStatEntry {
+        final String name;
+        final boolean isDouble;
+        final long longTotal;
+        final double doubleTotal;
+        final long[] longHistory;
+        final double[] doubleHistory;
+
+        GlobalStatEntry(
+                String name,
+                boolean isDouble,
+                long longTotal,
+                double doubleTotal,
+                long[] longHistory,
+                double[] doubleHistory
+        ) {
+            this.name = name;
+            this.isDouble = isDouble;
+            this.longTotal = longTotal;
+            this.doubleTotal = doubleTotal;
+            this.longHistory = longHistory == null ? new long[0] : longHistory;
+            this.doubleHistory = doubleHistory == null ? new double[0] : doubleHistory;
+        }
+    }
+
+    private static final class PendingUserStatsRequest {
+        final long requestId;
+        final long callbackHandle;
+        final String op;
+        final String wireLine;
+        final long leaderboardHandle;
+        final long requestedAtMs;
+
+        PendingUserStatsRequest(
+                long requestId,
+                long callbackHandle,
+                String op,
+                String wireLine,
+                long leaderboardHandle,
+                long requestedAtMs
+        ) {
+            this.requestId = requestId;
+            this.callbackHandle = callbackHandle;
+            this.op = op;
+            this.wireLine = wireLine;
+            this.leaderboardHandle = leaderboardHandle;
+            this.requestedAtMs = requestedAtMs;
+        }
+    }
+
     private AmethystSteamRuntime() {
     }
 
@@ -210,6 +329,7 @@ final class AmethystSteamRuntime {
         UGC_QUERIES.clear();
         synchronized (STATE_LOCK) {
             PENDING_AVATAR_REQUESTS.clear();
+            PENDING_USERSTATS_REQUESTS.clear();
         }
     }
 
@@ -228,6 +348,9 @@ final class AmethystSteamRuntime {
             PENDING_ACHIEVEMENT_CALLBACKS.clear();
             PENDING_AVATAR_REQUESTS.clear();
             TIMED_OUT_AVATAR_REQUESTS.clear();
+            PENDING_USERSTATS_REQUESTS.clear();
+            LEADERBOARD_ENTRIES_BY_HANDLE.clear();
+            RESOLVED_PERSONA_NAMES.clear();
             statsLoaded = false;
             statsLoadedPath = null;
             personaNameOverride = null;
@@ -242,12 +365,17 @@ final class AmethystSteamRuntime {
             cachedFriendsLastModified = -1L;
             cachedFriendsLength = -1L;
             lastAvatarPollMs = 0L;
+            lastUserStatsPollMs = 0L;
+            userStatsTimeoutMsOverride = 0L;
             AVATAR_BY_HANDLE.clear();
             AVATAR_HANDLE_BY_KEY.clear();
             IMAGE_HANDLE_SEQ.set(0);
             AVATAR_REQUEST_SEQ.set(0L);
-            LEADERBOARD_NAMES.clear();
+            USERSTATS_REQUEST_SEQ.set(0L);
+            LEADERBOARDS_BY_HANDLE.clear();
             LEADERBOARD_HANDLES.clear();
+            GLOBAL_STATS_BY_NAME.clear();
+            GLOBAL_STATS_BY_LOWER_NAME.clear();
         }
     }
 
@@ -298,6 +426,7 @@ final class AmethystSteamRuntime {
 
     static void runCallbacks() {
         pollPendingAvatarRequests();
+        pollPendingUserStatsRequests();
         int remaining = Math.max(64, CALLBACK_QUEUE.size());
         while (remaining-- > 0) {
             Runnable task = CALLBACK_QUEUE.poll();
@@ -515,9 +644,11 @@ final class AmethystSteamRuntime {
 
     private static List<WorkshopEntry> loadWorkshopEntries(String catalogProp) {
         Map<Long, WorkshopEntry> byId = new LinkedHashMap<Long, WorkshopEntry>();
+        boolean hasAuthoritativeCatalog = false;
         if (!catalogProp.isEmpty()) {
             File catalogFile = new File(catalogProp);
             if (catalogFile.isFile()) {
+                hasAuthoritativeCatalog = true;
                 try {
                     List<String> lines = Files.readAllLines(catalogFile.toPath(), StandardCharsets.UTF_8);
                     for (int i = 0; i < lines.size(); i++) {
@@ -552,26 +683,29 @@ final class AmethystSteamRuntime {
                 }
             }
         }
-        // Fallback / supplement: scan physical steamapps/workshop/content/<appId>/<id>/ directories
-        File contentAppDir = getWorkshopContentAppDir();
-        File[] children = contentAppDir.isDirectory() ? contentAppDir.listFiles() : null;
-        if (children != null) {
-            for (int i = 0; i < children.length; i++) {
-                File child = children[i];
-                if (!child.isDirectory() || child.getName().startsWith(".")) {
-                    continue;
-                }
-                long id = parseLong(child.getName(), -1L);
-                if (id > 0L && !byId.containsKey(id)) {
-                    int updatedSec = (int) Math.max(0L, child.lastModified() / 1000L);
-                    byId.put(id, new WorkshopEntry(
-                            id,
-                            "Workshop " + id,
-                            child.getAbsolutePath(),
-                            updatedSec,
-                            "",
-                            measureDirSize(child)
-                    ));
+        // Fallback when no launcher-synced workshop catalog file is present:
+        // scan physical steamapps/workshop/content/<appId>/<id>/ directories.
+        if (!hasAuthoritativeCatalog) {
+            File contentAppDir = getWorkshopContentAppDir();
+            File[] children = contentAppDir.isDirectory() ? contentAppDir.listFiles() : null;
+            if (children != null) {
+                for (int i = 0; i < children.length; i++) {
+                    File child = children[i];
+                    if (!child.isDirectory() || child.getName().startsWith(".")) {
+                        continue;
+                    }
+                    long id = parseLong(child.getName(), -1L);
+                    if (id > 0L && !byId.containsKey(id)) {
+                        int updatedSec = (int) Math.max(0L, child.lastModified() / 1000L);
+                        byId.put(id, new WorkshopEntry(
+                                id,
+                                "Workshop " + id,
+                                child.getAbsolutePath(),
+                                updatedSec,
+                                "",
+                                measureDirSize(child)
+                        ));
+                    }
                 }
             }
         }
@@ -763,7 +897,25 @@ final class AmethystSteamRuntime {
         ensureFriendsLoaded();
         Map<Long, FriendEntry> map = cachedFriendsById;
         FriendEntry entry = map == null ? null : map.get(steamId);
+        if (entry != null && !entry.personaName.isEmpty()) {
+            return entry.personaName;
+        }
+        synchronized (STATE_LOCK) {
+            String resolved = RESOLVED_PERSONA_NAMES.get(steamId);
+            if (resolved != null && !resolved.isEmpty()) {
+                return resolved;
+            }
+        }
         return entry == null ? "" : entry.personaName;
+    }
+
+    private static void cacheResolvedPersonaName(long steamId64, String personaName) {
+        if (!isValidSteamId(steamId64) || personaName == null) return;
+        String trimmed = personaName.trim();
+        if (trimmed.isEmpty()) return;
+        synchronized (STATE_LOCK) {
+            RESOLVED_PERSONA_NAMES.put(steamId64, trimmed);
+        }
     }
 
     static boolean requestUserInformation(long steamId, boolean requireNameOnly) {
@@ -1243,13 +1395,565 @@ final class AmethystSteamRuntime {
         if (raced != null) {
             return raced.longValue();
         }
-        LEADERBOARD_NAMES.put(created, key);
+        LEADERBOARDS_BY_HANDLE.put(created, new LeaderboardMeta(created, key, 0, 2, 1, System.currentTimeMillis()));
         return created;
     }
 
     static String getLeaderboardName(long handle) {
-        String name = LEADERBOARD_NAMES.get(handle);
-        return name == null ? "" : name;
+        LeaderboardMeta meta = LEADERBOARDS_BY_HANDLE.get(handle);
+        return meta == null ? "" : meta.name;
+    }
+
+    static int getLeaderboardEntryCount(long handle) {
+        LeaderboardMeta meta = LEADERBOARDS_BY_HANDLE.get(handle);
+        return meta == null ? 0 : meta.entryCount;
+    }
+
+    static int getLeaderboardSortMethod(long handle) {
+        LeaderboardMeta meta = LEADERBOARDS_BY_HANDLE.get(handle);
+        return meta == null ? 2 : meta.sortMethod;
+    }
+
+    static int getLeaderboardDisplayType(long handle) {
+        LeaderboardMeta meta = LEADERBOARDS_BY_HANDLE.get(handle);
+        return meta == null ? 1 : meta.displayType;
+    }
+
+    private static File getUserStatsRequestFile() {
+        String configured = trimOrEmpty(System.getProperty(PROP_USERSTATS_REQUEST_PATH));
+        return configured.isEmpty() ? null : new File(configured);
+    }
+
+    private static File getUserStatsResponseDir() {
+        String configured = trimOrEmpty(System.getProperty(PROP_USERSTATS_RESPONSE_DIR));
+        return configured.isEmpty() ? null : new File(configured);
+    }
+
+    private static boolean isUserStatsIpcConfigured() {
+        return getUserStatsRequestFile() != null && getUserStatsResponseDir() != null;
+    }
+
+    static long findLeaderboard(long callback, String leaderboardName) {
+        return findLeaderboardInternal(callback, leaderboardName, false, 0, 0);
+    }
+
+    static long findOrCreateLeaderboard(long callback, String leaderboardName, int sortMethod, int displayType) {
+        return findLeaderboardInternal(callback, leaderboardName, true, sortMethod, displayType);
+    }
+
+    private static long findLeaderboardInternal(
+            long callback,
+            String leaderboardName,
+            boolean createIfNotFound,
+            int sortMethod,
+            int displayType
+    ) {
+        final String trimmedName = trimOrEmpty(leaderboardName);
+        if (trimmedName.isEmpty()) {
+            enqueueLeaderboardFindCallback(callback, 0L, false);
+            return nextHandle();
+        }
+        if (!isUserStatsIpcConfigured()) {
+            long syntheticHandle = getOrCreateLeaderboardHandle(trimmedName);
+            enqueueLeaderboardFindCallback(callback, syntheticHandle, true);
+            return nextHandle();
+        }
+        Long cachedHandle = LEADERBOARD_HANDLES.get(trimmedName);
+        if (cachedHandle != null) {
+            LeaderboardMeta cachedMeta = LEADERBOARDS_BY_HANDLE.get(cachedHandle);
+            if (cachedMeta != null && System.currentTimeMillis() - cachedMeta.fetchedAtMs < LEADERBOARD_META_TTL_MS) {
+                enqueueLeaderboardFindCallback(callback, cachedMeta.handle, true);
+                return nextHandle();
+            }
+        }
+        long reqId = USERSTATS_REQUEST_SEQ.incrementAndGet();
+        String wire = reqId + "\t" + OP_FIND_LB + "\t" + getAppId() + "\t"
+                + encodeBase64(trimmedName) + "\t" + (createIfNotFound ? "1" : "0") + "\t"
+                + sortMethod + "\t" + displayType;
+        if (!submitUserStatsIpcRequest(reqId, callback, OP_FIND_LB, wire, 0L)) {
+            enqueueLeaderboardFindCallback(callback, 0L, false);
+        }
+        return nextHandle();
+    }
+
+    static long downloadLeaderboardEntries(
+            long callback,
+            long leaderboard,
+            int leaderboardDataRequest,
+            int rangeStart,
+            int rangeEnd
+    ) {
+        return downloadLeaderboardEntriesInternal(callback, leaderboard, leaderboardDataRequest, rangeStart, rangeEnd, null, 0);
+    }
+
+    static long downloadLeaderboardEntriesForUsers(long callback, long leaderboard, long[] users, int count) {
+        return downloadLeaderboardEntriesInternal(callback, leaderboard, 3, 0, 0, users, count);
+    }
+
+    private static long downloadLeaderboardEntriesInternal(
+            long callback,
+            final long leaderboard,
+            int dataRequest,
+            int rangeStart,
+            int rangeEnd,
+            long[] users,
+            int count
+    ) {
+        if (!isUserStatsIpcConfigured()) {
+            final long entriesHandle = nextHandle();
+            enqueueLeaderboardEntriesCallback(callback, leaderboard, entriesHandle, 0);
+            return nextHandle();
+        }
+        if (leaderboard <= 0L) {
+            enqueueLeaderboardEntriesCallback(callback, leaderboard, 0L, 0);
+            return nextHandle();
+        }
+        StringBuilder userIdsCsv = new StringBuilder();
+        if (users != null && count > 0) {
+            int limit = Math.min(Math.min(users.length, count), MAX_LEADERBOARD_USERS_PER_QUERY);
+            for (int i = 0; i < limit; i++) {
+                if (isValidSteamId(users[i])) {
+                    if (userIdsCsv.length() > 0) userIdsCsv.append(',');
+                    userIdsCsv.append(users[i]);
+                }
+            }
+        }
+        long reqId = USERSTATS_REQUEST_SEQ.incrementAndGet();
+        String wire = reqId + "\t" + OP_GET_LB_ENTRIES + "\t" + getAppId() + "\t"
+                + leaderboard + "\t" + dataRequest + "\t" + rangeStart + "\t" + rangeEnd + "\t"
+                + userIdsCsv.toString();
+        if (!submitUserStatsIpcRequest(reqId, callback, OP_GET_LB_ENTRIES, wire, leaderboard)) {
+            enqueueLeaderboardEntriesCallback(callback, leaderboard, 0L, 0);
+        }
+        return nextHandle();
+    }
+
+    static boolean getDownloadedLeaderboardEntry(
+            long leaderboardEntries,
+            int index,
+            SteamLeaderboardEntry entry,
+            int[] details,
+            int detailsMax
+    ) {
+        if (leaderboardEntries <= 0L || index < 0 || entry == null) {
+            return false;
+        }
+        LeaderboardEntryData item;
+        synchronized (STATE_LOCK) {
+            List<LeaderboardEntryData> entries = LEADERBOARD_ENTRIES_BY_HANDLE.get(leaderboardEntries);
+            if (entries == null || index >= entries.size()) {
+                return false;
+            }
+            item = entries.get(index);
+        }
+        entry.steamIDUser = item.steamId64;
+        entry.globalRank = item.globalRank;
+        entry.score = item.score;
+        int availDetails = item.details.length;
+        entry.details = availDetails;
+        if (details != null && detailsMax > 0 && availDetails > 0) {
+            int toCopy = Math.min(Math.min(details.length, detailsMax), availDetails);
+            System.arraycopy(item.details, 0, details, 0, toCopy);
+        }
+        return true;
+    }
+
+    static long requestGlobalStats(long callback, int historyDays) {
+        if (!isUserStatsIpcConfigured()) {
+            enqueueGlobalStatsCallback(callback, getAppId(), STEAM_RESULT_OK);
+            return nextHandle();
+        }
+        int clampedDays = Math.max(0, Math.min(60, historyDays));
+        long reqId = USERSTATS_REQUEST_SEQ.incrementAndGet();
+        String wire = reqId + "\t" + OP_GLOBAL_STATS + "\t" + getAppId() + "\t" + clampedDays;
+        if (!submitUserStatsIpcRequest(reqId, callback, OP_GLOBAL_STATS, wire, 0L)) {
+            enqueueGlobalStatsCallback(callback, getAppId(), STEAM_RESULT_FAIL);
+        }
+        return nextHandle();
+    }
+
+    static boolean getGlobalStatLong(String name, long[] value) {
+        if (value != null && value.length > 0) {
+            value[0] = 0L;
+        }
+        GlobalStatEntry entry = findGlobalStat(name);
+        if (entry == null || value == null || value.length == 0) {
+            return false;
+        }
+        value[0] = entry.isDouble ? (long) entry.doubleTotal : entry.longTotal;
+        return true;
+    }
+
+    static boolean getGlobalStatDouble(String name, double[] value) {
+        if (value != null && value.length > 0) {
+            value[0] = 0.0;
+        }
+        GlobalStatEntry entry = findGlobalStat(name);
+        if (entry == null || value == null || value.length == 0) {
+            return false;
+        }
+        value[0] = entry.isDouble ? entry.doubleTotal : (double) entry.longTotal;
+        return true;
+    }
+
+    static int getGlobalStatHistoryLong(String name, long[] data, int count) {
+        GlobalStatEntry entry = findGlobalStat(name);
+        if (entry == null || data == null || count <= 0) {
+            return 0;
+        }
+        int available = entry.isDouble ? entry.doubleHistory.length : entry.longHistory.length;
+        int n = Math.min(Math.min(data.length, count), available);
+        for (int i = 0; i < n; i++) {
+            data[i] = entry.isDouble ? (long) entry.doubleHistory[i] : entry.longHistory[i];
+        }
+        return n;
+    }
+
+    static int getGlobalStatHistoryDouble(String name, double[] data, int count) {
+        GlobalStatEntry entry = findGlobalStat(name);
+        if (entry == null || data == null || count <= 0) {
+            return 0;
+        }
+        int available = entry.isDouble ? entry.doubleHistory.length : entry.longHistory.length;
+        int n = Math.min(Math.min(data.length, count), available);
+        for (int i = 0; i < n; i++) {
+            data[i] = entry.isDouble ? entry.doubleHistory[i] : (double) entry.longHistory[i];
+        }
+        return n;
+    }
+
+    static long getNumberOfCurrentPlayers(long callback) {
+        if (!isUserStatsIpcConfigured()) {
+            enqueueCurrentPlayersCallback(callback, true, 1);
+            return nextHandle();
+        }
+        long reqId = USERSTATS_REQUEST_SEQ.incrementAndGet();
+        String wire = reqId + "\t" + OP_CURRENT_PLAYERS + "\t" + getAppId();
+        if (!submitUserStatsIpcRequest(reqId, callback, OP_CURRENT_PLAYERS, wire, 0L)) {
+            enqueueCurrentPlayersCallback(callback, false, 0);
+        }
+        return nextHandle();
+    }
+
+    private static GlobalStatEntry findGlobalStat(String name) {
+        if (name == null || name.isEmpty()) return null;
+        GlobalStatEntry exact = GLOBAL_STATS_BY_NAME.get(name);
+        if (exact != null) return exact;
+        return GLOBAL_STATS_BY_LOWER_NAME.get(name.toLowerCase(Locale.ROOT));
+    }
+
+    private static boolean submitUserStatsIpcRequest(
+            long reqId,
+            long callbackHandle,
+            String op,
+            String wireLine,
+            long leaderboardHandle
+    ) {
+        File requestFile = getUserStatsRequestFile();
+        File responseDir = getUserStatsResponseDir();
+        if (requestFile == null || responseDir == null) {
+            return false;
+        }
+        List<PendingUserStatsRequest> snapshot;
+        long now = System.currentTimeMillis();
+        synchronized (STATE_LOCK) {
+            if (PENDING_USERSTATS_REQUESTS.size() >= MAX_PENDING_USERSTATS_REQUESTS) {
+                return false;
+            }
+            PENDING_USERSTATS_REQUESTS.put(
+                    reqId,
+                    new PendingUserStatsRequest(reqId, callbackHandle, op, wireLine, leaderboardHandle, now)
+            );
+            lastUserStatsPollMs = 0L;
+            snapshot = new ArrayList<PendingUserStatsRequest>(PENDING_USERSTATS_REQUESTS.values());
+        }
+        writeUserStatsRequestsFile(requestFile, snapshot);
+        return true;
+    }
+
+    private static void writeUserStatsRequestsFile(File requestFile, List<PendingUserStatsRequest> requests) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("#seq=").append(USERSTATS_REQUEST_SEQ.get()).append('\n');
+        for (int i = 0; i < requests.size(); i++) {
+            sb.append(requests.get(i).wireLine).append('\n');
+        }
+        writeTextAtomically(requestFile, sb.toString());
+    }
+
+    private static void pollPendingUserStatsRequests() {
+        File responseDir = getUserStatsResponseDir();
+        if (responseDir == null) return;
+        List<PendingUserStatsRequest> snapshot;
+        long now = System.currentTimeMillis();
+        synchronized (STATE_LOCK) {
+            if (PENDING_USERSTATS_REQUESTS.isEmpty()) {
+                return;
+            }
+            if (now - lastUserStatsPollMs < USERSTATS_POLL_INTERVAL_MS) {
+                return;
+            }
+            lastUserStatsPollMs = now;
+            snapshot = new ArrayList<PendingUserStatsRequest>(PENDING_USERSTATS_REQUESTS.values());
+        }
+        long timeoutMs = userStatsTimeoutMsOverride > 0L ? userStatsTimeoutMsOverride : USERSTATS_PENDING_TIMEOUT_MS;
+        for (int i = 0; i < snapshot.size(); i++) {
+            PendingUserStatsRequest req = snapshot.get(i);
+            File respFile = new File(responseDir, "resp_" + req.requestId + ".tsv");
+            if (respFile.isFile()) {
+                List<String> lines = null;
+                try {
+                    lines = Files.readAllLines(respFile.toPath(), StandardCharsets.UTF_8);
+                } catch (IOException ignored) {
+                }
+                respFile.delete();
+                synchronized (STATE_LOCK) {
+                    PENDING_USERSTATS_REQUESTS.remove(req.requestId);
+                }
+                handleUserStatsIpcResponse(req, lines);
+            } else if (now - req.requestedAtMs >= timeoutMs) {
+                synchronized (STATE_LOCK) {
+                    PENDING_USERSTATS_REQUESTS.remove(req.requestId);
+                }
+                dispatchUserStatsTimeout(req);
+            }
+        }
+    }
+
+    private static void dispatchUserStatsTimeout(PendingUserStatsRequest req) {
+        if (OP_FIND_LB.equals(req.op)) {
+            enqueueLeaderboardFindCallback(req.callbackHandle, 0L, false);
+        } else if (OP_GET_LB_ENTRIES.equals(req.op)) {
+            enqueueLeaderboardEntriesCallback(req.callbackHandle, req.leaderboardHandle, 0L, 0);
+        } else if (OP_GLOBAL_STATS.equals(req.op)) {
+            enqueueGlobalStatsCallback(req.callbackHandle, getAppId(), STEAM_RESULT_FAIL);
+        } else if (OP_CURRENT_PLAYERS.equals(req.op)) {
+            enqueueCurrentPlayersCallback(req.callbackHandle, false, 0);
+        }
+    }
+
+    private static void handleUserStatsIpcResponse(PendingUserStatsRequest req, List<String> lines) {
+        if (lines == null || lines.isEmpty()) {
+            dispatchUserStatsTimeout(req);
+            return;
+        }
+        String[] header = lines.get(0).split("\t", -1);
+        if (header.length < 4 || !USERSTATS_IPC_SCHEMA.equals(header[0])) {
+            dispatchUserStatsTimeout(req);
+            return;
+        }
+        long respReqId = parseLong(header[1], -1L);
+        String op = header[2];
+        boolean ok = "1".equals(header[3]);
+        if (respReqId != req.requestId || !req.op.equals(op)) {
+            dispatchUserStatsTimeout(req);
+            return;
+        }
+        if (OP_FIND_LB.equals(op)) {
+            if (!ok || header.length < 9) {
+                enqueueLeaderboardFindCallback(req.callbackHandle, 0L, false);
+                return;
+            }
+            long lbId = parseLong(header[4], 0L);
+            int entryCount = Math.max(0, parseInt(header[5], 0));
+            int sortMethod = parseInt(header[6], 2);
+            int displayType = parseInt(header[7], 1);
+            String resolvedName = "";
+            try {
+                resolvedName = decodeBase64(header[8]);
+            } catch (IllegalArgumentException ignored) {
+            }
+            if (lbId <= 0L) {
+                enqueueLeaderboardFindCallback(req.callbackHandle, 0L, false);
+                return;
+            }
+            LeaderboardMeta meta = new LeaderboardMeta(
+                    lbId,
+                    resolvedName,
+                    entryCount,
+                    sortMethod,
+                    displayType,
+                    System.currentTimeMillis()
+            );
+            LEADERBOARDS_BY_HANDLE.put(lbId, meta);
+            if (!resolvedName.isEmpty()) {
+                LEADERBOARD_HANDLES.put(resolvedName, lbId);
+            }
+            enqueueLeaderboardFindCallback(req.callbackHandle, lbId, true);
+            return;
+        }
+        if (OP_GET_LB_ENTRIES.equals(op)) {
+            if (!ok || header.length < 6) {
+                enqueueLeaderboardEntriesCallback(req.callbackHandle, req.leaderboardHandle, 0L, 0);
+                return;
+            }
+            long lbId = parseLong(header[4], req.leaderboardHandle);
+            int totalEntryCount = parseInt(header[5], -1);
+            if (lbId > 0L && totalEntryCount >= 0) {
+                LeaderboardMeta existing = LEADERBOARDS_BY_HANDLE.get(lbId);
+                if (existing != null) {
+                    LEADERBOARDS_BY_HANDLE.put(
+                            lbId,
+                            new LeaderboardMeta(
+                                    existing.handle,
+                                    existing.name,
+                                    totalEntryCount,
+                                    existing.sortMethod,
+                                    existing.displayType,
+                                    System.currentTimeMillis()
+                            )
+                    );
+                }
+            }
+            List<LeaderboardEntryData> entries = new ArrayList<LeaderboardEntryData>();
+            for (int i = 1; i < lines.size(); i++) {
+                String line = lines.get(i);
+                if (line == null || line.isEmpty()) continue;
+                String[] cols = line.split("\t", -1);
+                if (cols.length < 5) continue;
+                long userSteamId = parseLong(cols[0], 0L);
+                int globalRank = parseInt(cols[1], 0);
+                int score = parseInt(cols[2], 0);
+                int[] details = decodeLittleEndianIntArrayBase64(cols[3]);
+                String personaName = "";
+                if (!cols[4].isEmpty()) {
+                    try {
+                        personaName = decodeBase64(cols[4]);
+                    } catch (IllegalArgumentException ignored) {
+                    }
+                }
+                if (isValidSteamId(userSteamId) && !personaName.isEmpty()) {
+                    cacheResolvedPersonaName(userSteamId, personaName);
+                }
+                entries.add(new LeaderboardEntryData(userSteamId, globalRank, score, details));
+            }
+            long entriesHandle = nextHandle();
+            synchronized (STATE_LOCK) {
+                LEADERBOARD_ENTRIES_BY_HANDLE.put(entriesHandle, Collections.unmodifiableList(entries));
+            }
+            enqueueLeaderboardEntriesCallback(req.callbackHandle, lbId > 0L ? lbId : req.leaderboardHandle, entriesHandle, entries.size());
+            return;
+        }
+        if (OP_GLOBAL_STATS.equals(op)) {
+            long gameId = header.length >= 5 ? parseLong(header[4], getAppId()) : getAppId();
+            if (!ok) {
+                enqueueGlobalStatsCallback(req.callbackHandle, gameId, STEAM_RESULT_FAIL);
+                return;
+            }
+            for (int i = 1; i < lines.size(); i++) {
+                String line = lines.get(i);
+                if (line == null || line.isEmpty()) continue;
+                String[] cols = line.split("\t", -1);
+                if (cols.length < 4) continue;
+                String statName;
+                try {
+                    statName = decodeBase64(cols[0]);
+                } catch (IllegalArgumentException ignored) {
+                    continue;
+                }
+                if (statName.isEmpty()) continue;
+                boolean isDouble = "D".equals(cols[1]);
+                long rawTotal = parseLong(cols[2], 0L);
+                String[] histParts = cols[3].isEmpty() ? new String[0] : cols[3].split(",");
+                long[] longHist = isDouble ? new long[0] : new long[histParts.length];
+                double[] doubleHist = isDouble ? new double[histParts.length] : new double[0];
+                for (int h = 0; h < histParts.length; h++) {
+                    long rawDay = parseLong(histParts[h], 0L);
+                    if (isDouble) {
+                        doubleHist[h] = Double.longBitsToDouble(rawDay);
+                    } else {
+                        longHist[h] = rawDay;
+                    }
+                }
+                GlobalStatEntry statEntry = new GlobalStatEntry(
+                        statName,
+                        isDouble,
+                        isDouble ? 0L : rawTotal,
+                        isDouble ? Double.longBitsToDouble(rawTotal) : 0.0,
+                        longHist,
+                        doubleHist
+                );
+                GLOBAL_STATS_BY_NAME.put(statName, statEntry);
+                GLOBAL_STATS_BY_LOWER_NAME.put(statName.toLowerCase(Locale.ROOT), statEntry);
+            }
+            enqueueGlobalStatsCallback(req.callbackHandle, gameId, STEAM_RESULT_OK);
+            return;
+        }
+        if (OP_CURRENT_PLAYERS.equals(op)) {
+            int playerCount = header.length >= 5 ? Math.max(0, parseInt(header[4], 0)) : 0;
+            enqueueCurrentPlayersCallback(req.callbackHandle, ok, ok ? playerCount : 0);
+        }
+    }
+
+    private static int[] decodeLittleEndianIntArrayBase64(String encoded) {
+        if (encoded == null || encoded.isEmpty()) {
+            return new int[0];
+        }
+        try {
+            byte[] raw = Base64.getDecoder().decode(encoded);
+            int count = raw.length / 4;
+            if (count <= 0) return new int[0];
+            ByteBuffer buf = ByteBuffer.wrap(raw, 0, count * 4).order(ByteOrder.LITTLE_ENDIAN);
+            int[] out = new int[count];
+            for (int i = 0; i < count; i++) {
+                out[i] = buf.getInt();
+            }
+            return out;
+        } catch (IllegalArgumentException ignored) {
+            return new int[0];
+        }
+    }
+
+    private static void enqueueLeaderboardFindCallback(long callbackHandle, final long leaderboardHandle, final boolean found) {
+        final SteamUserStatsCallbackAdapter adapter = getCallback(callbackHandle, SteamUserStatsCallbackAdapter.class);
+        if (adapter != null) {
+            enqueueCallback(new Runnable() {
+                @Override
+                public void run() {
+                    adapter.onLeaderboardFindResult(leaderboardHandle, found);
+                }
+            });
+        }
+    }
+
+    private static void enqueueLeaderboardEntriesCallback(
+            long callbackHandle,
+            final long leaderboardHandle,
+            final long entriesHandle,
+            final int numEntries
+    ) {
+        final SteamUserStatsCallbackAdapter adapter = getCallback(callbackHandle, SteamUserStatsCallbackAdapter.class);
+        if (adapter != null) {
+            enqueueCallback(new Runnable() {
+                @Override
+                public void run() {
+                    adapter.onLeaderboardScoresDownloaded(leaderboardHandle, entriesHandle, numEntries);
+                }
+            });
+        }
+    }
+
+    private static void enqueueGlobalStatsCallback(long callbackHandle, final long gameId, final int result) {
+        final SteamUserStatsCallbackAdapter adapter = getCallback(callbackHandle, SteamUserStatsCallbackAdapter.class);
+        if (adapter != null) {
+            enqueueCallback(new Runnable() {
+                @Override
+                public void run() {
+                    adapter.onGlobalStatsReceived(gameId, result);
+                }
+            });
+        }
+    }
+
+    private static void enqueueCurrentPlayersCallback(long callbackHandle, final boolean success, final int players) {
+        final SteamUserStatsCallbackAdapter adapter = getCallback(callbackHandle, SteamUserStatsCallbackAdapter.class);
+        if (adapter != null) {
+            enqueueCallback(new Runnable() {
+                @Override
+                public void run() {
+                    adapter.onNumberOfCurrentPlayersReceived(success, players);
+                }
+            });
+        }
     }
 
     // ---- Rich Presence ----
@@ -1408,6 +2112,10 @@ final class AmethystSteamRuntime {
         } catch (Exception ignored) {
             Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
         }
+    }
+
+    private static String encodeBase64(String value) {
+        return Base64.getEncoder().encodeToString((value == null ? "" : value).getBytes(StandardCharsets.UTF_8));
     }
 
     private static String decodeBase64(String value) {

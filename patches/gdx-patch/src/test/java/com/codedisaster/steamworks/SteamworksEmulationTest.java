@@ -75,6 +75,8 @@ public class SteamworksEmulationTest {
                 "amethyst.steam.friends_catalog",
                 "amethyst.steam.avatar_dir",
                 "amethyst.steam.avatar_request_path",
+                "amethyst.steam.userstats_request_path",
+                "amethyst.steam.userstats_response_dir",
                 "amethyst.bridge.mode",
                 "amethyst.richpresence.path",
                 "amethyst.achievement.request_path",
@@ -224,6 +226,53 @@ public class SteamworksEmulationTest {
         assertEquals("Character,Cards", details.getTags());
         assertEquals(1710000000, details.getTimeUpdated());
         assertTrue(ugc.releaseQueryUserUGCRequest(query));
+        ugc.dispose();
+    }
+
+    @Test
+    public void steamUgcTreatsExistingWorkshopCatalogAsAuthoritativeAndHidesOmittedDirectories() throws Exception {
+        File enabledDir = new File(stsRoot, "steamapps/workshop/content/646570/1605833019");
+        enabledDir.mkdirs();
+        Files.write(new File(enabledDir, "Sample.jar").toPath(), new byte[128]);
+        File disabledContentDir = new File(stsRoot, "steamapps/workshop/content/646570/2222222222");
+        disabledContentDir.mkdirs();
+        Files.write(new File(disabledContentDir, "skin.png").toPath(), new byte[64]);
+
+        writeCatalogLine(workshopCatalog, 1605833019L, "Enabled Mod", enabledDir.getAbsolutePath(), 1710000000L, "Character", 128L);
+
+        SteamAPI.loadLibraries();
+        assertTrue(SteamAPI.init());
+
+        SteamUGC ugc = new SteamUGC(new SteamUGCCallback() {
+            @Override public void onUGCQueryCompleted(SteamUGCQuery query, int numResultsReturned, int totalMatchingResults, boolean isCachedData, SteamResult result) {}
+            @Override public void onSubscribeItem(SteamPublishedFileID publishedFileID, SteamResult result) {}
+            @Override public void onUnsubscribeItem(SteamPublishedFileID publishedFileID, SteamResult result) {}
+            @Override public void onRequestUGCDetails(SteamUGCDetails details, SteamResult result) {}
+            @Override public void onCreateItem(SteamPublishedFileID publishedFileID, boolean needsToAcceptWLA, SteamResult result) {}
+            @Override public void onSubmitItemUpdate(SteamPublishedFileID publishedFileID, boolean needsToAcceptWLA, SteamResult result) {}
+            @Override public void onDownloadItemResult(int appID, SteamPublishedFileID publishedFileID, SteamResult result) {}
+            @Override public void onUserFavoriteItemsListChanged(SteamPublishedFileID publishedFileID, boolean wasAddRequest, SteamResult result) {}
+            @Override public void onSetUserItemVote(SteamPublishedFileID publishedFileID, boolean voteUp, SteamResult result) {}
+            @Override public void onGetUserItemVote(SteamPublishedFileID publishedFileID, boolean votedUp, boolean votedDown, boolean voteSkipped, SteamResult result) {}
+            @Override public void onStartPlaytimeTracking(SteamResult result) {}
+            @Override public void onStopPlaytimeTracking(SteamResult result) {}
+            @Override public void onStopPlaytimeTrackingForAllItems(SteamResult result) {}
+            @Override public void onDeleteItem(SteamPublishedFileID publishedFileID, SteamResult result) {}
+        });
+
+        assertEquals(1, ugc.getNumSubscribedItems());
+        SteamPublishedFileID[] ids = new SteamPublishedFileID[2];
+        assertEquals(1, ugc.getSubscribedItems(ids));
+        assertEquals(1605833019L, SteamNativeHandle.getNativeHandle(ids[0]));
+
+        // Even an empty authoritative catalog file must hide physical directories.
+        Files.write(workshopCatalog.toPath(), new byte[0]);
+        workshopCatalog.setLastModified(workshopCatalog.lastModified() + 2000L);
+        assertEquals(0, ugc.getNumSubscribedItems());
+
+        // Without a catalog file, fallback directory scanning still discovers physical entries.
+        assertTrue(workshopCatalog.delete());
+        assertEquals(2, ugc.getNumSubscribedItems());
         ugc.dispose();
     }
 
@@ -602,5 +651,227 @@ public class SteamworksEmulationTest {
             line.append(enc.encodeToString(cols[i].getBytes(StandardCharsets.UTF_8)));
         }
         Files.write(target.toPath(), line.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    @Test
+    public void steamUserStatsIpcFetchesLeaderboardsResolvesStrangerNamesAndCachesHandle() throws Exception {
+        File requestFile = new File(stsRoot, ".steam_userstats_request");
+        File responseDir = new File(stsRoot, "userstats-resp");
+        responseDir.mkdirs();
+        File friendsCatalog = new File(stsRoot, ".steam_friends_catalog.tsv");
+        writeFriendsCatalog(friendsCatalog, 76561198123456789L, new Object[][]{
+                {76561198000000101L, 3, "KnownFriend", 1, ""}
+        });
+        System.setProperty("amethyst.steam.friends_catalog", friendsCatalog.getAbsolutePath());
+        System.setProperty("amethyst.steam.userstats_request_path", requestFile.getAbsolutePath());
+        System.setProperty("amethyst.steam.userstats_response_dir", responseDir.getAbsolutePath());
+
+        SteamAPI.loadLibraries();
+        assertTrue(SteamAPI.init());
+
+        final AtomicReference<SteamLeaderboardHandle> foundHandle = new AtomicReference<SteamLeaderboardHandle>();
+        final AtomicBoolean foundFlag = new AtomicBoolean(false);
+        final AtomicReference<SteamLeaderboardEntriesHandle> entriesHandleRef =
+                new AtomicReference<SteamLeaderboardEntriesHandle>();
+        final AtomicInteger entriesCountRef = new AtomicInteger(-1);
+        final AtomicInteger currentPlayersRef = new AtomicInteger(-1);
+        final AtomicBoolean currentPlayersOk = new AtomicBoolean(false);
+
+        SteamUserStats stats = new SteamUserStats(new SteamUserStatsCallback() {
+            @Override public void onUserStatsReceived(long gameId, SteamID steamIDUser, SteamResult result) {}
+            @Override public void onUserStatsStored(long gameId, SteamResult result) {}
+            @Override public void onUserStatsUnloaded(SteamID steamIDUser) {}
+            @Override public void onUserAchievementStored(long gameId, boolean isGroupAchievement, String achievementName, int curProgress, int maxProgress) {}
+            @Override public void onLeaderboardFindResult(SteamLeaderboardHandle leaderboard, boolean found) {
+                foundHandle.set(leaderboard);
+                foundFlag.set(found);
+            }
+            @Override public void onLeaderboardScoresDownloaded(SteamLeaderboardHandle leaderboard, SteamLeaderboardEntriesHandle entries, int numEntries) {
+                entriesHandleRef.set(entries);
+                entriesCountRef.set(numEntries);
+            }
+            @Override public void onLeaderboardScoreUploaded(boolean success, SteamLeaderboardHandle leaderboard, int score, boolean scoreChanged, int globalRankNew, int globalRankPrevious) {}
+            @Override public void onNumberOfCurrentPlayersReceived(boolean success, int players) {
+                currentPlayersOk.set(success);
+                currentPlayersRef.set(players);
+            }
+            @Override public void onGlobalStatsReceived(long gameId, SteamResult result) {}
+        });
+        SteamFriends friends = new SteamFriends(noopFriendsCallback());
+
+        // 1. findLeaderboard writes IPC request and resolves metadata on response
+        stats.findLeaderboard("IRONCLAD_HIGH_SCORE");
+        assertTrue(requestFile.isFile());
+        List<String> reqLines = Files.readAllLines(requestFile.toPath(), StandardCharsets.UTF_8);
+        assertTrue(reqLines.size() >= 2);
+        String[] reqCols = reqLines.get(1).split("\t", -1);
+        long findReqId = Long.parseLong(reqCols[0]);
+        assertEquals("find_lb", reqCols[1]);
+        assertEquals("646570", reqCols[2]);
+        assertEquals("IRONCLAD_HIGH_SCORE", new String(Base64.getDecoder().decode(reqCols[3]), StandardCharsets.UTF_8));
+        assertEquals("0", reqCols[4]);
+
+        String b64Name = Base64.getEncoder().encodeToString("IRONCLAD_HIGH_SCORE".getBytes(StandardCharsets.UTF_8));
+        Files.write(
+                new File(responseDir, "resp_" + findReqId + ".tsv").toPath(),
+                ("schema=1\t" + findReqId + "\tfind_lb\t1\t2554321\t98765\t2\t1\t" + b64Name + "\n").getBytes(StandardCharsets.UTF_8)
+        );
+        SteamAPI.runCallbacks();
+
+        assertTrue(foundFlag.get());
+        assertNotNull(foundHandle.get());
+        assertEquals(2554321L, SteamNativeHandle.getNativeHandle(foundHandle.get()));
+        assertEquals("IRONCLAD_HIGH_SCORE", stats.getLeaderboardName(foundHandle.get()));
+        assertEquals(98765, stats.getLeaderboardEntryCount(foundHandle.get()));
+        assertEquals(SteamUserStats.LeaderboardSortMethod.Descending, stats.getLeaderboardSortMethod(foundHandle.get()));
+        assertEquals(SteamUserStats.LeaderboardDisplayType.Numeric, stats.getLeaderboardDisplayType(foundHandle.get()));
+
+        // Second findLeaderboard hits the in-memory metadata cache without requiring another IPC response
+        foundFlag.set(false);
+        stats.findLeaderboard("IRONCLAD_HIGH_SCORE");
+        SteamAPI.runCallbacks();
+        assertTrue(foundFlag.get());
+        assertEquals(2554321L, SteamNativeHandle.getNativeHandle(foundHandle.get()));
+
+        // 2. downloadLeaderboardEntries returns real entries, details, and caches stranger names without polluting friend list
+        stats.downloadLeaderboardEntries(foundHandle.get(), SteamUserStats.LeaderboardDataRequest.Global, 1, 20);
+        List<String> entriesReqLines = Files.readAllLines(requestFile.toPath(), StandardCharsets.UTF_8);
+        String[] entriesReqCols = entriesReqLines.get(1).split("\t", -1);
+        long entriesReqId = Long.parseLong(entriesReqCols[0]);
+        assertEquals("get_lb_entries", entriesReqCols[1]);
+        assertEquals("2554321", entriesReqCols[3]);
+        assertEquals("0", entriesReqCols[4]);
+        assertEquals("1", entriesReqCols[5]);
+        assertEquals("20", entriesReqCols[6]);
+
+        ByteBuffer detailsBytes = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+        detailsBytes.putInt(42).putInt(99);
+        String b64Details = Base64.getEncoder().encodeToString(detailsBytes.array());
+        String b64Stranger = Base64.getEncoder().encodeToString("TopSpirePlayer".getBytes(StandardCharsets.UTF_8));
+        String entriesResp =
+                "schema=1\t" + entriesReqId + "\tget_lb_entries\t1\t2554321\t98766\n"
+                        + "76561198999999999\t1\t4321\t" + b64Details + "\t" + b64Stranger + "\n"
+                        + "76561198000000101\t2\t3210\t\t\n";
+        Files.write(
+                new File(responseDir, "resp_" + entriesReqId + ".tsv").toPath(),
+                entriesResp.getBytes(StandardCharsets.UTF_8)
+        );
+        SteamAPI.runCallbacks();
+
+        assertEquals(2, entriesCountRef.get());
+        assertEquals(98766, stats.getLeaderboardEntryCount(foundHandle.get()));
+
+        SteamLeaderboardEntry first = new SteamLeaderboardEntry();
+        int[] detailsOut = new int[4];
+        assertTrue(stats.getDownloadedLeaderboardEntry(entriesHandleRef.get(), 0, first, detailsOut));
+        assertEquals(76561198999999999L, SteamNativeHandle.getNativeHandle(first.getSteamIDUser()));
+        assertEquals(1, first.getGlobalRank());
+        assertEquals(4321, first.getScore());
+        assertEquals(2, first.getNumDetails());
+        assertEquals(42, detailsOut[0]);
+        assertEquals(99, detailsOut[1]);
+        assertEquals("TopSpirePlayer", friends.getFriendPersonaName(first.getSteamIDUser()));
+
+        SteamLeaderboardEntry second = new SteamLeaderboardEntry();
+        assertTrue(stats.getDownloadedLeaderboardEntry(entriesHandleRef.get(), 1, second, null));
+        assertEquals("KnownFriend", friends.getFriendPersonaName(second.getSteamIDUser()));
+        assertEquals(1, friends.getFriendCount(SteamFriends.FriendFlags.All));
+
+        // 3. getNumberOfCurrentPlayers over IPC
+        stats.getNumberOfCurrentPlayers();
+        List<String> playersReqLines = Files.readAllLines(requestFile.toPath(), StandardCharsets.UTF_8);
+        String[] playersReqCols = playersReqLines.get(1).split("\t", -1);
+        long playersReqId = Long.parseLong(playersReqCols[0]);
+        assertEquals("current_players", playersReqCols[1]);
+        Files.write(
+                new File(responseDir, "resp_" + playersReqId + ".tsv").toPath(),
+                ("schema=1\t" + playersReqId + "\tcurrent_players\t1\t14250\n").getBytes(StandardCharsets.UTF_8)
+        );
+        SteamAPI.runCallbacks();
+        assertTrue(currentPlayersOk.get());
+        assertEquals(14250, currentPlayersRef.get());
+
+        friends.dispose();
+        stats.dispose();
+    }
+
+    @Test
+    public void steamUserStatsIpcFetchesGlobalStatsHistoryAndHandlesTimeouts() throws Exception {
+        File requestFile = new File(stsRoot, ".steam_userstats_request");
+        File responseDir = new File(stsRoot, "userstats-resp");
+        responseDir.mkdirs();
+        System.setProperty("amethyst.steam.userstats_request_path", requestFile.getAbsolutePath());
+        System.setProperty("amethyst.steam.userstats_response_dir", responseDir.getAbsolutePath());
+
+        SteamAPI.loadLibraries();
+        assertTrue(SteamAPI.init());
+
+        final AtomicReference<SteamResult> globalResult = new AtomicReference<SteamResult>();
+        final AtomicBoolean findCompleted = new AtomicBoolean(false);
+        final AtomicBoolean findSuccess = new AtomicBoolean(true);
+
+        SteamUserStats stats = new SteamUserStats(new SteamUserStatsCallback() {
+            @Override public void onUserStatsReceived(long gameId, SteamID steamIDUser, SteamResult result) {}
+            @Override public void onUserStatsStored(long gameId, SteamResult result) {}
+            @Override public void onUserStatsUnloaded(SteamID steamIDUser) {}
+            @Override public void onUserAchievementStored(long gameId, boolean isGroupAchievement, String achievementName, int curProgress, int maxProgress) {}
+            @Override public void onLeaderboardFindResult(SteamLeaderboardHandle leaderboard, boolean found) {
+                findCompleted.set(true);
+                findSuccess.set(found);
+            }
+            @Override public void onLeaderboardScoresDownloaded(SteamLeaderboardHandle leaderboard, SteamLeaderboardEntriesHandle entries, int numEntries) {}
+            @Override public void onLeaderboardScoreUploaded(boolean success, SteamLeaderboardHandle leaderboard, int score, boolean scoreChanged, int globalRankNew, int globalRankPrevious) {}
+            @Override public void onNumberOfCurrentPlayersReceived(boolean success, int players) {}
+            @Override public void onGlobalStatsReceived(long gameId, SteamResult result) {
+                globalResult.set(result);
+            }
+        });
+
+        stats.requestGlobalStats(60);
+        List<String> reqLines = Files.readAllLines(requestFile.toPath(), StandardCharsets.UTF_8);
+        String[] reqCols = reqLines.get(1).split("\t", -1);
+        long reqId = Long.parseLong(reqCols[0]);
+        assertEquals("global_stats", reqCols[1]);
+        assertEquals("60", reqCols[3]);
+
+        String b64IntName = Base64.getEncoder().encodeToString("test_stat".getBytes(StandardCharsets.UTF_8));
+        String b64DoubleName = Base64.getEncoder().encodeToString("avg_run_time".getBytes(StandardCharsets.UTF_8));
+        long doubleTotalBits = Double.doubleToRawLongBits(1234.5);
+        long doubleDay0Bits = Double.doubleToRawLongBits(50.25);
+        long doubleDay1Bits = Double.doubleToRawLongBits(49.75);
+        String resp =
+                "schema=1\t" + reqId + "\tglobal_stats\t1\t646570\n"
+                        + b64IntName + "\tI\t987654321012\t5000,4000,3000\n"
+                        + b64DoubleName + "\tD\t" + doubleTotalBits + "\t" + doubleDay0Bits + "," + doubleDay1Bits + "\n";
+        Files.write(
+                new File(responseDir, "resp_" + reqId + ".tsv").toPath(),
+                resp.getBytes(StandardCharsets.UTF_8)
+        );
+        SteamAPI.runCallbacks();
+
+        assertEquals(SteamResult.OK, globalResult.get());
+        assertEquals(987654321012L, stats.getGlobalStat("test_stat", -1L));
+        long[] intHist = new long[5];
+        assertEquals(3, stats.getGlobalStatHistory("test_stat", intHist));
+        assertEquals(5000L, intHist[0]);
+        assertEquals(4000L, intHist[1]);
+        assertEquals(3000L, intHist[2]);
+
+        assertEquals(1234.5, stats.getGlobalStat("avg_run_time", -1.0), 0.0001);
+        double[] dblHist = new double[2];
+        assertEquals(2, stats.getGlobalStatHistory("avg_run_time", dblHist));
+        assertEquals(50.25, dblHist[0], 0.0001);
+        assertEquals(49.75, dblHist[1], 0.0001);
+        assertEquals(-1L, stats.getGlobalStat("nonexistent_stat", -1L));
+
+        // Timeout produces graceful failure callback instead of hanging UI
+        AmethystSteamRuntime.userStatsTimeoutMsOverride = 20L;
+        stats.findLeaderboard("MISSING_LB");
+        Thread.sleep(60L);
+        SteamAPI.runCallbacks();
+        assertTrue(findCompleted.get());
+        assertFalse(findSuccess.get());
+
+        stats.dispose();
     }
 }

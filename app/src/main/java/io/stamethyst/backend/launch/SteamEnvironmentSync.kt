@@ -4,6 +4,8 @@ import android.content.Context
 import io.stamethyst.backend.mods.InstalledModPackages
 import io.stamethyst.backend.steamcloud.SteamCloudAuthStore
 import io.stamethyst.backend.steamcloud.SteamFriendsStore
+import io.stamethyst.backend.workshop.WorkshopContentPackageSelectionStore
+import io.stamethyst.backend.workshop.WorkshopInstalledContentKind
 import io.stamethyst.backend.workshop.WorkshopInstalledModRecord
 import io.stamethyst.backend.workshop.WorkshopJsonFileStore
 import io.stamethyst.backend.workshop.WorkshopMetadataStore
@@ -112,16 +114,23 @@ object SteamEnvironmentSync {
             return resolved
         }
 
+        val disabledContentPackageIds = resolveDisabledContentPackageIds(
+            context = context,
+            packages = packages,
+            metadataRecords = metadataRecords,
+        )
         val workshopEntries = collectSteamLayoutWorkshopEntries(
             context = context,
             packages = packages,
             metadataRecords = metadataRecords,
+            disabledContentPackageIds = disabledContentPackageIds,
             resolveSizeBytes = ::cachedDirectoryBytes,
         )
         val catalogEntries = collectWorkshopCatalogEntries(
             context = context,
             packages = packages,
             metadataRecords = metadataRecords,
+            disabledContentPackageIds = disabledContentPackageIds,
         )
         val writtenFiles = ArrayList<File>(8)
 
@@ -204,19 +213,56 @@ object SteamEnvironmentSync {
         )
     }
 
+    internal fun resolveDisabledContentPackageIds(
+        context: Context,
+        packages: List<InstalledModPackages.Installed>,
+        metadataRecords: List<WorkshopInstalledModRecord>,
+    ): Set<ULong> {
+        val appIdUInt = STS_APP_ID.toUInt()
+        val jarWorkshopIds = HashSet<ULong>()
+        val contentPackageIds = HashSet<ULong>()
+        packages.forEach { pkg ->
+            val info = pkg.workshop ?: return@forEach
+            if (info.appId != appIdUInt) return@forEach
+            if (pkg.jars.isNotEmpty()) {
+                jarWorkshopIds.add(info.id)
+            } else {
+                contentPackageIds.add(info.id)
+            }
+        }
+        metadataRecords.forEach { record ->
+            if (record.appId != appIdUInt) return@forEach
+            if (record.contentKind == WorkshopInstalledContentKind.ContentPackage) {
+                contentPackageIds.add(record.publishedFileId)
+            } else {
+                jarWorkshopIds.add(record.publishedFileId)
+            }
+        }
+        contentPackageIds.removeAll(jarWorkshopIds)
+        if (contentPackageIds.isEmpty()) return emptySet()
+        val enabledIds = WorkshopContentPackageSelectionStore.readEnabledPublishedFileIds(context, appIdUInt)
+        return contentPackageIds.filterNotTo(HashSet()) { it in enabledIds }
+    }
+
     internal fun collectWorkshopCatalogEntries(
         context: Context,
         packages: List<InstalledModPackages.Installed> = runCatching { InstalledModPackages.list(context) }
             .getOrDefault(emptyList()),
         metadataRecords: List<WorkshopInstalledModRecord> = runCatching { WorkshopMetadataStore(context).load() }
             .getOrDefault(emptyList()),
+        disabledContentPackageIds: Set<ULong> = resolveDisabledContentPackageIds(context, packages, metadataRecords),
     ): List<WorkshopCatalogEntry> {
         val appIdUInt = STS_APP_ID.toUInt()
         val steamWorkshopPrefix = RuntimePaths.steamWorkshopContentDir(context).absolutePath + File.separator
         val rowsById = LinkedHashMap<ULong, WorkshopCatalogEntry>()
 
         val eligiblePackages = packages
-            .filter { it.workshop != null && it.workshop.appId == appIdUInt && it.content.isDirectory }
+            .filter {
+                it.workshop != null &&
+                    it.workshop.appId == appIdUInt &&
+                    it.content.isDirectory &&
+                    it.workshop.id !in disabledContentPackageIds
+            }
             .sortedWith(
                 compareByDescending<InstalledModPackages.Installed> { it.workshop!!.updatedAt }
                     .thenByDescending { it.content.absolutePath.startsWith(steamWorkshopPrefix) }
@@ -251,7 +297,7 @@ object SteamEnvironmentSync {
                 }
                 .sortedBy { it.first }
                 .forEach { (id, dir) ->
-                    if (rowsById.containsKey(id)) return@forEach
+                    if (id in disabledContentPackageIds || rowsById.containsKey(id)) return@forEach
                     val meta = metadataById[id]
                     val fallbackUpdatedSec = (dir.lastModified() / 1000L).coerceAtLeast(0L)
                     val updatedSec = meta?.updatedAtMillis
@@ -276,6 +322,7 @@ object SteamEnvironmentSync {
         context: Context,
         packages: List<InstalledModPackages.Installed>,
         metadataRecords: List<WorkshopInstalledModRecord>,
+        disabledContentPackageIds: Set<ULong>,
         resolveSizeBytes: (dir: File, updatedSec: Long, manifestFile: File?) -> Long,
     ): List<WorkshopManifestEntry> {
         val appContentDir = File(RuntimePaths.steamWorkshopContentDir(context), STS_APP_ID.toString())
@@ -317,6 +364,7 @@ object SteamEnvironmentSync {
             }
             .mapNotNull { child ->
                 val publishedFileId = child.name.toULongOrNull() ?: return@mapNotNull null
+                if (publishedFileId in disabledContentPackageIds) return@mapNotNull null
                 val fallbackUpdatedSec = (child.lastModified() / 1000L).coerceAtLeast(0L)
                 val updatedSec = packageUpdatedSecById[publishedFileId]
                     ?.takeIf { it > 0L }
@@ -344,7 +392,17 @@ object SteamEnvironmentSync {
             ?: authSnapshot?.steamId64?.trim()
                 ?.takeIf { it.toLongOrNull()?.let { id -> id > 0L } == true }
             ?: "76561198000000001"
+        val selfCatalogName = authenticatedSteamId?.let { ownerId ->
+            runCatching { SteamFriendsStore.read(context) }.getOrNull()
+                ?.takeIf { it.ownerSteamId64 == ownerId }
+                ?.friends
+                ?.firstOrNull { it.steamId64 == ownerId }
+                ?.personaName
+                ?.trim()
+                ?.takeIf(String::isNotEmpty)
+        }
         val personaName = authSnapshot?.personaName?.trim()?.takeIf(String::isNotEmpty)
+            ?: selfCatalogName
             ?: authSnapshot?.accountName?.trim()?.takeIf(String::isNotEmpty)
             ?: "Player"
         args.add("-Damethyst.steam.app_id=$STS_APP_ID")
@@ -366,6 +424,14 @@ object SteamEnvironmentSync {
         args.add(
             "-Damethyst.steam.avatar_request_path=" +
                 RuntimePaths.steamFriendAvatarRequestFile(context).absolutePath
+        )
+        args.add(
+            "-Damethyst.steam.userstats_request_path=" +
+                RuntimePaths.steamUserStatsRequestFile(context).absolutePath
+        )
+        args.add(
+            "-Damethyst.steam.userstats_response_dir=" +
+                RuntimePaths.steamUserStatsResponseDir(context).absolutePath
         )
         args.add("-Damethyst.steam.steam_id=$steamId64")
         args.add("-Damethyst.steam.persona_name=$personaName")

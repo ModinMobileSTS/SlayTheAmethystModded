@@ -293,7 +293,7 @@ class ModFolderUiHelpersTest {
     }
 
     @Test
-    fun canUseFolderSelection_excludesNonJarContentPackageWorkshopCard() {
+    fun canUseFolderSelection_includesInstalledContentPackageAndExcludesUninstalledWorkshopStates() {
         val contentPackage = createMod(
             storagePath = "workshop:646570:4321",
             modId = "workshop:4321",
@@ -303,11 +303,30 @@ class ModFolderUiHelpersTest {
             workshop = WorkshopModUi(
                 appId = 646570U,
                 publishedFileId = 4321UL,
-                state = WorkshopModState.ContentPackageInstalled
+                state = WorkshopModState.ContentPackageInstalled,
+                isContentPackage = true,
             )
         )
 
-        assertFalse(contentPackage.canUseFolderSelection())
+        assertTrue(contentPackage.canUseFolderSelection())
+        assertTrue(
+            contentPackage.copy(
+                workshop = contentPackage.workshop?.copy(state = WorkshopModState.UpdateAvailable)
+            ).canUseFolderSelection()
+        )
+        assertFalse(
+            contentPackage.copy(
+                workshop = contentPackage.workshop?.copy(state = WorkshopModState.FileMissing)
+            ).canUseFolderSelection()
+        )
+        assertFalse(
+            contentPackage.copy(
+                workshop = contentPackage.workshop?.copy(
+                    state = WorkshopModState.UpdateAvailable,
+                    isContentPackage = false,
+                )
+            ).canUseFolderSelection()
+        )
     }
 
     private fun createMod(

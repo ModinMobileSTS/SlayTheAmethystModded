@@ -293,7 +293,7 @@ private fun LauncherGamePage(
         LauncherPreferences.saveHiddenMainCards(context, updated)
     }
     val enabledMods = remember(uiState.optionalMods) {
-        uiState.optionalMods.filter { mod -> mod.enabled && mod.installed && !mod.required }
+        uiState.optionalMods.filter { mod -> mod.enabled && mod.isSelectableMod && !mod.required }
     }
     val enabledModBytes = remember(enabledMods) {
         enabledMods.sumOf { mod -> mod.fileSizeBytes.coerceAtLeast(0L) }
@@ -4964,7 +4964,7 @@ private fun LauncherMainScreenContent(
     val hazeState = rememberHazeState()
     val pendingLaunchUnreadSuggestionModNames = uiState.pendingLaunchUnreadSuggestionModNames
     val enabledMods = remember(uiState.optionalMods) {
-        uiState.optionalMods.filter { mod -> mod.enabled && mod.installed && !mod.required }
+        uiState.optionalMods.filter { mod -> mod.enabled && mod.isSelectableMod && !mod.required }
     }
     val enabledModSizeItems = remember(enabledMods) {
         enabledMods.map { mod ->

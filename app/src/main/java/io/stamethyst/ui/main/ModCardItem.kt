@@ -179,6 +179,7 @@ internal fun ModCard(
     val normalControlProgress = 1f - batchSelectionAnimationProgress
     val dragAffordanceVisible = showDragHandle
     val deleteWorkshopDownloadEnabled = mod.canDeleteDownloadedWorkshopMod()
+    val managementActionsEnabled = fileActionsEnabled || (selectionEnabled && mod.isToggleableContentPackage)
     val actionsEnabled = fileActionsEnabled || deleteWorkshopDownloadEnabled
     val dragAffordanceProgress = if (dragAffordanceVisible) {
             (dragAffordanceAlpha?.value ?: 1f)
@@ -578,6 +579,7 @@ internal fun ModCard(
             mod = mod,
             showModFileName = showModFileName,
             fileActionsEnabled = fileActionsEnabled,
+            favoriteEnabled = managementActionsEnabled,
             startAtActions = !detailsStartAtAi,
             startAtAi = detailsStartAtAi,
             onDismiss = { showDetailsDialog = false },
@@ -661,6 +663,8 @@ internal fun ModCard(
                 )
                 ModActionsList(
                     controlsEnabled = fileActionsEnabled,
+                    associateEnabled = managementActionsEnabled,
+                    renameEnabled = managementActionsEnabled,
                     favorite = mod.favorite,
                     deleteEnabled = actionsEnabled,
                     onFavoriteChange = { callbacks.onSetFavorite(mod, it) },

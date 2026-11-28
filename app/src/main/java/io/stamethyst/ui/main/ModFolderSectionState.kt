@@ -201,9 +201,9 @@ internal fun buildFolderUiModels(
 }
 
 internal fun ModItemUi.canUseFolderSelection(): Boolean =
-    installed
+    isSelectableMod
 
 internal fun ModItemUi.canUseFolderOrganization(): Boolean =
     installed ||
-        workshop?.state == WorkshopModState.ContentPackageInstalled ||
+        isToggleableContentPackage ||
         workshop?.state == WorkshopModState.UpdateAvailable

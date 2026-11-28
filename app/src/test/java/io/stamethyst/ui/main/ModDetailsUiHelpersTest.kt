@@ -28,8 +28,14 @@ class ModDetailsUiHelpersTest {
                 state in setOf(WorkshopModState.ImportedPatched, WorkshopModState.UpdateAvailable),
                 item.showsEnableControl())
         }
+        assertTrue(mod.copy(installed = false,
+            workshop = WorkshopModUi(646570u, 1uL, WorkshopModState.ContentPackageInstalled, isContentPackage = true)).showsEnableControl())
+        assertTrue(mod.copy(installed = false,
+            workshop = WorkshopModUi(646570u, 1uL, WorkshopModState.UpdateAvailable, isContentPackage = true)).showsEnableControl())
         assertFalse(mod.copy(installed = false,
-            workshop = WorkshopModUi(646570u, 1uL, WorkshopModState.ContentPackageInstalled)).showsEnableControl())
+            workshop = WorkshopModUi(646570u, 1uL, WorkshopModState.UpdateAvailable, isContentPackage = false)).showsEnableControl())
+        assertFalse(mod.copy(installed = false,
+            workshop = WorkshopModUi(646570u, 1uL, WorkshopModState.FileMissing, isContentPackage = true)).showsEnableControl())
     }
 
     @Test fun pendingInstallationReplacesRatherThanAccompaniesTheEnableControl() {
@@ -57,12 +63,14 @@ class ModDetailsUiHelpersTest {
     @Test fun successfulInstallSummariesAreHidden() {
         assertNull(mod.copy(workshop = WorkshopModUi(646570u, 1uL, WorkshopModState.ImportedPatched,
             statusText = "已安装 Test")).detailsStatusText())
+        assertNull(mod.copy(installed = false, workshop = WorkshopModUi(646570u, 1uL, WorkshopModState.ContentPackageInstalled,
+            statusText = "已安装到创意工坊目录", isContentPackage = true)).detailsStatusText())
         assertNull(mod.detailsStatusText())
     }
 
     @Test fun actionableWorkshopStatusIsPreserved() {
         listOf(WorkshopModState.DownloadFailed, WorkshopModState.FileMissing,
-            WorkshopModState.ContentPackageInstalled, WorkshopModState.ImportedUnpatched).forEach { state ->
+            WorkshopModState.ImportedUnpatched).forEach { state ->
             assertEquals("Action required", mod.copy(workshop = WorkshopModUi(646570u, 1uL, state,
                 statusText = " Action required ")).detailsStatusText())
         }
@@ -84,5 +92,11 @@ class ModDetailsUiHelpersTest {
         assertEquals("/workshop/mod.jar", mod.copy(storagePath = " ", workshop = workshop).detailsStoragePath())
         assertNull(mod.copy(storagePath = "").detailsStoragePath())
         assertNull(mod.copy(storagePath = "", workshop = workshop.copy(localJarPath = " ")).detailsStoragePath())
+        val contentPkg = mod.copy(
+            installed = false,
+            storagePath = "workshop:646570:1",
+            workshop = WorkshopModUi(646570u, 1uL, WorkshopModState.ContentPackageInstalled, localJarPath = "/sts/steamapps/workshop/content/646570/1", isContentPackage = true),
+        )
+        assertEquals("/sts/steamapps/workshop/content/646570/1", contentPkg.detailsStoragePath())
     }
 }

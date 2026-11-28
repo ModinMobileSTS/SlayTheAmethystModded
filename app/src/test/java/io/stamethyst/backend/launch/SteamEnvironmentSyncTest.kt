@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import io.stamethyst.backend.mods.InstalledModPackages
 import io.stamethyst.backend.mods.OptionalModStorageCoordinator
+import io.stamethyst.backend.workshop.WorkshopContentPackageSelectionStore
 import io.stamethyst.backend.workshop.WorkshopInstalledContentKind
 import io.stamethyst.backend.workshop.WorkshopInstalledModRecord
 import io.stamethyst.backend.workshop.WorkshopMetadataStore
@@ -77,6 +78,7 @@ class SteamEnvironmentSyncTest {
             stage.copyTree(texSrcDir)
             stage.publish()
         }
+        WorkshopContentPackageSelectionStore.setEnabled(context, 646570u, 222222uL, true)
 
         // Unmigrated legacy entries that must remain untouched and must not be forged into appworkshop
         File(RuntimePaths.optionalModsLibraryDir(context), "LegacyFlat.jar").apply {
@@ -184,6 +186,16 @@ class SteamEnvironmentSyncTest {
         assertTrue(
             jvmArgs.contains(
                 "-Damethyst.steam.avatar_request_path=${RuntimePaths.steamFriendAvatarRequestFile(context).absolutePath}"
+            )
+        )
+        assertTrue(
+            jvmArgs.contains(
+                "-Damethyst.steam.userstats_request_path=${RuntimePaths.steamUserStatsRequestFile(context).absolutePath}"
+            )
+        )
+        assertTrue(
+            jvmArgs.contains(
+                "-Damethyst.steam.userstats_response_dir=${RuntimePaths.steamUserStatsResponseDir(context).absolutePath}"
             )
         )
         assertTrue(jvmArgs.any { it.startsWith("-Damethyst.steam.steam_id=") })
@@ -348,10 +360,28 @@ class SteamEnvironmentSyncTest {
             File(this, "README.txt").writeText("raw-workshop")
         }
 
+        // Disabled pure content packages are omitted from SteamUGC, MTS Workshop catalog, and appworkshop ACF
+        // while JAR workshop mods (including disabled ones) and unmanaged raw directories stay visible.
+        SteamEnvironmentSync.syncForLaunch(context)
+        val disabledContentList = File(roots.rootDir, "disabled-content.list")
+        OptionalModStorageCoordinator.writeMtsModFileList(disabledContentList, listOf(legacyFlatJar, legacyPkgJar))
+        val disabledContentArgs = ArrayList<String>()
+        WorkshopLaunchCatalog.append(context, disabledContentArgs, disabledContentList)
+        val disabledContentCatalog = parseWorkshopCatalog(
+            File(disabledContentList.parentFile, "${disabledContentList.name}.workshop")
+        )
+        assertFalse(disabledContentCatalog.containsKey("222222"))
+        assertFalse(parseRuntimeCatalog(RuntimePaths.steamRuntimeWorkshopCatalogFile(context)).containsKey("222222"))
+        assertFalse(RuntimePaths.steamWorkshopManifestFile(context).readText().contains("\"222222\""))
+        assertEquals(disabledSidecarPkg.content.absolutePath, disabledContentCatalog["666666"])
+        assertEquals(rawSteamWorkshopDir.absolutePath, disabledContentCatalog["777777"])
+
+        // Enabling the content package exposes it across all three catalogs.
+        WorkshopContentPackageSelectionStore.setEnabled(context, 646570u, 222222uL, true)
         SteamEnvironmentSync.syncForLaunch(context)
 
         // Legacy-only selection exposes the FULL installed Workshop catalog (including disabled
-        // Steam-layout packages and raw workshop directories).
+        // Steam-layout JAR packages, enabled content packages, and raw workshop directories).
         val legacyOnlyList = File(roots.rootDir, "legacy-only.list")
         OptionalModStorageCoordinator.writeMtsModFileList(legacyOnlyList, listOf(legacyFlatJar, legacyPkgJar))
         val legacyOnlyArgs = ArrayList<String>()
@@ -367,6 +397,7 @@ class SteamEnvironmentSyncTest {
             ),
             legacyCatalog,
         )
+        assertTrue(RuntimePaths.steamWorkshopManifestFile(context).readText().contains("\"222222\""))
 
         // Selecting a sidecar package still publishes the full catalog and stays eligible for in-place cache
         val sidecarSelectedList = File(roots.rootDir, "sidecar-selected.list")
@@ -470,6 +501,7 @@ class SteamEnvironmentSyncTest {
             stage.copyTree(item2TexSrc)
             stage.publish()
         }
+        WorkshopContentPackageSelectionStore.setEnabled(context, 646570u, 202020uL, true)
 
         val legacyPkgDir = File(
             RuntimePaths.installedModPackagesDir(context),

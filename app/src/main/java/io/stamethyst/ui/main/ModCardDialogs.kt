@@ -235,7 +235,7 @@ internal fun AssociateModPickerDialog(
     val sourceKey = resolveModAssociationKey(sourceMod)
     val pickerFolders = folders.mapNotNull { folder ->
         val selectableMods = folder.mods.filter { mod ->
-            mod.installed &&
+            mod.isSelectableMod &&
                 !mod.required &&
                 resolveModAssociationKey(mod)?.let { key -> key != sourceKey } == true
         }

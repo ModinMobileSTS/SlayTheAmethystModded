@@ -771,7 +771,7 @@ internal fun ModFolderSection(
                 sourceMod = mod,
                 folders = associationPickerFolders,
                 associatedModKeys = modAssociationState.associatedModKeysFor(mod),
-                controlsEnabled = organizationControlsEnabled && mod.installed,
+                controlsEnabled = organizationControlsEnabled && mod.isSelectableMod,
                 showModFileName = showModFileName,
                 onDismiss = { pendingAssociationPickerMod = null },
                 onSelectTarget = { target ->
@@ -787,7 +787,7 @@ internal fun ModFolderSection(
                 visible = true,
                 mod = mod,
                 associatedMods = associatedMods,
-                controlsEnabled = organizationControlsEnabled && mod.installed,
+                controlsEnabled = organizationControlsEnabled && mod.isSelectableMod,
                 showModFileName = showModFileName,
                 onDismiss = { pendingAssociationManageMod = null },
                 onAddAssociation = {

@@ -168,7 +168,10 @@ internal fun ModCardBodyContent(
         )
     }
     val workshopStatus = mod.workshop
-        ?.takeUnless { it.state == WorkshopModState.ImportedPatched }
+        ?.takeUnless {
+            it.state == WorkshopModState.ImportedPatched ||
+                it.state == WorkshopModState.ContentPackageInstalled
+        }
         ?.statusText
         .orEmpty()
     if (workshopStatus.isNotBlank()) {
@@ -416,7 +419,7 @@ private fun ModCardBadges(
             NewImportBadge()
         }
         workshopBadgeState?.let { state ->
-            if (state == WorkshopModState.ImportedPatched) {
+            if (state == WorkshopModState.ImportedPatched || state == WorkshopModState.ContentPackageInstalled) {
                 WorkshopBadge(enabled = workshopBadgeEnabled, onClick = onWorkshopBadgeClick)
             } else {
                 WorkshopStateBadge(state)

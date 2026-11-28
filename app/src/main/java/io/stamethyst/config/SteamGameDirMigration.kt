@@ -58,6 +58,7 @@ object SteamGameDirMigration {
         // Launcher configuration & index files
         "enabled_mods.txt",
         "enabled_agent_patch_mods.txt",
+        "enabled_workshop_content_packages.txt",
         "priority_mod_roots.txt",
         "imported_mod_patch_metadata.json",
         "optional_mod_index.json",

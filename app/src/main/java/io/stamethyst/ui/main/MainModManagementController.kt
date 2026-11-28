@@ -18,10 +18,12 @@ import io.stamethyst.backend.mods.MtsLaunchManifestValidator
 import io.stamethyst.backend.mods.importing.patches.ImportPatchRegistry
 import io.stamethyst.backend.mods.importing.patches.ImportPatchModuleState
 import io.stamethyst.backend.resources.RuntimeResourceProvider
+import io.stamethyst.backend.workshop.WorkshopContentPackageSelectionStore
 import io.stamethyst.backend.workshop.WorkshopDownloadProcessService
 import io.stamethyst.backend.workshop.WorkshopDownloadBlocklist
 import io.stamethyst.backend.workshop.WorkshopDownloadTaskRecord
 import io.stamethyst.backend.workshop.WorkshopDownloadTaskStore
+import io.stamethyst.backend.workshop.WorkshopInstalledContentKind
 import io.stamethyst.backend.workshop.WorkshopInstalledModRecord
 import io.stamethyst.backend.workshop.WorkshopMetadataStore
 import io.stamethyst.backend.workshop.WorkshopModCardState
@@ -185,6 +187,7 @@ internal class MainModManagementController(
 
     private fun refreshSnapshot(host: Activity, storageAccessible: Boolean) {
         // Build filesystem-backed cards outside the state monitor. UI snapshots stay readable.
+        var migratedContentPackageKeys: Set<String> = emptySet()
         val (workshopRecords, mods, workshopCards) = if (storageAccessible) {
             LegacyModLibraryMigration.withStableStorage(host) {
                 val workshopPaths = HashMap<WorkshopInstalledModRecord, List<String>>()
@@ -194,7 +197,33 @@ internal class MainModManagementController(
                 }
                 val tasks = loadDownloadCenterTaskRecords(host)
                 val items = loadModItems(host, AgentPatchCatalogueService.readCachedParentModIds(host), workshopPaths, records, tasks)
-                Triple(records, items, loadWorkshopCardItems(host, items.filterNot { it.required }, workshopPaths, records, tasks))
+                val rawWorkshopCards = loadWorkshopCardItems(
+                    host = host,
+                    installedMods = items.filterNot { it.required },
+                    workshopPaths = workshopPaths,
+                    workshopRecords = records,
+                    downloadTasksByPublishedFileId = tasks,
+                    enabledContentPackageKeys = emptySet(),
+                    aliases = ModAliasStore.loadAliases(host),
+                )
+                val toggleableContentPackageKeys = rawWorkshopCards
+                    .filter { it.isToggleableContentPackage }
+                    .mapNotNull(::resolveStoredOptionalModId)
+                if (!WorkshopContentPackageSelectionStore.isInitialized(host)) {
+                    migratedContentPackageKeys = runCatching {
+                        WorkshopContentPackageSelectionStore.initializeIfNeeded(host, toggleableContentPackageKeys)
+                    }.getOrDefault(emptySet())
+                }
+                val enabledContentPackageKeys = WorkshopContentPackageSelectionStore.readEnabledKeys(host)
+                val resolvedWorkshopCards = rawWorkshopCards.map { card ->
+                    if (card.isToggleableContentPackage) {
+                        val key = resolveStoredOptionalModId(card)
+                        card.copy(enabled = key != null && key in enabledContentPackageKeys)
+                    } else {
+                        card
+                    }
+                }
+                Triple(records, items, resolvedWorkshopCards)
             }
         } else Triple(emptyList(), emptyList(), emptyList())
         synchronized(this) {
@@ -209,12 +238,16 @@ internal class MainModManagementController(
         requiredModsSnapshot.clear()
         requiredModsSnapshot.addAll(mods.filter { it.required }.map { it.copy(enabled = it.installed) })
         val optionalMods = mods.filter { !it.required }
+        val selectableMods = optionalMods + workshopCards.filter { it.isToggleableContentPackage }
         if (!pendingSelectionInitialized) {
-            initializePendingSelection(optionalMods)
+            initializePendingSelection(selectableMods)
             pendingSelectionInitialized = true
         }
+        if (migratedContentPackageKeys.isNotEmpty()) {
+            pendingEnabledOptionalModIds.addAll(migratedContentPackageKeys)
+        }
         val selectionReplacements = ModSelectionReplacementStore(host).load()
-        val installedKeys = optionalMods.mapNotNull(::resolveStoredOptionalModId).toSet()
+        val installedKeys = selectableMods.mapNotNull(::resolveStoredOptionalModId).toSet()
         val reboundSelection = rebindReplacedModSelection(pendingEnabledOptionalModIds, installedKeys, selectionReplacements)
         pendingEnabledOptionalModIds.clear()
         pendingEnabledOptionalModIds.addAll(reboundSelection)
@@ -229,10 +262,20 @@ internal class MainModManagementController(
         markOptionalModsWithPendingSelectionDirty()
         prunePendingSelectionToInstalled()
         profileState = profileStore.load(host, pendingEnabledOptionalModIds)
+        if (migratedContentPackageKeys.isNotEmpty()) {
+            val migratedProfiles = profileState.profiles.map { profile ->
+                profile.copy(
+                    enabledModKeys = LinkedHashSet(profile.enabledModKeys).apply {
+                        addAll(migratedContentPackageKeys)
+                    }
+                )
+            }
+            profileState = profileState.copy(profiles = migratedProfiles)
+        }
         profileState = profileStore.sanitizeSelections(host, profileState, collectInstalledOptionalModKeys(), selectionReplacements)
         MainFolderAssignmentHandoffStore.consumePendingAssignments(host, folderStateStore)
         sanitizeFolderAssignments(folderOrganizableMods)
-        associationStore.sanitize(host, optionalMods, selectionReplacements)
+        associationStore.sanitize(host, selectableMods, selectionReplacements)
         ModDisplayOrder(host).rebindInstalledPaths(installedKeys, selectionReplacements)
         persistFolderState(host)
         scannedWorkshopRecords = workshopRecords
@@ -371,7 +414,15 @@ internal class MainModManagementController(
         if (!pendingSelectionInitialized) {
             return
         }
-        ModManager.replaceEnabledOptionalModIds(host, LinkedHashSet(pendingEnabledOptionalModIds))
+        val snapshot = LinkedHashSet(pendingEnabledOptionalModIds)
+        val contentPackageKeys = snapshot.filterTo(LinkedHashSet()) {
+            WorkshopContentPackageSelectionStore.isContentPackageKey(it)
+        }
+        val jarModKeys = snapshot.filterNotTo(LinkedHashSet()) {
+            WorkshopContentPackageSelectionStore.isContentPackageKey(it)
+        }
+        ModManager.replaceEnabledOptionalModIds(host, jarModKeys)
+        WorkshopContentPackageSelectionStore.replaceEnabledKeys(host, contentPackageKeys)
     }
 
     fun clearEnabledNewlyImportedHighlights(host: Activity): Boolean {
@@ -416,8 +467,8 @@ internal class MainModManagementController(
         if (!hostCallbacks.canEditMainScreenState() ||
             source.required ||
             target.required ||
-            !source.installed ||
-            !target.installed
+            !source.isSelectableMod ||
+            !target.isSelectableMod
         ) {
             return
         }
@@ -1143,12 +1194,7 @@ internal class MainModManagementController(
     }
 
     fun onRenameModAlias(host: Activity, mod: ModItemUi, aliasInput: String) {
-        if (hostCallbacks.isBusy() || mod.required || !mod.installed) {
-            return
-        }
-        val storageFile = File(mod.storagePath)
-        if (mod.storagePath.isBlank() || !storageFile.isFile) {
-            emitSnackbar(host.getString(R.string.main_mod_rename_missing))
+        if (hostCallbacks.isBusy() || mod.required || !mod.isSelectableMod) {
             return
         }
         val normalizedName = aliasInput.trim()
@@ -1158,6 +1204,22 @@ internal class MainModManagementController(
         }
         if (normalizedName.contains('/') || normalizedName.contains('\\')) {
             emitSnackbar(UiText.StringResource(R.string.main_mod_alias_error_separator))
+            return
+        }
+        if (mod.isToggleableContentPackage) {
+            if (mod.storagePath.isBlank()) {
+                emitSnackbar(host.getString(R.string.main_mod_rename_missing))
+                return
+            }
+            ModAliasStore.setAlias(host, mod.storagePath, normalizedName)
+            refresh(host, storageAccessible = true)
+            emitSnackbar(host.getString(R.string.main_mod_renamed, normalizedName))
+            hostCallbacks.republish(host)
+            return
+        }
+        val storageFile = File(mod.storagePath)
+        if (mod.storagePath.isBlank() || !storageFile.isFile) {
+            emitSnackbar(host.getString(R.string.main_mod_rename_missing))
             return
         }
         setBusy(true, UiText.StringResource(R.string.main_mod_rename_busy))
@@ -1186,7 +1248,7 @@ internal class MainModManagementController(
     }
 
     fun onRestoreModOriginalName(host: Activity, mod: ModItemUi) {
-        if (hostCallbacks.isBusy() || mod.required || !mod.installed || mod.storagePath.isBlank()) {
+        if (hostCallbacks.isBusy() || mod.required || !mod.isSelectableMod || mod.storagePath.isBlank()) {
             return
         }
         ModAliasStore.setAlias(host, mod.storagePath, "")
@@ -1196,7 +1258,7 @@ internal class MainModManagementController(
     }
 
     fun onToggleMod(host: Activity, mod: ModItemUi, enabled: Boolean) {
-        if (!hostCallbacks.canEditMainScreenState() || mod.required || !mod.installed) {
+        if (!hostCallbacks.canEditMainScreenState() || mod.required || !mod.isSelectableMod) {
             return
         }
         val previousSelection = snapshotPendingSelection()
@@ -1431,7 +1493,7 @@ internal class MainModManagementController(
     private fun batchEnableMods(host: Activity, targetMods: List<ModItemUi>): DependencyEnableResult {
         val changes = DependencyEnableChanges()
         targetMods.forEach { mod ->
-            if (mod.required || !mod.installed || isPendingOptionalModEnabled(mod)) {
+            if (mod.required || !mod.isSelectableMod || isPendingOptionalModEnabled(mod)) {
                 return@forEach
             }
             enableModWithDependencies(
@@ -1448,7 +1510,7 @@ internal class MainModManagementController(
         val autoDisabledAssociations = LinkedHashSet<String>()
         val blocked = LinkedHashMap<String, List<String>>()
         targetMods.forEach { mod ->
-            if (!mod.installed || !isPendingOptionalModEnabled(mod)) {
+            if (!mod.isSelectableMod || !isPendingOptionalModEnabled(mod)) {
                 return@forEach
             }
             val result = disableModWithAssociations(
@@ -1561,7 +1623,7 @@ internal class MainModManagementController(
 
             associationState.groupFor(current)?.modKeys.orEmpty().forEach { associatedKey ->
                 val associatedMod = modByAssociationKey[associatedKey]
-                if (associatedMod != null && associatedMod.installed && !associatedMod.required) {
+                if (associatedMod != null && associatedMod.isSelectableMod && !associatedMod.required) {
                     queue.add(associatedMod)
                 }
             }
@@ -1810,7 +1872,7 @@ internal class MainModManagementController(
         val associationState = associationStore.snapshot()
         val expanded = LinkedHashMap<String, ModItemUi>()
         targetMods.forEach { mod ->
-            if (!mod.installed || mod.required) {
+            if (!mod.isSelectableMod || mod.required) {
                 return@forEach
             }
             val visitKey = resolveModEnableVisitKey(mod)
@@ -1819,7 +1881,7 @@ internal class MainModManagementController(
             }
             associationState.groupFor(mod)?.modKeys.orEmpty().forEach { associatedKey ->
                 val associatedMod = modByAssociationKey[associatedKey] ?: return@forEach
-                if (!associatedMod.installed || associatedMod.required) {
+                if (!associatedMod.isSelectableMod || associatedMod.required) {
                     return@forEach
                 }
                 val associatedVisitKey = resolveModEnableVisitKey(associatedMod)
@@ -2120,6 +2182,8 @@ internal class MainModManagementController(
         workshopPaths: MutableMap<WorkshopInstalledModRecord, List<String>>,
         workshopRecords: List<WorkshopInstalledModRecord>,
         downloadTasksByPublishedFileId: Map<ULong, WorkshopDownloadTaskRecord>,
+        enabledContentPackageKeys: Set<String> = emptySet(),
+        aliases: Map<String, String> = emptyMap(),
     ): List<ModItemUi> {
         val normalizePath = RuntimePaths.legacyStsPathNormalizer(host)
         val installedPaths = buildSet {
@@ -2155,6 +2219,8 @@ internal class MainModManagementController(
                     host = host,
                     task = downloadTasksByPublishedFileId[record.publishedFileId],
                     absoluteJarPaths = workshopPaths.getOrPut(record) { resolveWorkshopJarPaths(host, record) },
+                    enabledContentPackageKeys = enabledContentPackageKeys,
+                    aliases = aliases,
                 )
             }
     }
@@ -2242,17 +2308,25 @@ internal class MainModManagementController(
         host: Activity,
         task: io.stamethyst.backend.workshop.WorkshopDownloadTaskRecord?,
         absoluteJarPaths: List<String>,
+        enabledContentPackageKeys: Set<String> = emptySet(),
+        aliases: Map<String, String> = emptyMap(),
     ): ModItemUi {
         val absoluteJarPath = absoluteJarPaths.firstOrNull().orEmpty()
         val workshop = toWorkshopModUi(host, representedByInstalledMod = false, task = task, absoluteJarPaths = absoluteJarPaths)
+        val storagePath = WorkshopContentPackageSelectionStore.keyOf(appId, publishedFileId)
         val fileSizeBytes = task?.fileSizeBytes
             ?.takeIf { it > 0L }
-            ?: File(absoluteJarPath).takeIf { it.isFile }?.length()?.coerceAtLeast(0L)
-            ?: 0L
-        return ModItemUi(
+            ?: File(absoluteJarPath).let { target ->
+                when {
+                    target.isFile -> target.length().coerceAtLeast(0L)
+                    target.isDirectory -> measureDirectorySizeBytes(target)
+                    else -> 0L
+                }
+            }
+        val item = ModItemUi(
             modId = "workshop:${publishedFileId}",
             manifestModId = "workshop:${publishedFileId}",
-            storagePath = "workshop:${appId}:${publishedFileId}",
+            storagePath = storagePath,
             name = title,
             version = versionText,
             fileSizeBytes = fileSizeBytes,
@@ -2263,9 +2337,35 @@ internal class MainModManagementController(
             enabled = false,
             explicitPriority = null,
             effectivePriority = null,
+            alias = ModAliasStore.resolveAlias(storagePath, aliases),
             newlyImported = isNewlyImportedWorkshopRecord(this, absoluteJarPath),
             workshop = workshop.copy(localJarPath = absoluteJarPath)
         )
+        return if (item.isToggleableContentPackage) {
+            item.copy(enabled = storagePath in enabledContentPackageKeys)
+        } else {
+            item
+        }
+    }
+
+    private fun measureDirectorySizeBytes(root: File): Long {
+        if (!root.isDirectory) return 0L
+        var total = 0L
+        val stack = ArrayDeque<File>()
+        stack.addLast(root)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            val children = current.listFiles() ?: continue
+            for (child in children) {
+                if (java.nio.file.Files.isSymbolicLink(child.toPath())) continue
+                if (child.isDirectory) {
+                    stack.addLast(child)
+                } else if (child.isFile) {
+                    total += child.length().coerceAtLeast(0L)
+                }
+            }
+        }
+        return total
     }
 
     private fun isNewlyImportedWorkshopRecord(record: WorkshopInstalledModRecord, absoluteJarPath: String): Boolean {
@@ -2304,6 +2404,7 @@ internal class MainModManagementController(
             downloadProgressPercent = task?.progressPercent,
             downloadBlocked = WorkshopDownloadBlocklist.isBlocked(publishedFileId),
             hasPendingInstall = pendingInstall != null,
+            isContentPackage = contentKind == WorkshopInstalledContentKind.ContentPackage,
         )
     }
 
@@ -2422,6 +2523,7 @@ internal class MainModManagementController(
                 deletedDirectory = true
             }
         }
+        WorkshopContentPackageSelectionStore.remove(host, workshop.appId, workshop.publishedFileId)
         WorkshopDownloadTaskStore(host).removeAndMarkDeleted(workshop.publishedFileId)
         WorkshopMetadataStore(host).remove(workshop.appId, workshop.publishedFileId)
         return deletedDirectory
@@ -2542,13 +2644,7 @@ internal class MainModManagementController(
         if (pendingEnabledOptionalModIds.isEmpty()) {
             return
         }
-        val installedIds = LinkedHashSet<String>()
-        optionalModsSnapshot.forEach { mod ->
-            val storedId = resolveStoredOptionalModId(mod)
-            if (storedId != null) {
-                installedIds.add(storedId)
-            }
-        }
+        val installedIds = collectInstalledOptionalModKeys()
         val oldSize = pendingEnabledOptionalModIds.size
         pendingEnabledOptionalModIds.retainAll(installedIds)
         if (pendingEnabledOptionalModIds.size != oldSize) {
@@ -2559,6 +2655,7 @@ internal class MainModManagementController(
     private fun collectInstalledOptionalModKeys(): Set<String> {
         val installedIds = LinkedHashSet<String>()
         optionalModsSnapshot.forEach { mod ->
+            if (!mod.isSelectableMod) return@forEach
             val storedId = resolveStoredOptionalModId(mod)
             if (storedId != null) {
                 installedIds.add(storedId)

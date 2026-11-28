@@ -66,6 +66,8 @@ object RuntimePaths {
     private const val RICH_PRESENCE_FILE_NAME = ".rich_presence_state"
     private const val STEAM_FRIEND_AVATAR_REQUEST_FILE_NAME = ".steam_avatar_request"
     private const val STEAM_FRIEND_AVATAR_CACHE_DIR_NAME = "steam-friend-avatars"
+    private const val STEAM_USERSTATS_REQUEST_FILE_NAME = ".steam_userstats_request"
+    private const val STEAM_USERSTATS_RESPONSE_DIR_NAME = "steam-userstats-ipc"
     private const val JVM_HISTOGRAM_DIR_NAME = "jvm_histograms"
     private const val LOGCAT_DIR_NAME = "logcat"
     private const val WINDOW_DIAGNOSTICS_DIR_NAME = "window"
@@ -200,6 +202,14 @@ object RuntimePaths {
     @JvmStatic
     fun steamFriendAvatarRequestFile(context: Context): File =
         File(stsRoot(context), STEAM_FRIEND_AVATAR_REQUEST_FILE_NAME)
+
+    @JvmStatic
+    fun steamUserStatsRequestFile(context: Context): File =
+        File(stsRoot(context), STEAM_USERSTATS_REQUEST_FILE_NAME)
+
+    @JvmStatic
+    fun steamUserStatsResponseDir(context: Context): File =
+        File(transientFilesRoot(context), STEAM_USERSTATS_RESPONSE_DIR_NAME)
 
     @JvmStatic
     fun stsHome(context: Context): File = File(stsRoot(context), "home")
@@ -376,6 +386,15 @@ object RuntimePaths {
     @JvmStatic
     fun enabledAgentPatchModsConfig(context: Context): File =
         File(stsRoot(context), "enabled_agent_patch_mods.txt")
+
+    /**
+     * Stores `workshop:<appId>:<publishedFileId>` keys of enabled non-JAR Workshop content
+     * packages. Kept separate from `enabled_mods.txt` so MTS JAR normalization and launch
+     * snapshots never treat content packages as ModTheSpire JARs.
+     */
+    @JvmStatic
+    fun enabledWorkshopContentPackagesConfig(context: Context): File =
+        File(stsRoot(context), "enabled_workshop_content_packages.txt")
 
     @JvmStatic
     fun priorityModsConfig(context: Context): File = File(stsRoot(context), "priority_mod_roots.txt")

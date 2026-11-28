@@ -127,6 +127,7 @@ internal object WorkshopAutoImporter {
             WorkshopPackageInstall.retirePreviousJarVersion(context, previous, importedItems.map { it.storagePath })
             if (previous?.contentPath?.isNotBlank() == true) {
                 InstalledModPackages.deleteWorkshop(context, details.summary.appId, details.summary.publishedFileId)
+                WorkshopContentPackageSelectionStore.remove(context, details.summary.appId, details.summary.publishedFileId)
                 RuntimePaths.texturePackDir(context, details.summary.publishedFileId).deleteRecursively()
             }
             WorkshopAutoImportResult.Imported(

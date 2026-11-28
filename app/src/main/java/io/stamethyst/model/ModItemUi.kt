@@ -43,6 +43,15 @@ data class ModItemUi(
 
     val updatableImportPatches: List<ModImportPatchUi>
         get() = importPatches.filter { it.appliedVersion == null || it.isOutdated }
+
+    val isToggleableContentPackage: Boolean
+        get() = !installed && workshop?.let { info ->
+            info.state == WorkshopModState.ContentPackageInstalled ||
+                (info.isContentPackage && info.state == WorkshopModState.UpdateAvailable)
+        } == true
+
+    val isSelectableMod: Boolean
+        get() = installed || isToggleableContentPackage
 }
 
 @Stable
@@ -72,6 +81,7 @@ data class WorkshopModUi(
      */
     val downloadBlocked: Boolean = false,
     val hasPendingInstall: Boolean = false,
+    val isContentPackage: Boolean = false,
 )
 
 enum class WorkshopModState {

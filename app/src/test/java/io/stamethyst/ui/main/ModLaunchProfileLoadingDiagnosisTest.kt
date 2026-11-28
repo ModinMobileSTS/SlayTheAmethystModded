@@ -7,6 +7,8 @@ import io.stamethyst.R
 import io.stamethyst.backend.mods.ModManager
 import io.stamethyst.backend.mods.OptionalModStorageCoordinator
 import io.stamethyst.backend.mods.OptionalModMetadataIndex
+import io.stamethyst.backend.workshop.WorkshopContentPackageSelectionStore
+import io.stamethyst.backend.workshop.WorkshopInstalledContentKind
 import io.stamethyst.backend.workshop.WorkshopInstalledModRecord
 import io.stamethyst.backend.workshop.WorkshopMetadataStore
 import io.stamethyst.backend.workshop.WorkshopModCardState
@@ -548,6 +550,79 @@ class ModLaunchProfileLoadingDiagnosisTest {
         }
         store.markMissingFiles()
         assertTrue(store.list().all { it.cardState == WorkshopModCardState.FileMissing })
+    }
+
+    @Test
+    fun nonJarContentPackageSupportsToggleProfilesAndAssociations() = withFixture { host, controller ->
+        seedMods(host, 1)
+        val jarStoragePath = jarPath(host, 0)
+        // Initialize the store empty so a newly downloaded content package starts disabled by default.
+        WorkshopContentPackageSelectionStore.initializeIfNeeded(host, emptyList())
+
+        val contentDir = File(RuntimePaths.steamWorkshopContentDir(host), "646570/987654").apply {
+            mkdirs()
+            File(this, "images/skin.png").apply {
+                parentFile!!.mkdirs()
+                writeBytes(ByteArray(256) { 7 })
+            }
+        }
+        val contentKey = WorkshopContentPackageSelectionStore.keyOf(646570u, 987654uL)
+        WorkshopMetadataStore(host).upsert(
+            WorkshopInstalledModRecord(
+                appId = 646570u,
+                publishedFileId = 987654uL,
+                title = "Skin Pack",
+                description = "Pure texture pack",
+                previewUrl = "",
+                versionText = "1",
+                updatedAtMillis = 1_700_000_000_000L,
+                installedAtMillis = 1_700_000_000_000L,
+                localJarPath = contentDir.absolutePath,
+                contentKind = WorkshopInstalledContentKind.ContentPackage,
+                contentPath = contentDir.absolutePath,
+                cardState = WorkshopModCardState.ContentPackageInstalled,
+            )
+        )
+
+        controller.refresh(host, storageAccessible = true)
+        val initialPack = controller.snapshot().optionalMods.single { it.storagePath == contentKey }
+        val jarMod = controller.snapshot().optionalMods.single { it.storagePath == jarStoragePath }
+        assertFalse(initialPack.installed)
+        assertTrue(initialPack.isToggleableContentPackage)
+        assertFalse(initialPack.enabled)
+        assertEquals(256L, initialPack.fileSizeBytes)
+
+        // Toggle content package on: persists to its own config file without polluting enabled_mods.txt.
+        controller.onToggleMod(host, initialPack, true)
+        assertTrue(controller.snapshot().optionalMods.single { it.storagePath == contentKey }.enabled)
+        assertEquals(setOf(contentKey), WorkshopContentPackageSelectionStore.readEnabledKeys(host))
+        assertEquals(emptyList<File>(), ModManager.listEnabledOptionalModFiles(host))
+        assertTrue(contentKey in ModLaunchProfileStore().readOnly(host).activeProfile!!.enabledModKeys)
+
+        // Switching to default profile disables it; switching back re-enables it.
+        controller.selectModLaunchProfile(host, DEFAULT_MOD_LAUNCH_PROFILE_ID)
+        assertFalse(controller.snapshot().optionalMods.single { it.storagePath == contentKey }.enabled)
+        assertEquals(emptySet<String>(), WorkshopContentPackageSelectionStore.readEnabledKeys(host))
+        controller.selectModLaunchProfile(host, "saved")
+        assertTrue(controller.snapshot().optionalMods.single { it.storagePath == contentKey }.enabled)
+        assertEquals(setOf(contentKey), WorkshopContentPackageSelectionStore.readEnabledKeys(host))
+
+        // Associating content package with a JAR mod enables/disables both together and survives refresh.
+        ModAssociationStore().associate(host, jarMod, initialPack)
+        controller.refresh(host, storageAccessible = true)
+        val refreshedPack = controller.snapshot().optionalMods.single { it.storagePath == contentKey }
+        val refreshedJar = controller.snapshot().optionalMods.single { it.storagePath == jarStoragePath }
+        assertTrue(controller.snapshot().modAssociationState.associatedModKeysFor(refreshedJar).contains(contentKey))
+
+        controller.onToggleMod(host, refreshedPack, false)
+        assertFalse(controller.snapshot().optionalMods.single { it.storagePath == contentKey }.enabled)
+        assertFalse(controller.snapshot().optionalMods.single { it.storagePath == jarStoragePath }.enabled)
+
+        controller.onToggleMod(host, refreshedJar, true)
+        assertTrue(controller.snapshot().optionalMods.single { it.storagePath == contentKey }.enabled)
+        assertTrue(controller.snapshot().optionalMods.single { it.storagePath == jarStoragePath }.enabled)
+        assertEquals(setOf(contentKey), WorkshopContentPackageSelectionStore.readEnabledKeys(host))
+        assertEquals(setOf(jarStoragePath), ModManager.listEnabledOptionalModFiles(host).map { it.absolutePath }.toSet())
     }
 
     @Test

@@ -41,6 +41,8 @@ internal fun ModActionsList(
     onCheckCommunity: (() -> Unit)? = null,
     associationPresent: Boolean = false,
     onRemoveAssociation: () -> Unit = {},
+    associateEnabled: Boolean = controlsEnabled,
+    renameEnabled: Boolean = controlsEnabled,
 ) {
     var showBindingOptions by remember(associationPresent) { mutableStateOf(false) }
     if (showBindingOptions && associationPresent) {
@@ -51,12 +53,12 @@ internal fun ModActionsList(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ModActionListItem(
                         R.string.mod_remove_association, R.string.mod_remove_association_description,
-                        R.drawable.ic_link, controlsEnabled,
+                        R.drawable.ic_link, associateEnabled,
                         onClick = { showBindingOptions = false; onRemoveAssociation() },
                     )
                     ModActionListItem(
                         R.string.mod_bind_more, R.string.main_mod_action_desc_associate,
-                        R.drawable.ic_link, controlsEnabled,
+                        R.drawable.ic_link, associateEnabled,
                         onClick = { showBindingOptions = false; onAssociate() },
                     )
                 }
@@ -75,7 +77,7 @@ internal fun ModActionsList(
         )
         ModActionListItem(
             R.string.main_mod_associate, R.string.main_mod_action_desc_associate,
-            R.drawable.ic_link, controlsEnabled,
+            R.drawable.ic_link, associateEnabled,
             onClick = { if (associationPresent) showBindingOptions = true else onAssociate() },
         )
         ModActionListItem(
@@ -94,7 +96,7 @@ internal fun ModActionsList(
         )
         ModActionListItem(
             R.string.main_mod_rename, R.string.main_mod_action_desc_rename,
-            R.drawable.ic_edit, controlsEnabled, onClick = onRename,
+            R.drawable.ic_edit, renameEnabled, onClick = onRename,
         )
         ModActionListItem(
             R.string.main_mod_delete, R.string.main_mod_action_desc_delete,

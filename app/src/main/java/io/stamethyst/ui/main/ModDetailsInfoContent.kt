@@ -247,5 +247,8 @@ private fun ModDetailsTechnicalValue(label: String, value: String) {
 
 internal fun ModItemUi.detailsDependencies(): List<String> = dependencies.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
 
-internal fun ModItemUi.detailsStoragePath(): String? = storagePath.takeIf { it.isNotBlank() }
-    ?: workshop?.localJarPath?.takeIf { it.isNotBlank() }
+internal fun ModItemUi.detailsStoragePath(): String? = if (isToggleableContentPackage) {
+    workshop?.localJarPath?.takeIf { it.isNotBlank() } ?: storagePath.takeIf { it.isNotBlank() }
+} else {
+    storagePath.takeIf { it.isNotBlank() } ?: workshop?.localJarPath?.takeIf { it.isNotBlank() }
+}
