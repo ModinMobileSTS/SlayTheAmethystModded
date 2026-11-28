@@ -13,6 +13,8 @@ import io.stamethyst.backend.steamcloud.SteamCloudSyncProcessService
 import io.stamethyst.backend.steamcloud.SteamFriendsStore
 import io.stamethyst.backend.steamcloud.SteamFriendsSyncService
 import io.stamethyst.backend.steamcloud.SteamGamePresenceService
+import io.stamethyst.backend.steamcloud.SteamUserStatsIpcStore
+import io.stamethyst.backend.steamcloud.SteamUserStatsSyncService
 import io.stamethyst.backend.workshop.SharedSteamCmSessions
 import io.stamethyst.backend.workshop.WorkshopService
 import io.stamethyst.backend.workshop.WorkshopDownloadProcessService
@@ -79,6 +81,8 @@ internal object SteamAccountLogoutCoordinator {
                 cleanup { SteamCloudBaselineStore.clear(appContext) }
                 cleanup { SteamFriendsSyncService.clearSessionMemoryState() }
                 cleanup { SteamFriendsStore.clear(appContext) }
+                cleanup { SteamUserStatsSyncService.clearSessionMemoryState() }
+                cleanup { SteamUserStatsIpcStore.clearIpcFiles(appContext, includeSchemaCache = true) }
                 if (clearDiagnostics) cleanup { SteamCloudDiagnosticsStore.clear(appContext) }
             }
 

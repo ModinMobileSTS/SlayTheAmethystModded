@@ -39,6 +39,16 @@ object SteamPacketCodec {
     const val emsgClientPersonaState: Int = 766
     const val emsgClientFriendsList: Int = 767
     const val emsgClientRequestFriendData: Int = 815
+    const val emsgClientLBSSetScore: Int = 5414
+    const val emsgClientLBSSetScoreResponse: Int = 5415
+    const val emsgClientLBSFindOrCreateLB: Int = 5416
+    const val emsgClientLBSFindOrCreateLBResponse: Int = 5417
+    const val emsgClientLBSGetLBEntries: Int = 5418
+    const val emsgClientLBSGetLBEntriesResponse: Int = 5419
+    const val emsgClientGetNumberOfCurrentPlayersDP: Int = 5592
+    const val emsgClientGetNumberOfCurrentPlayersDPResponse: Int = 5593
+    const val emsgClientUGSGetGlobalStats: Int = 7901
+    const val emsgClientUGSGetGlobalStatsResponse: Int = 7902
     // EMsg 761 is ClientCreateAcctResponse — an unrelated message the CM silently discards.
     // ClientRichPresenceUpload is 7501 (SteamKit emsg.steamd, node-steam-user EMsg.js).
     const val emsgClientRichPresenceUpload: Int = 7501

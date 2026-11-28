@@ -13,6 +13,16 @@ class SteamPacketCodecTest {
         assertEquals(820, SteamPacketCodec.emsgClientStoreUserStats)
         assertEquals(821, SteamPacketCodec.emsgClientStoreUserStatsResponse)
         assertEquals(5466, SteamPacketCodec.emsgClientStoreUserStats2)
+        assertEquals(5414, SteamPacketCodec.emsgClientLBSSetScore)
+        assertEquals(5415, SteamPacketCodec.emsgClientLBSSetScoreResponse)
+        assertEquals(5416, SteamPacketCodec.emsgClientLBSFindOrCreateLB)
+        assertEquals(5417, SteamPacketCodec.emsgClientLBSFindOrCreateLBResponse)
+        assertEquals(5418, SteamPacketCodec.emsgClientLBSGetLBEntries)
+        assertEquals(5419, SteamPacketCodec.emsgClientLBSGetLBEntriesResponse)
+        assertEquals(5592, SteamPacketCodec.emsgClientGetNumberOfCurrentPlayersDP)
+        assertEquals(5593, SteamPacketCodec.emsgClientGetNumberOfCurrentPlayersDPResponse)
+        assertEquals(7901, SteamPacketCodec.emsgClientUGSGetGlobalStats)
+        assertEquals(7902, SteamPacketCodec.emsgClientUGSGetGlobalStatsResponse)
     }
 
     @Test

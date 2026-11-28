@@ -7,6 +7,7 @@ import io.stamethyst.backend.steam.SteamCmLoginFailureNotice
 import io.stamethyst.backend.steamcloud.SteamCloudAcceleratedHttp
 import io.stamethyst.backend.steamcloud.SteamCloudAuthStore
 import io.stamethyst.backend.steamcloud.SteamFriendsSyncService
+import io.stamethyst.backend.steamcloud.SteamUserStatsSyncService
 import java.util.concurrent.TimeUnit
 import top.apricityx.workshop.steam.protocol.SharedSteamCmSession
 import top.apricityx.workshop.steam.protocol.SteamAccountSession
@@ -59,6 +60,7 @@ internal object SharedSteamCmSessions {
         instance?.invalidate()
         instance = null
         SteamFriendsSyncService.clearSessionMemoryState()
+        SteamUserStatsSyncService.clearSessionMemoryState()
     }
 
     private fun createShared(appContext: Context, sessionEpoch: String): SharedSteamCmSession {
@@ -103,6 +105,7 @@ internal object SharedSteamCmSessions {
         )
         shared.addIncomingPacketListener { sessionContext, packet ->
             SteamFriendsSyncService.onCmPacket(appContext, shared, sessionContext, packet)
+            SteamUserStatsSyncService.onCmPacket(sessionContext, packet)
         }
         return shared
     }

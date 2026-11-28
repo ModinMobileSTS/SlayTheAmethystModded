@@ -74,21 +74,11 @@ final class SteamUserStatsNative {
     }
 
     static long findOrCreateLeaderboard(long callback, String leaderboardName, int leaderboardSortMethod, int leaderboardDisplayType) {
-        return findLeaderboard(callback, leaderboardName);
+        return AmethystSteamRuntime.findOrCreateLeaderboard(callback, leaderboardName, leaderboardSortMethod, leaderboardDisplayType);
     }
 
     static long findLeaderboard(long callback, String leaderboardName) {
-        final long leaderboardHandle = AmethystSteamRuntime.getOrCreateLeaderboardHandle(leaderboardName);
-        final SteamUserStatsCallbackAdapter adapter = AmethystSteamRuntime.getCallback(callback, SteamUserStatsCallbackAdapter.class);
-        if (adapter != null) {
-            AmethystSteamRuntime.enqueueCallback(new Runnable() {
-                @Override
-                public void run() {
-                    adapter.onLeaderboardFindResult(leaderboardHandle, true);
-                }
-            });
-        }
-        return AmethystSteamRuntime.nextHandle();
+        return AmethystSteamRuntime.findLeaderboard(callback, leaderboardName);
     }
 
     static String getLeaderboardName(long leaderboard) {
@@ -96,41 +86,31 @@ final class SteamUserStatsNative {
     }
 
     static int getLeaderboardEntryCount(long leaderboard) {
-        return 0;
+        return AmethystSteamRuntime.getLeaderboardEntryCount(leaderboard);
     }
 
     static int getLeaderboardSortMethod(long leaderboard) {
-        return 2; // Descending
+        return AmethystSteamRuntime.getLeaderboardSortMethod(leaderboard);
     }
 
     static int getLeaderboardDisplayType(long leaderboard) {
-        return 1; // Numeric
+        return AmethystSteamRuntime.getLeaderboardDisplayType(leaderboard);
     }
 
     static long downloadLeaderboardEntries(long callback, long leaderboard, int leaderboardDataRequest, int rangeStart, int rangeEnd) {
-        final long entriesHandle = AmethystSteamRuntime.nextHandle();
-        final SteamUserStatsCallbackAdapter adapter = AmethystSteamRuntime.getCallback(callback, SteamUserStatsCallbackAdapter.class);
-        if (adapter != null) {
-            AmethystSteamRuntime.enqueueCallback(new Runnable() {
-                @Override
-                public void run() {
-                    adapter.onLeaderboardScoresDownloaded(leaderboard, entriesHandle, 0);
-                }
-            });
-        }
-        return AmethystSteamRuntime.nextHandle();
+        return AmethystSteamRuntime.downloadLeaderboardEntries(callback, leaderboard, leaderboardDataRequest, rangeStart, rangeEnd);
     }
 
     static long downloadLeaderboardEntriesForUsers(long callback, long leaderboard, long[] users, int count) {
-        return downloadLeaderboardEntries(callback, leaderboard, 0, 0, 0);
+        return AmethystSteamRuntime.downloadLeaderboardEntriesForUsers(callback, leaderboard, users, count);
     }
 
     static boolean getDownloadedLeaderboardEntry(long leaderboardEntries, int index, SteamLeaderboardEntry entry, int[] details, int detailsMax) {
-        return false;
+        return AmethystSteamRuntime.getDownloadedLeaderboardEntry(leaderboardEntries, index, entry, details, detailsMax);
     }
 
     static boolean getDownloadedLeaderboardEntry(long leaderboardEntries, int index, SteamLeaderboardEntry entry) {
-        return false;
+        return AmethystSteamRuntime.getDownloadedLeaderboardEntry(leaderboardEntries, index, entry, null, 0);
     }
 
     static long uploadLeaderboardScore(long callback, long leaderboard, int method, int score, int[] scoreDetails, int scoreDetailsCount) {
@@ -151,51 +131,26 @@ final class SteamUserStatsNative {
     }
 
     static long getNumberOfCurrentPlayers(long callback) {
-        final SteamUserStatsCallbackAdapter adapter = AmethystSteamRuntime.getCallback(callback, SteamUserStatsCallbackAdapter.class);
-        if (adapter != null) {
-            AmethystSteamRuntime.enqueueCallback(new Runnable() {
-                @Override
-                public void run() {
-                    adapter.onNumberOfCurrentPlayersReceived(true, 1);
-                }
-            });
-        }
-        return AmethystSteamRuntime.nextHandle();
+        return AmethystSteamRuntime.getNumberOfCurrentPlayers(callback);
     }
 
     static long requestGlobalStats(long callback, int historyDays) {
-        final long gameId = AmethystSteamRuntime.getAppId();
-        final SteamUserStatsCallbackAdapter adapter = AmethystSteamRuntime.getCallback(callback, SteamUserStatsCallbackAdapter.class);
-        if (adapter != null) {
-            AmethystSteamRuntime.enqueueCallback(new Runnable() {
-                @Override
-                public void run() {
-                    adapter.onGlobalStatsReceived(gameId, AmethystSteamRuntime.STEAM_RESULT_OK);
-                }
-            });
-        }
-        return AmethystSteamRuntime.nextHandle();
+        return AmethystSteamRuntime.requestGlobalStats(callback, historyDays);
     }
 
     static boolean getGlobalStat(String name, long[] value) {
-        if (value != null && value.length > 0) {
-            value[0] = 0L;
-        }
-        return false;
+        return AmethystSteamRuntime.getGlobalStatLong(name, value);
     }
 
     static boolean getGlobalStat(String name, double[] value) {
-        if (value != null && value.length > 0) {
-            value[0] = 0.0;
-        }
-        return false;
+        return AmethystSteamRuntime.getGlobalStatDouble(name, value);
     }
 
     static int getGlobalStatHistory(String name, long[] data, int count) {
-        return 0;
+        return AmethystSteamRuntime.getGlobalStatHistoryLong(name, data, count);
     }
 
     static int getGlobalStatHistory(String name, double[] data, int count) {
-        return 0;
+        return AmethystSteamRuntime.getGlobalStatHistoryDouble(name, data, count);
     }
 }
