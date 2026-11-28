@@ -1,18 +1,30 @@
 package io.stamethyst.ui.main
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.chrisbanes.haze.rememberHazeState
 import io.stamethyst.R
 import io.stamethyst.backend.mods.WorkshopLegacyMigration
 import io.stamethyst.backend.mods.WorkshopMigrationQueue
+import io.stamethyst.ui.LauncherBannerHost
+import io.stamethyst.ui.LauncherBannerPage
+import io.stamethyst.ui.LauncherBannerState
+import io.stamethyst.ui.LocalLauncherBannerState
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -34,7 +46,22 @@ class LegacyModMigrationInstrumentedTest {
         compose.setContent {
             MaterialTheme {
                 var dialog by remember { mutableStateOf(false) }
-                LegacyModMigrationAction(enabled = true) { dialog = true }
+                ModsActionsMenu(
+                    canEditFolders = true,
+                    dragLocked = false,
+                    showEnabledModsOnly = false,
+                    showUpdateAvailableModsOnly = false,
+                    feedbackUnreadCount = 0,
+                    checkingUpdates = false,
+                    onToggleDragLocked = {},
+                    onShowEnabledModsOnlyChange = {},
+                    onShowUpdateAvailableModsOnlyChange = {},
+                    onAddFolderClick = {},
+                    onCheckWorkshopUpdates = {},
+                    onOpenFeedbackUpdates = {},
+                    migrationEnabled = true,
+                    onMigrateLegacyMods = { dialog = true },
+                )
                 if (dialog) LegacyModMigrationDialog(
                     onDismiss = { dialog = false },
                     queueOverride = queue,
@@ -42,14 +69,18 @@ class LegacyModMigrationInstrumentedTest {
                 )
             }
         }
-        val icon = compose.onNodeWithContentDescription(context.getString(R.string.main_mod_migration_title))
+        val menu = compose.onNodeWithContentDescription(context.getString(R.string.main_mod_actions_menu))
+        val migrateItem = compose.onNodeWithText(context.getString(R.string.main_mod_migration_title))
         val description = compose.onNodeWithText(context.getString(R.string.main_mod_migration_description, 5))
-        icon.performClick()
+        migrateItem.assertDoesNotExist()
+        menu.performClick()
+        migrateItem.performClick()
         description.assertExists()
         compose.onNodeWithContentDescription(context.getString(R.string.common_action_close)).performClick()
         description.assertDoesNotExist()
         compose.runOnIdle { assertEquals(0, submitted) }
-        icon.performClick()
+        menu.performClick()
+        migrateItem.performClick()
         compose.onNodeWithText(context.getString(R.string.main_mod_migration_confirm)).performClick()
         description.assertExists()
         compose.runOnIdle { assertEquals(1, submitted) }
@@ -102,6 +133,67 @@ class LegacyModMigrationInstrumentedTest {
         compose.onNodeWithText(context.getString(R.string.main_mod_migration_empty)).assertDoesNotExist()
         release.complete(Unit)
         scope.cancel()
+    }
+
+    @Test fun bannerMenuTracksMinimalMigrationPreconditionsWithoutModChanges() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val state = mutableStateOf(
+            MainScreenViewModel.UiState(
+                initializing = true,
+                busy = true,
+                controlsEnabled = false,
+            ),
+        )
+        compose.setContent {
+            MaterialTheme {
+                val banner = remember { LauncherBannerState() }
+                val haze = rememberHazeState()
+                val pager = rememberPagerState { 1 }
+                CompositionLocalProvider(LocalLauncherBannerState provides banner) {
+                    Box(Modifier.fillMaxSize()) {
+                        LauncherBannerPage("mods") {
+                            LauncherModsScreenContent(
+                                uiState = state.value,
+                                actions = MainScreenActions(isHostAvailable = true),
+                            )
+                        }
+                        LauncherBannerHost(
+                            state = banner,
+                            hazeState = haze,
+                            activeKey = "mods",
+                            dockKeys = listOf("mods"),
+                            pagerState = pager,
+                        )
+                    }
+                }
+            }
+        }
+        val menu = compose.onNodeWithContentDescription(context.getString(R.string.main_mod_actions_menu))
+        val migrateItem = compose.onNodeWithText(context.getString(R.string.main_mod_migration_title))
+        menu.performClick()
+        migrateItem.assertIsEnabled()
+
+        compose.runOnIdle { state.value = state.value.copy(gameProcessRunning = true) }
+        migrateItem.assertIsNotEnabled()
+
+        compose.runOnIdle { state.value = state.value.copy(gameProcessRunning = false) }
+        migrateItem.assertIsEnabled()
+
+        compose.runOnIdle { state.value = state.value.copy(launchInFlight = true) }
+        migrateItem.assertIsNotEnabled()
+
+        compose.runOnIdle { state.value = state.value.copy(launchInFlight = false) }
+        migrateItem.assertIsEnabled()
+
+        compose.runOnIdle {
+            state.value = state.value.copy(
+                storageIssue = MainScreenViewModel.StorageIssueUi("Title", "Message", "Recovery"),
+            )
+        }
+        migrateItem.assertIsNotEnabled()
+
+        compose.runOnIdle { state.value = state.value.copy(storageIssue = null) }
+        migrateItem.assertIsEnabled()
     }
 
     private fun entry(id: ULong) = WorkshopLegacyMigration.Entry(

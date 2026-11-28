@@ -685,11 +685,6 @@ private fun ModsHeaderPinnedContent(
             enabled = folderControlsEnabled && hostAvailable,
         )
         if (batchActions == null) {
-            LegacyModMigrationAction(
-                enabled = migrationEnabled,
-                activeCount = activeMigrationCount,
-                onClick = onMigrateLegacyMods,
-            )
             ModsActionsMenu(
                 canEditFolders = folderControlsEnabled && hostAvailable,
                 dragLocked = dragLocked,
@@ -697,6 +692,9 @@ private fun ModsHeaderPinnedContent(
                 showUpdateAvailableModsOnly = showUpdateAvailableModsOnly,
                 feedbackUnreadCount = feedbackUnreadCount,
                 checkingUpdates = workshopUpdateCheckState.checking,
+                migrationEnabled = migrationEnabled,
+                activeMigrationCount = activeMigrationCount,
+                onMigrateLegacyMods = onMigrateLegacyMods,
                 onToggleDragLocked = onToggleDragLocked,
                 onShowEnabledModsOnlyChange = onShowEnabledModsOnlyChange,
                 onShowUpdateAvailableModsOnlyChange = onShowUpdateAvailableModsOnlyChange,
@@ -4995,6 +4993,9 @@ private fun LauncherMainScreenContent(
     var handledEasyTierClipboardText by remember { mutableStateOf<String?>(null) }
     val clipboardContext = LocalContext.current
     val currentUiState = rememberUpdatedState(uiState)
+    val currentActions = rememberUpdatedState(actions)
+    val currentFeedbackUnreadCount = rememberUpdatedState(feedbackUnreadCount)
+    val currentWorkshopUpdateCheckState = rememberUpdatedState(workshopUpdateCheckState)
     var easyTierRoomLoadBaselineAtOpen by remember { mutableStateOf<Long?>(null) }
     val steamCloudBottomSheetVisible =
         showSteamCloudBottomSheetHost && showSteamCloudBottomSheet
@@ -5259,13 +5260,15 @@ private fun LauncherMainScreenContent(
                         val activeMigrationCount = remember(migrationTasks) {
                             migrationTasks.values.count(WorkshopMigrationQueue.Task::active)
                         }
-                        val canMigrateLegacyMods = actions.isHostAvailable && uiState.controlsEnabled &&
-                            !uiState.busy && !uiState.initializing && !uiState.gameProcessRunning &&
-                            !uiState.launchInFlight && uiState.storageIssue == null
-                        val legacyModMigrationDialogAllowed = actions.isHostAvailable &&
-                            !uiState.gameProcessRunning && !uiState.launchInFlight && uiState.storageIssue == null
-                        LaunchedEffect(legacyModMigrationDialogAllowed) {
-                            if (!legacyModMigrationDialogAllowed) {
+                        val currentActiveMigrationCount = rememberUpdatedState(activeMigrationCount)
+                        val legacyModMigrationEnabled = isLegacyModMigrationEnabled(
+                            hostAvailable = actions.isHostAvailable,
+                            gameProcessRunning = uiState.gameProcessRunning,
+                            launchInFlight = uiState.launchInFlight,
+                            hasStorageIssue = uiState.storageIssue != null,
+                        )
+                        LaunchedEffect(legacyModMigrationEnabled) {
+                            if (!legacyModMigrationEnabled) {
                                 showLegacyModMigrationDialog = false
                             }
                         }
@@ -5361,21 +5364,34 @@ private fun LauncherMainScreenContent(
                                 shape = RoundedCornerShape(bottomStart = 24.dp, bottomEnd = 24.dp),
                                 contentPadding = PaddingValues(0.dp),
                                 pinnedContent = {
+                                    // This slot is rendered in the banner host's composition.
+                                    // Observe the latest state here as well, so scan/process state
+                                    // updates refresh pinned actions and menu items immediately.
+                                    val headerUiState = currentUiState.value
+                                    val headerActions = currentActions.value
+                                    val headerFeedbackUnreadCount = currentFeedbackUnreadCount.value
+                                    val headerWorkshopUpdateCheckState = currentWorkshopUpdateCheckState.value
+                                    val headerActiveMigrationCount = currentActiveMigrationCount.value
+                                    val headerLegacyModMigrationEnabled = isLegacyModMigrationEnabled(
+                                        hostAvailable = headerActions.isHostAvailable,
+                                        gameProcessRunning = headerUiState.gameProcessRunning,
+                                        launchInFlight = headerUiState.launchInFlight,
+                                        hasStorageIssue = headerUiState.storageIssue != null,
+                                    )
                                     ModsHeaderPinnedContent(
                                         batchActions = batchEditBarState,
-                                        localMods = uiState.optionalMods,
-                                        folderControlsEnabled = uiState.controlsEnabled,
-                                        dragLocked = uiState.dragLocked,
+                                        localMods = headerUiState.optionalMods,
+                                        folderControlsEnabled = headerUiState.controlsEnabled,
+                                        dragLocked = headerUiState.dragLocked,
                                         showEnabledModsOnly = showEnabledModsOnly,
                                         showUpdateAvailableModsOnly = showUpdateAvailableModsOnly,
-                                        hostAvailable = actions.isHostAvailable,
-                                        feedbackUnreadCount = feedbackUnreadCount,
-                                        workshopUpdateCheckState = workshopUpdateCheckState,
-                                        migrationEnabled = canMigrateLegacyMods ||
-                                            (activeMigrationCount > 0 && legacyModMigrationDialogAllowed),
-                                        activeMigrationCount = activeMigrationCount,
+                                        hostAvailable = headerActions.isHostAvailable,
+                                        feedbackUnreadCount = headerFeedbackUnreadCount,
+                                        workshopUpdateCheckState = headerWorkshopUpdateCheckState,
+                                        migrationEnabled = headerLegacyModMigrationEnabled,
+                                        activeMigrationCount = headerActiveMigrationCount,
                                         onMigrateLegacyMods = { showLegacyModMigrationDialog = true },
-                                        onToggleDragLocked = actions.onToggleDragLocked,
+                                        onToggleDragLocked = headerActions.onToggleDragLocked,
                                         onShowEnabledModsOnlyChange = { showEnabledModsOnly = it },
                                         onShowUpdateAvailableModsOnlyChange = {
                                             showUpdateAvailableModsOnly = it
@@ -5392,31 +5408,33 @@ private fun LauncherMainScreenContent(
                                     // Observe the latest state there as well, so completing a scan
                                     // unlocks profiles without requiring a mod toggle to refresh it.
                                     val headerUiState = currentUiState.value
+                                    val headerActions = currentActions.value
+                                    val headerBatchSelectionMode = batchEditBarState != null
                                     ModsHeaderExpandedContent(
-                                        folderControlsEnabled = headerUiState.controlsEnabled && !batchSelectionMode,
+                                        folderControlsEnabled = headerUiState.controlsEnabled && !headerBatchSelectionMode,
                                         dragLocked = headerUiState.dragLocked,
-                                        hostAvailable = actions.isHostAvailable,
+                                        hostAvailable = headerActions.isHostAvailable,
                                         enabledCount = headerUiState.optionalMods.count { it.enabled },
                                         totalCount = headerUiState.optionalMods.size,
                                         folderCount = headerUiState.modFolders.size,
-                                        importEnabled = !batchSelectionMode && !headerUiState.busy && headerUiState.storageIssue == null,
+                                        importEnabled = !headerBatchSelectionMode && !headerUiState.busy && headerUiState.storageIssue == null,
                                         profiles = headerUiState.modLaunchProfiles,
                                         activeProfileId = headerUiState.activeModLaunchProfileId,
                                         profileAutoSave = headerUiState.modLaunchProfileAutoSave,
                                         profileDirty = headerUiState.modLaunchProfileDirty,
-                                        profileEnabled = !headerUiState.initializing && !batchSelectionMode && actions.isHostAvailable && headerUiState.controlsEnabled && headerUiState.storageIssue == null,
-                                        profileMenuEnabled = !batchSelectionMode && actions.isHostAvailable &&
+                                        profileEnabled = !headerUiState.initializing && !headerBatchSelectionMode && headerActions.isHostAvailable && headerUiState.controlsEnabled && headerUiState.storageIssue == null,
+                                        profileMenuEnabled = !headerBatchSelectionMode && headerActions.isHostAvailable &&
                                             headerUiState.storageIssue == null &&
                                             ((!headerUiState.initializing && headerUiState.controlsEnabled) ||
                                                 (headerUiState.initializing && headerUiState.modLaunchProfiles.isNotEmpty())),
-                                        onImportMods = actions.onImportMods,
-                                        onSelectProfile = actions.onSelectModLaunchProfile,
-                                        onAddProfile = actions.onAddModLaunchProfile,
-                                        onRenameProfile = actions.onRenameModLaunchProfile,
-                                        onDeleteProfile = actions.onDeleteModLaunchProfile,
-                                        onSetProfileAutoSave = actions.onSetModLaunchProfileAutoSave,
-                                        onSaveProfileSelection = actions.onSaveModLaunchProfileSelection,
-                                        onRestoreProfileSelection = actions.onRestoreModLaunchProfileSelection,
+                                        onImportMods = headerActions.onImportMods,
+                                        onSelectProfile = headerActions.onSelectModLaunchProfile,
+                                        onAddProfile = headerActions.onAddModLaunchProfile,
+                                        onRenameProfile = headerActions.onRenameModLaunchProfile,
+                                        onDeleteProfile = headerActions.onDeleteModLaunchProfile,
+                                        onSetProfileAutoSave = headerActions.onSetModLaunchProfileAutoSave,
+                                        onSaveProfileSelection = headerActions.onSaveModLaunchProfileSelection,
+                                        onRestoreProfileSelection = headerActions.onRestoreModLaunchProfileSelection,
                                     )
                                 },
                             )
@@ -5437,6 +5455,9 @@ private fun LauncherMainScreenContent(
                                     showUpdateAvailableModsOnly = showUpdateAvailableModsOnly,
                                     feedbackUnreadCount = feedbackUnreadCount,
                                     checkingUpdates = workshopUpdateCheckState.checking,
+                                    migrationEnabled = legacyModMigrationEnabled,
+                                    activeMigrationCount = activeMigrationCount,
+                                    onMigrateLegacyMods = { showLegacyModMigrationDialog = true },
                                     onToggleDragLocked = actions.onToggleDragLocked,
                                     onShowEnabledModsOnlyChange = { showEnabledModsOnly = it },
                                     onShowUpdateAvailableModsOnlyChange = { showUpdateAvailableModsOnly = it },
@@ -6502,6 +6523,8 @@ private fun formatLauncherByteSize(bytes: Long): String {
 internal fun NotificationBadge(
     count: Int,
     badgeShape: Shape,
+    containerColor: Color = MaterialTheme.colorScheme.error,
+    contentColor: Color = MaterialTheme.colorScheme.onError,
     content: @Composable () -> Unit
 ) {
     if (count <= 0) {
@@ -6515,14 +6538,14 @@ internal fun NotificationBadge(
                 .align(Alignment.TopEnd)
                 .offset(x = 6.dp, y = (-4).dp)
                 .background(
-                    color = MaterialTheme.colorScheme.error,
+                    color = containerColor,
                     shape = badgeShape
                 )
                 .padding(horizontal = 5.dp, vertical = 1.dp)
         ) {
             Text(
                 text = if (count > 99) "99+" else count.toString(),
-                color = MaterialTheme.colorScheme.onError,
+                color = contentColor,
                 style = MaterialTheme.typography.labelSmall
             )
         }

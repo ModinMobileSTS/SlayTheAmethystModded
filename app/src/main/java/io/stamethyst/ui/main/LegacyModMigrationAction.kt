@@ -1,9 +1,6 @@
 package io.stamethyst.ui.main
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,9 +36,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -58,66 +52,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-@Composable
-internal fun LegacyModMigrationAction(
-    enabled: Boolean,
-    activeCount: Int = 0,
-    onClick: () -> Unit,
-) {
-    val pulse = remember { Animatable(0f) }
-    LaunchedEffect(enabled) {
-        if (enabled) {
-            // A finite cue respects the animation scale without drawing every frame indefinitely.
-            repeat(2) {
-                pulse.animateTo(1f, tween(310))
-                pulse.animateTo(0f, tween(420))
-            }
-        } else {
-            pulse.snapTo(0f)
-        }
-    }
-    val colors = remember {
-        Brush.linearGradient(listOf(Color(0xFF6327D7), Color(0xFFC02693), Color(0xFFFF9B49)))
-    }
-    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp)) {
-        Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-            Box(
-                modifier = Modifier.size(36.dp)
-                    .graphicsLayer {
-                        alpha = if (enabled) 1f else 0.4f
-                        scaleX = 1f + pulse.value * 0.12f
-                        scaleY = scaleX
-                    }
-                    .background(colors, RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_mod_storage_migrate),
-                    contentDescription = stringResource(R.string.main_mod_migration_title),
-                    tint = Color.White,
-                    modifier = Modifier.size(21.dp),
-                )
-            }
-            if (activeCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(999.dp))
-                        .padding(horizontal = 4.dp, vertical = 1.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = if (activeCount > 99) "99+" else activeCount.toString(),
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-    }
-}
+internal fun isLegacyModMigrationEnabled(
+    hostAvailable: Boolean,
+    gameProcessRunning: Boolean,
+    launchInFlight: Boolean,
+    hasStorageIssue: Boolean,
+): Boolean = hostAvailable && !gameProcessRunning && !launchInFlight && !hasStorageIssue
 
 @Composable
 internal fun LegacyModMigrationDialog(

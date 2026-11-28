@@ -1,6 +1,8 @@
 package io.stamethyst.ui.main
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
@@ -17,10 +19,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import io.stamethyst.R
 import io.stamethyst.model.ModItemUi
@@ -41,12 +45,26 @@ internal fun ModsActionsMenu(
     onOpenFeedbackUpdates: () -> Unit,
     onOpenCommunityPatches: () -> Unit = {},
     onSortModsClick: () -> Unit = {},
+    migrationEnabled: Boolean = canEditFolders,
+    activeMigrationCount: Int = 0,
+    onMigrateLegacyMods: () -> Unit = {},
     selectedMods: List<ModItemUi> = emptyList(),
     batchActions: BatchEditBarState? = null,
 ) {
     var expanded by remember { mutableStateOf(false) }
     var filtersExpanded by remember { mutableStateOf(false) }
     val hasActiveFilter = showEnabledModsOnly || showUpdateAvailableModsOnly
+    val outerBadgeCount = if (feedbackUnreadCount > 0) feedbackUnreadCount else activeMigrationCount
+    val outerBadgeContainerColor = if (feedbackUnreadCount > 0) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val outerBadgeContentColor = if (feedbackUnreadCount > 0) {
+        MaterialTheme.colorScheme.onError
+    } else {
+        MaterialTheme.colorScheme.onPrimary
+    }
     val dismiss = {
         expanded = false
         filtersExpanded = false
@@ -60,13 +78,15 @@ internal fun ModsActionsMenu(
             modifier = Modifier.size(48.dp),
         ) {
             NotificationBadge(
-                count = feedbackUnreadCount,
+                count = outerBadgeCount,
                 badgeShape = RoundedCornerShape(999.dp),
+                containerColor = outerBadgeContainerColor,
+                contentColor = outerBadgeContentColor,
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_more_vert),
                     contentDescription = stringResource(R.string.main_mod_actions_menu),
-                    tint = if (hasActiveFilter) MaterialTheme.colorScheme.primary
+                    tint = if (hasActiveFilter || activeMigrationCount > 0) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
@@ -138,6 +158,17 @@ internal fun ModsActionsMenu(
                     enabled = canEditFolders,
                     onClick = { dismiss(); onToggleDragLocked() },
                     leadingIcon = { Icon(painterResource(if (dragLocked) R.drawable.ic_lock else R.drawable.ic_lock_open), contentDescription = null) },
+                )
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.main_mod_migration_title)) },
+                    enabled = migrationEnabled,
+                    onClick = { dismiss(); onMigrateLegacyMods() },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_mod_storage_migrate), contentDescription = null) },
+                    trailingIcon = if (activeMigrationCount > 0) {
+                        { MigrationCountBadge(activeMigrationCount) }
+                    } else {
+                        null
+                    },
                 )
                 if (selectedMods.isNotEmpty() && batchActions != null) {
                     HorizontalDivider()
@@ -215,4 +246,22 @@ internal fun ModDeleteMenuItem(enabled: Boolean, onClick: () -> Unit) {
         leadingIcon = { Icon(painterResource(R.drawable.ic_delete), contentDescription = null,
             tint = MaterialTheme.colorScheme.error) },
     )
+}
+
+@Composable
+private fun MigrationCountBadge(count: Int) {
+    Box(
+        modifier = Modifier
+            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(999.dp))
+            .padding(horizontal = 6.dp, vertical = 1.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = if (count > 99) "99+" else count.toString(),
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onPrimary,
+            maxLines = 1,
+        )
+    }
 }

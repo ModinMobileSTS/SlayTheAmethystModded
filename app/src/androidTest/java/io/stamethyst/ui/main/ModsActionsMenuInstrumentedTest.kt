@@ -49,6 +49,7 @@ class ModsActionsMenuInstrumentedTest {
         compose.onNodeWithText(context.getString(R.string.main_action_add_folder)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.community_patches_view_all)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.main_mod_check_updates)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.main_mod_migration_title)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.main_mod_filter_enabled)).assertDoesNotExist()
         compose.onNodeWithText(context.getString(R.string.main_mod_filter_menu)).performClick()
         compose.onNodeWithText(context.getString(R.string.main_mod_filter_enabled)).performClick()
@@ -86,6 +87,7 @@ class ModsActionsMenuInstrumentedTest {
         compose.onNodeWithText(context.getString(R.string.community_patches_view_all)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.main_action_unlock_drag)).assertIsNotEnabled()
         compose.onNodeWithText(context.getString(R.string.main_action_add_folder)).assertIsNotEnabled()
+        compose.onNodeWithText(context.getString(R.string.main_mod_migration_title)).assertIsNotEnabled()
         compose.onNodeWithText(context.getString(R.string.main_feedback_updates_content_description)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.main_mod_filter_menu)).performClick()
         compose.onNodeWithText(context.getString(R.string.main_mod_filter_enabled)).assertIsDisplayed()
@@ -109,6 +111,7 @@ class ModsActionsMenuInstrumentedTest {
                     onCheckWorkshopUpdates = { actions.add("updates") },
                     onOpenFeedbackUpdates = { actions.add("feedback") },
                     onOpenCommunityPatches = { actions.add("community") },
+                    onMigrateLegacyMods = { actions.add("migrate") },
                 )
             }
         }
@@ -118,11 +121,41 @@ class ModsActionsMenuInstrumentedTest {
             R.string.main_mod_check_updates,
             R.string.main_feedback_updates_content_description,
             R.string.community_patches_view_all,
+            R.string.main_mod_migration_title,
         ).forEach { label ->
             compose.onNodeWithContentDescription(context.getString(R.string.main_mod_actions_menu)).performClick()
             compose.onNodeWithText(context.getString(label)).performClick()
             compose.onNodeWithText(context.getString(R.string.main_mod_filter_menu)).assertDoesNotExist()
         }
-        compose.runOnIdle { assertEquals(listOf("lock", "folder", "updates", "feedback", "community"), actions) }
+        compose.runOnIdle { assertEquals(listOf("lock", "folder", "updates", "feedback", "community", "migrate"), actions) }
+    }
+
+    @Test fun activeMigrationCountShowsBadgeAndKeepsEntryAccessible() {
+        var opened = 0
+        compose.setContent {
+            MaterialTheme {
+                ModsActionsMenu(
+                    canEditFolders = false,
+                    dragLocked = true,
+                    showEnabledModsOnly = false,
+                    showUpdateAvailableModsOnly = false,
+                    feedbackUnreadCount = 0,
+                    checkingUpdates = false,
+                    migrationEnabled = true,
+                    activeMigrationCount = 2,
+                    onMigrateLegacyMods = { opened++ },
+                    onToggleDragLocked = {},
+                    onShowEnabledModsOnlyChange = {},
+                    onShowUpdateAvailableModsOnlyChange = {},
+                    onAddFolderClick = {},
+                    onCheckWorkshopUpdates = {},
+                    onOpenFeedbackUpdates = {},
+                )
+            }
+        }
+        compose.onNodeWithText("2").assertIsDisplayed()
+        compose.onNodeWithContentDescription(context.getString(R.string.main_mod_actions_menu)).performClick()
+        compose.onNodeWithText(context.getString(R.string.main_mod_migration_title)).performClick()
+        compose.runOnIdle { assertEquals(1, opened) }
     }
 }
