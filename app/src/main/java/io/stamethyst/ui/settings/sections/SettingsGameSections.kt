@@ -63,7 +63,7 @@ internal data class PerformanceSettingsActions(
     val onRamSaverEnabledChanged: (Boolean) -> Unit,
     val onMtsPatchCacheEnabledChanged: (Boolean) -> Unit,
     val onOpenMtsCacheOptimizations: () -> Unit = {},
-    val onGamePerformanceOverlayChanged: (Boolean) -> Unit = {},
+    val onOpenPerformanceOverlay: () -> Unit = {},
 )
 
 
@@ -282,15 +282,14 @@ internal fun SettingsPerformanceSection(
             )
         )
     }
-    if (settingTitleResId == null || settingTitleResId == R.string.settings_performance_overlay_enabled) SettingsSwitchItem(
-        SettingsSwitchSpec(
-            checked = uiState.showGamePerformanceOverlay,
+    if (settingTitleResId == null || settingTitleResId == R.string.settings_performance_overlay_enabled) {
+        SettingsActionListItem(
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_performance_overlay_enabled),
-            description = stringResource(R.string.settings_performance_overlay_desc),
-            onCheckedChange = actions.onGamePerformanceOverlayChanged,
+            supportingText = stringResource(R.string.performance_overlay_entry_desc),
+            onClick = actions.onOpenPerformanceOverlay,
         )
-    )
+    }
 }
 
 @Composable

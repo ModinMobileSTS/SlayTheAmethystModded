@@ -24,22 +24,15 @@
         android:layout_height="match_parent"
         android:background="@color/game_startup_background" />
 
-    <TextView
+    <io.stamethyst.performance.PerformanceOverlayView
         android:id="@+id/gamePerformanceOverlay"
-        android:layout_width="match_parent"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:background="#CC0B0F14"
-        android:clickable="true"
+        android:layout_gravity="bottom|left"
+        android:clickable="false"
         android:elevation="12dp"
         android:focusable="false"
         android:importantForAccessibility="no"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="5dp"
-        android:singleLine="true"
-        android:textColor="#FFFFFFFF"
-        android:textSize="10sp"
-        android:typeface="monospace"
         android:visibility="gone" />
 
 </FrameLayout>

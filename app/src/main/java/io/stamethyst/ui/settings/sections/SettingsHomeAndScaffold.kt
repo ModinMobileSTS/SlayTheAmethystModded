@@ -580,7 +580,7 @@ internal fun LauncherSettingsPerformanceScreenContent(
     onRamSaverEnabledChanged: (Boolean) -> Unit = {},
     onMtsPatchCacheEnabledChanged: (Boolean) -> Unit = {},
     onOpenMtsCacheOptimizations: () -> Unit = {},
-    onGamePerformanceOverlayChanged: (Boolean) -> Unit = {},
+    onOpenPerformanceOverlay: () -> Unit = {},
 ) {
     SettingsRouteScaffold(
         modifier = modifier,
@@ -599,7 +599,7 @@ internal fun LauncherSettingsPerformanceScreenContent(
                         onRamSaverEnabledChanged = onRamSaverEnabledChanged,
                         onMtsPatchCacheEnabledChanged = onMtsPatchCacheEnabledChanged,
                         onOpenMtsCacheOptimizations = onOpenMtsCacheOptimizations,
-                        onGamePerformanceOverlayChanged = onGamePerformanceOverlayChanged,
+                        onOpenPerformanceOverlay = onOpenPerformanceOverlay,
                     ),
                 )
             }

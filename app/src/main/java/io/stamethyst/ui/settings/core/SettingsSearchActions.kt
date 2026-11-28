@@ -99,7 +99,7 @@ internal fun settingsSearchActions(
         onRamSaverEnabledChanged = { viewModel.onRamSaverEnabledChanged(activity, it) },
         onMtsPatchCacheEnabledChanged = { viewModel.onMtsPatchCacheEnabledChanged(activity, it) },
         onOpenMtsCacheOptimizations = { onOpenSettingsRoute(Route.SettingsMtsCacheOptimizations) },
-        onGamePerformanceOverlayChanged = { viewModel.onGamePerformanceOverlayChanged(activity, it) },
+        onOpenPerformanceOverlay = { onOpenSettingsRoute(Route.SettingsPerformanceOverlay) },
     ),
     market = MarketSettingsActions(
         onWorkshopMaxConcurrentDownloadsChanged = { viewModel.onWorkshopMaxConcurrentDownloadsChanged(activity, it) },

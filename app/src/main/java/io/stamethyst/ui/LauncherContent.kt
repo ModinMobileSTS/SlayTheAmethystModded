@@ -144,6 +144,7 @@ import io.stamethyst.ui.settings.core.LauncherSettingsFeedbackScreen
 import io.stamethyst.ui.settings.core.LauncherSettingsGameScreen
 import io.stamethyst.ui.settings.core.LauncherSettingsPerformanceScreen
 import io.stamethyst.ui.settings.core.LauncherSettingsMtsCacheOptimizationsScreen
+import io.stamethyst.ui.settings.core.LauncherSettingsPerformanceOverlayScreen
 import io.stamethyst.ui.settings.core.LauncherSettingsLauncherScreen
 import io.stamethyst.ui.settings.core.LauncherSettingsMarketCloudScreen
 import io.stamethyst.ui.settings.core.LauncherSettingsScreen
@@ -901,6 +902,13 @@ fun LauncherContent(
 
                         entry<Route.SettingsMtsCacheOptimizations> {
                             LauncherSettingsMtsCacheOptimizationsScreen(
+                                viewModel = settingsViewModel,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+
+                        entry<Route.SettingsPerformanceOverlay> {
+                            LauncherSettingsPerformanceOverlayScreen(
                                 viewModel = settingsViewModel,
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -1835,6 +1843,7 @@ private fun Route?.launcherDockRoute(): Route? {
          Route.SettingsGame,
          Route.SettingsPerformance,
          Route.SettingsMtsCacheOptimizations,
+         Route.SettingsPerformanceOverlay,
           Route.SettingsMarketCloud,
            Route.SettingsLlm,
            Route.SettingsLlmTutorial,

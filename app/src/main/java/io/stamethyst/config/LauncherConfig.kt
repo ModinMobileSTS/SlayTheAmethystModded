@@ -119,6 +119,11 @@ object LauncherConfig {
     private const val PREF_KEY_SWAPPY_FRAME_PACING_ENABLED = "swappy_frame_pacing_enabled"
     private const val PREF_KEY_FRAME_PACING_MODE = "frame_pacing_mode"
     private const val PREF_KEY_SHOW_GAME_PERFORMANCE_OVERLAY = "show_game_performance_overlay"
+    private const val PREF_KEY_PERFORMANCE_OVERLAY_METRICS = "performance_overlay_metrics"
+    private const val PREF_KEY_PERFORMANCE_OVERLAY_POSITION = "performance_overlay_position"
+    private const val PREF_KEY_PERFORMANCE_OVERLAY_SIZE = "performance_overlay_size"
+    private const val PREF_KEY_PERFORMANCE_OVERLAY_OPACITY = "performance_overlay_opacity"
+    private const val PREF_KEY_PERFORMANCE_OVERLAY_SATURATION = "performance_overlay_saturation"
     private const val PREF_KEY_SUSTAINED_PERFORMANCE_MODE_ENABLED =
         "sustained_performance_mode_enabled"
     private const val PREF_KEY_KEEP_SCREEN_ON_TIMEOUT_MINUTES = "keep_screen_on_timeout_minutes"
@@ -1601,6 +1606,32 @@ object LauncherConfig {
     fun setGamePerformanceOverlayEnabled(context: Context, enabled: Boolean) {
         prefs(context).edit {
             putBoolean(PREF_KEY_SHOW_GAME_PERFORMANCE_OVERLAY, enabled)
+        }
+    }
+
+    fun readPerformanceOverlaySettings(context: Context): PerformanceOverlaySettings {
+        val preferences = prefs(context)
+        val keys = preferences.getStringSet(PREF_KEY_PERFORMANCE_OVERLAY_METRICS, null)
+        return PerformanceOverlaySettings(
+            metrics = if (keys == null) PerformanceOverlayPreset.FPS.metrics else
+                PerformanceMetric.entries.filter { it.key in keys }.toSet(),
+            position = PerformanceOverlayPosition.entries.firstOrNull {
+                it.key == preferences.getString(PREF_KEY_PERFORMANCE_OVERLAY_POSITION, null)
+            } ?: PerformanceOverlayPosition.BOTTOM_LEFT,
+            textSizeSp = preferences.getInt(PREF_KEY_PERFORMANCE_OVERLAY_SIZE, 14),
+            backgroundOpacity = preferences.getInt(PREF_KEY_PERFORMANCE_OVERLAY_OPACITY, 68),
+            saturation = preferences.getInt(PREF_KEY_PERFORMANCE_OVERLAY_SATURATION, 100),
+        ).normalized()
+    }
+
+    fun savePerformanceOverlaySettings(context: Context, settings: PerformanceOverlaySettings) {
+        val value = settings.normalized()
+        prefs(context).edit {
+            putStringSet(PREF_KEY_PERFORMANCE_OVERLAY_METRICS, value.metrics.map { it.key }.toSet())
+            putString(PREF_KEY_PERFORMANCE_OVERLAY_POSITION, value.position.key)
+            putInt(PREF_KEY_PERFORMANCE_OVERLAY_SIZE, value.textSizeSp)
+            putInt(PREF_KEY_PERFORMANCE_OVERLAY_OPACITY, value.backgroundOpacity)
+            putInt(PREF_KEY_PERFORMANCE_OVERLAY_SATURATION, value.saturation)
         }
     }
 

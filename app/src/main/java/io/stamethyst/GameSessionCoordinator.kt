@@ -6,10 +6,10 @@ import android.os.FileObserver
 import android.os.Looper
 import android.os.SystemClock
 import android.view.KeyEvent
-import android.widget.TextView
 import android.widget.Toast
 import androidx.lifecycle.ViewModelProvider
 import io.stamethyst.backend.audio.ForegroundAudioPolicy
+import io.stamethyst.performance.PerformanceOverlayView
 import io.stamethyst.backend.audio.ForegroundAudioHealthMonitor
 import io.stamethyst.backend.diag.MemoryDiagnosticsLogger
 import io.stamethyst.backend.diag.WebViewDiagnosticsLogStore
@@ -35,6 +35,8 @@ import io.stamethyst.backend.steamcloud.AchievementSyncLogStore
 import io.stamethyst.backend.steamcloud.SteamCloudAuthStore
 import io.stamethyst.backend.steamcloud.SteamFriendsSyncService
 import io.stamethyst.backend.steamcloud.SteamGamePresenceService
+import io.stamethyst.backend.steamcloud.SteamUserStatsIpcStore
+import io.stamethyst.backend.steamcloud.SteamUserStatsSyncService
 import io.stamethyst.backend.steamcloud.shouldAutoSyncRuntimeAchievementRequest
 import io.stamethyst.config.BackBehavior
 import io.stamethyst.config.BootOverlayStyle
@@ -120,6 +122,7 @@ internal class GameSessionCoordinator(
     private var lastAchievementRequestKey = ""
     private var lastInvalidAchievementPayload = ""
     private var lastSteamAvatarRequestPayload = ""
+    private var lastSteamUserStatsRequestPayload = ""
     private var rescueToastShown = false
     @Volatile
     private var destroyed = false
@@ -135,6 +138,7 @@ internal class GameSessionCoordinator(
             RuntimePaths.achievementRequestFile(activity).name,
             RuntimePaths.harnessExitRequestFile(activity).name,
             RuntimePaths.steamFriendAvatarRequestFile(activity).name,
+            RuntimePaths.steamUserStatsRequestFile(activity).name,
         )
     }
     private var requestFileObserver: FileObserver? = null
@@ -195,6 +199,7 @@ internal class GameSessionCoordinator(
             pollHarnessExitRequest(changedFiles)
             pollAchievementRequest(changedFiles)
             pollSteamAvatarRequest(changedFiles)
+            pollSteamUserStatsRequest(changedFiles)
             if (!destroyed && requestPollingStarted) {
                 mainHandler.postDelayed(
                     this,
@@ -295,7 +300,7 @@ internal class GameSessionCoordinator(
 
     private var performanceOverlayController: GamePerformanceOverlayController? = null
 
-    fun initSessionUi(overlayView: TextView) {
+    fun initSessionUi(overlayView: PerformanceOverlayView) {
         bootOverlayController.init()
         activity.findViewById<android.widget.FrameLayout>(R.id.gameHost).let { host ->
             inGameEasyTierOverlayController.attachToHost(host)
@@ -604,6 +609,8 @@ internal class GameSessionCoordinator(
 
         clearStaleAchievementRequestBeforeLaunch()
         runCatching { RuntimePaths.steamFriendAvatarRequestFile(activity).delete() }
+        SteamUserStatsIpcStore.clearIpcFiles(activity.applicationContext, includeSchemaCache = false)
+        SteamUserStatsSyncService.clearSessionMemoryState()
         syncRuntimeForegroundState(true)
         ExpectedGameExitNotice.clearExpectedGameExit(activity)
         jvmLaunchStartedWallTimeMs = System.currentTimeMillis()
@@ -1197,6 +1204,7 @@ internal class GameSessionCoordinator(
             lastAchievementRequestKey = ""
             lastInvalidAchievementPayload = ""
             lastSteamAvatarRequestPayload = ""
+            lastSteamUserStatsRequestPayload = ""
             AchievementSyncLogStore.append(activity, "polling_started")
             requestFileReader.clear()
             pendingRequestFileNames.clear()
@@ -1449,6 +1457,19 @@ internal class GameSessionCoordinator(
         if (payload.isEmpty() || payload == lastSteamAvatarRequestPayload) return
         lastSteamAvatarRequestPayload = payload
         SteamFriendsSyncService.fulfillAvatarRequestsAsync(activity.applicationContext, payload)
+    }
+
+    private fun pollSteamUserStatsRequest(changedFiles: Set<String>) {
+        if (!jvmLaunchController.runtimeLifecycleReady || backExitRequested) return
+        val requestFile = RuntimePaths.steamUserStatsRequestFile(activity)
+        val payload = try {
+            readChangedRuntimeRequest(requestFile, changedFiles)
+        } catch (_: Throwable) {
+            ""
+        }
+        if (payload.isEmpty() || payload == lastSteamUserStatsRequestPayload) return
+        lastSteamUserStatsRequestPayload = payload
+        SteamUserStatsSyncService.fulfillRequestsAsync(activity.applicationContext, payload)
     }
 
     private fun trySchedulePostBootSurfaceSoftRefresh(triggerReason: String) {

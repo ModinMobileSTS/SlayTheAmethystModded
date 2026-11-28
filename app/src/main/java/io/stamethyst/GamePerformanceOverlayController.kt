@@ -2,19 +2,21 @@ package io.stamethyst
 
 import android.app.ActivityManager
 import android.content.Context
-import android.graphics.Typeface
-import android.os.Debug
-import android.os.Process
 import android.os.SystemClock
-import android.view.MotionEvent
+import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
-import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
 import io.stamethyst.backend.launch.JvmRuntimeMemorySnapshot
 import io.stamethyst.config.RuntimePaths
+import io.stamethyst.config.LauncherConfig
+import io.stamethyst.config.PerformanceMetric
+import io.stamethyst.config.PerformanceOverlayPosition
+import io.stamethyst.performance.PerformanceDeviceMetrics
+import io.stamethyst.performance.PerformanceFpsHistory
+import io.stamethyst.performance.PerformanceOverlaySnapshot
+import io.stamethyst.performance.PerformanceOverlayView
+import io.stamethyst.performance.performanceBackgroundMetrics
 import org.lwjgl.glfw.CallbackBridge
 import java.io.RandomAccessFile
 import java.io.File
@@ -24,7 +26,7 @@ import java.util.Locale
 
 internal class GamePerformanceOverlayController(
     private val activity: AppCompatActivity,
-    private val overlayView: TextView,
+    private val overlayView: PerformanceOverlayView,
     private val rendererSummary: String,
     private val readJvmRuntimeMemorySnapshot: () -> JvmRuntimeMemorySnapshot?,
     private val readJvmLaunchStartedElapsedMs: () -> Long,
@@ -33,103 +35,27 @@ internal class GamePerformanceOverlayController(
 ) {
     companion object {
         private const val REFRESH_INTERVAL_MS = 1000L
-        private const val PSS_REFRESH_INTERVAL_MS = 10_000L
+        private const val GPU_REFRESH_INTERVAL_MS = 10_000L
         private const val GC_WINDOW_DURATION_MS = 60_000L
         private const val GC_LOG_SCAN_MAX_BYTES = 8 * 1024
         private const val GC_LOG_HISTORY_SCAN_MAX_BYTES = 64 * 1024
         private const val GPU_SUMMARY_SCAN_MAX_BYTES = 64 * 1024
         private const val BYTES_PER_MB = 1024.0 * 1024.0
-        private const val BYTES_PER_KB = 1024L
         private val SUMMARY_NUMBER_REGEX_CACHE = HashMap<String, Regex>()
     }
 
-    private data class PssMemorySnapshot(
-        val totalPssBytes: Long,
-        val dalvikPssBytes: Long,
-        val nativePssBytes: Long,
-        val otherPssBytes: Long,
-        val nativeHeapSummaryBytes: Long?,
-        val graphicsSummaryBytes: Long?,
-        val glMtrackPssBytes: Long?,
-        val unknownPssBytes: Long?
-    )
-
     private data class GpuResourceSummary(
         val estimatedBytes: Long?,
-        val guardianReclaimedBytes: Long?
     )
-
-    private object MemoryInfoDetailReader {
-        private const val FALLBACK_OTHER_UNKNOWN_DEV = 5
-        private const val FALLBACK_OTHER_GL = 15
-        private const val FALLBACK_OTHER_UNKNOWN_MAP = 17
-
-        private val memoryInfoClass = Debug.MemoryInfo::class.java
-        private val getOtherPssMethod = runCatching {
-            memoryInfoClass.getMethod("getOtherPss", Int::class.javaPrimitiveType!!).apply {
-                isAccessible = true
-            }
-        }.getOrNull()
-
-        private val otherGlIndex = resolveIndex("OTHER_GL", FALLBACK_OTHER_GL)
-        private val otherUnknownDevIndex =
-            resolveIndex("OTHER_UNKNOWN_DEV", FALLBACK_OTHER_UNKNOWN_DEV)
-        private val otherUnknownMapIndex =
-            resolveIndex("OTHER_UNKNOWN_MAP", FALLBACK_OTHER_UNKNOWN_MAP)
-
-        fun readGlMtrackPssBytes(info: Debug.MemoryInfo): Long? {
-            return readOtherPssBytes(info, otherGlIndex)
-        }
-
-        fun readUnknownPssBytes(info: Debug.MemoryInfo): Long? {
-            return sumBytes(
-                readOtherPssBytes(info, otherUnknownDevIndex),
-                readOtherPssBytes(info, otherUnknownMapIndex)
-            )
-        }
-
-        private fun resolveIndex(fieldName: String, fallbackValue: Int): Int {
-            return runCatching {
-                memoryInfoClass.getField(fieldName).getInt(null)
-            }.recoverCatching {
-                memoryInfoClass.getDeclaredField(fieldName).apply {
-                    isAccessible = true
-                }.getInt(null)
-            }.getOrElse {
-                fallbackValue
-            }
-        }
-
-        private fun readOtherPssBytes(info: Debug.MemoryInfo, index: Int): Long? {
-            val method = getOtherPssMethod ?: return null
-            return runCatching {
-                val valueKb = (method.invoke(info, index) as? Number)
-                    ?.toLong()
-                    ?.coerceAtLeast(0L)
-                    ?: return null
-                valueKb * BYTES_PER_KB
-            }.getOrNull()
-        }
-
-        private fun sumBytes(first: Long?, second: Long?): Long? {
-            if (first == null && second == null) {
-                return null
-            }
-            return (first ?: 0L) + (second ?: 0L)
-        }
-    }
 
     private val activityManager =
         activity.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-    private val processId = Process.myPid()
     private val procStatusFile = File("/proc/self/status")
     private val latestLogFile = RuntimePaths.latestLog(activity)
     private val jvmGcLogFile = RuntimePaths.jvmGcLog(activity)
 
     private var running = false
     private var visible = false
-    private var lastSampleElapsedMs = 0L
-    private var lastSwapCount = 0
     private var jvmGcLogOffset = 0L
     private var jvmGcLogRemainder = ""
 
@@ -137,24 +63,22 @@ internal class GamePerformanceOverlayController(
     private var latestRssBytes: Long? = null
 
     @Volatile
-    private var latestPssSnapshot: PssMemorySnapshot? = null
-
-    @Volatile
-    private var latestPssSampleElapsedMs = 0L
+    private var latestGpuSampleElapsedMs = 0L
 
     @Volatile
     private var latestGcEventsPerMinute = 0
 
     @Volatile
-    private var latestGcWarmupAgeSeconds: Int? = null
-
-    @Volatile
     private var latestGpuEstimatedBytes: Long? = null
 
     @Volatile
-    private var latestGpuGuardianReclaimedBytes: Long? = null
+    private var latestGcAvailable = false
 
-    private var labelsExpanded = false
+    private var overlayEnabled = false
+    private var overlaySettings = LauncherConfig.readPerformanceOverlaySettings(activity)
+    private val fpsHistory = PerformanceFpsHistory()
+    @Volatile private var latestDeviceSnapshot = PerformanceOverlaySnapshot()
+    @Volatile private var latestHudSnapshot = PerformanceOverlaySnapshot()
 
     @Volatile
     private var memorySamplerRunning = false
@@ -177,34 +101,12 @@ internal class GamePerformanceOverlayController(
 
     fun init() {
         overlayView.visibility = View.GONE
-        overlayView.text = ""
-        overlayView.typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        overlayView.includeFontPadding = false
-        overlayView.setHorizontallyScrolling(true)
-        overlayView.setOnTouchListener { _, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    labelsExpanded = true
-                    renderSnapshot()
-                    true
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    labelsExpanded = false
-                    renderSnapshot()
-                    true
-                }
-                else -> true
-            }
-        }
-        ViewCompat.setOnApplyWindowInsetsListener(overlayView) { view, insets ->
-            applyInsets(view, insets)
-            insets
-        }
-        ViewCompat.requestApplyInsets(overlayView)
+        applySettings()
     }
 
     fun onResume() {
         running = true
+        applySettings()
         if (visible) {
             primeSamplingState()
             startMemorySampler()
@@ -220,6 +122,9 @@ internal class GamePerformanceOverlayController(
     }
 
     fun onDestroy() {
+        running = false
+        visible = false
+        overlayView.visibility = View.GONE
         stopUpdates()
         stopMemorySampler()
     }
@@ -229,30 +134,40 @@ internal class GamePerformanceOverlayController(
             return
         }
         this.visible = visible
-        // deep diag 模式时 view 始终隐藏（由 mod 侧浮层替代）
-        overlayView.visibility = if (visible && !performanceDeepDiagnostics) View.VISIBLE else View.GONE
+        overlayView.visibility = if (visible && overlayEnabled) View.VISIBLE else View.GONE
         if (!visible) {
             stopUpdates()
             stopMemorySampler()
             return
         }
-        primeSamplingState()
-        startMemorySampler()
-        renderSnapshot()
         if (running) {
+            primeSamplingState()
+            startMemorySampler()
+            renderSnapshot()
             scheduleNextUpdate()
         }
     }
 
     private fun primeSamplingState() {
-        val nowMs = SystemClock.elapsedRealtime()
-        lastSampleElapsedMs = SystemClock.elapsedRealtime()
-        lastSwapCount = readSwapCount()
-        jvmGcLogRemainder = ""
-        gcEventTimestampsMs.clear()
-        latestGcEventsPerMinute = 0
-        latestGcWarmupAgeSeconds = null
-        primeGcHistory(nowMs)
+        fpsHistory.reset()
+    }
+
+    private fun applySettings() {
+        overlayEnabled = LauncherConfig.isGamePerformanceOverlayEnabled(activity)
+        overlaySettings = LauncherConfig.readPerformanceOverlaySettings(activity)
+        val params = overlayView.layoutParams as? FrameLayout.LayoutParams
+        if (params != null) {
+            params.gravity = when (overlaySettings.position) {
+                PerformanceOverlayPosition.TOP_LEFT -> Gravity.TOP or Gravity.LEFT
+                PerformanceOverlayPosition.TOP_RIGHT -> Gravity.TOP or Gravity.RIGHT
+                PerformanceOverlayPosition.BOTTOM_LEFT -> Gravity.BOTTOM or Gravity.LEFT
+                PerformanceOverlayPosition.BOTTOM_RIGHT -> Gravity.BOTTOM or Gravity.RIGHT
+            }
+            params.setMargins(0, 0, 0, 0)
+            overlayView.layoutParams = params
+        }
+        overlayView.configure(overlaySettings, latestHudSnapshot)
+        overlayView.visibility = if (visible && overlayEnabled) View.VISIBLE else View.GONE
     }
 
     private fun scheduleNextUpdate() {
@@ -267,69 +182,58 @@ internal class GamePerformanceOverlayController(
     }
 
     private fun renderSnapshot() {
-        val nowMs = SystemClock.elapsedRealtime()
-        val swapCount = readSwapCount()
-        val elapsedMs = (nowMs - lastSampleElapsedMs).coerceAtLeast(1L)
-        val renderedFrames = if (swapCount >= lastSwapCount) {
-            swapCount - lastSwapCount
-        } else {
-            swapCount
-        }
-        val fps = renderedFrames.toFloat() * 1000f / elapsedMs.toFloat()
-        lastSampleElapsedMs = nowMs
-        lastSwapCount = swapCount
-
-        val totalMemoryBytes = latestRssBytes ?: latestPssSnapshot?.totalPssBytes
-        val gcEventsPerMinute = latestGcEventsPerMinute
-        val gcWarmupAgeSeconds = latestGcWarmupAgeSeconds
-        val jvmRuntimeMemorySnapshot = readJvmRuntimeMemorySnapshot()
-        val jvmText = formatJvmMemory(jvmRuntimeMemorySnapshot)
-        val gpuEstimatedText = latestGpuEstimatedBytes?.let(::formatMb) ?: "--"
-        val totalText = totalMemoryBytes?.let(::formatMb) ?: "--"
-        val gcText = buildString {
-            append(gcEventsPerMinute)
-            append("/min")
-            gcWarmupAgeSeconds?.let { append("*") }
-        }
-
-        // deep diag 模式时启动器浮层隐藏，由 mod 侧 FrameHud 渲染统一浮层
-        if (!performanceDeepDiagnostics) {
-            overlayView.text = buildString(240) {
-                appendMetric("▣", "渲染", rendererSummary)
-                appendMetric("◷", "FPS", String.format(Locale.US, "%.1f", fps))
-                appendMetric("J", "JVM", jvmText)
-                appendMetric("G", "GPU估算", gpuEstimatedText)
-                appendMetric("Σ", "总计", totalText)
-                appendMetric("↺", "GC", gcText)
-            }
-        } else {
-            overlayView.text = ""
-        }
-        // 每次刷新都写快照，mod 侧 FrameHud 低频读取
-        writeSnapshotFile(fps, jvmText, gpuEstimatedText, totalText, gcText)
+        val fps = fpsHistory.sample(SystemClock.elapsedRealtime(), readSwapCount())
+        val heap = if (PerformanceMetric.JVM in overlaySettings.metrics || performanceDeepDiagnostics)
+            readJvmRuntimeMemorySnapshot() else null
+        latestHudSnapshot = latestDeviceSnapshot.copy(
+            fps = fps.fps, minFps = fps.minFps, maxFps = fps.maxFps, fpsHistory = fps.fpsHistory,
+            heapUsedBytes = heap?.heapUsedBytes, heapMaxBytes = heap?.heapMaxBytes,
+            rssBytes = latestRssBytes, gpuEstimatedBytes = latestGpuEstimatedBytes,
+            gcPerMinute = latestGcEventsPerMinute.takeIf { latestGcAvailable },
+            renderer = rendererSummary,
+        )
+        if (overlayEnabled) overlayView.configure(overlaySettings, latestHudSnapshot)
     }
 
     private fun startMemorySampler() {
-        if (memorySamplerRunning) {
-            return
-        }
+        val metrics = performanceBackgroundMetrics(overlaySettings.metrics, overlayEnabled, performanceDeepDiagnostics)
+        if (memorySamplerRunning || metrics.isEmpty()) return
         memorySamplerRunning = true
-        if (latestPssSampleElapsedMs == 0L) {
-            latestPssSampleElapsedMs = SystemClock.elapsedRealtime() - PSS_REFRESH_INTERVAL_MS
+        if (latestGpuSampleElapsedMs == 0L) {
+            latestGpuSampleElapsedMs = SystemClock.elapsedRealtime() - GPU_REFRESH_INTERVAL_MS
         }
         val samplerThread = Thread({
-            while (memorySamplerRunning && !Thread.currentThread().isInterrupted) {
-                val nowMs = SystemClock.elapsedRealtime()
-                latestRssBytes = readRssBytes()
-                if (nowMs - latestPssSampleElapsedMs >= PSS_REFRESH_INTERVAL_MS) {
-                    latestPssSnapshot = readPssSnapshot()
-                    readLatestGpuResourceSummary()?.let { summary ->
-                        latestGpuEstimatedBytes = summary.estimatedBytes
-                        latestGpuGuardianReclaimedBytes = summary.guardianReclaimedBytes
-                    }
-                    latestPssSampleElapsedMs = nowMs
+            val deviceMetrics = PerformanceDeviceMetrics(activityManager)
+            if (PerformanceMetric.GC in metrics) synchronized(gcEventTimestampsMs) {
+                if (memorySamplerThread === Thread.currentThread()) {
+                    jvmGcLogRemainder = ""
+                    gcEventTimestampsMs.clear()
+                    latestGcEventsPerMinute = 0
+                    runCatching { primeGcHistory(SystemClock.elapsedRealtime()) }
                 }
-                updateGcFrequency(nowMs)
+            }
+            while (memorySamplerRunning && !Thread.currentThread().isInterrupted) {
+                if (memorySamplerThread !== Thread.currentThread()) break
+                val nowMs = SystemClock.elapsedRealtime()
+                val deviceSnapshot = runCatching { deviceMetrics.sample(metrics) }.getOrDefault(PerformanceOverlaySnapshot())
+                if (memorySamplerThread !== Thread.currentThread() || Thread.currentThread().isInterrupted) break
+                latestDeviceSnapshot = deviceSnapshot
+                if (PerformanceMetric.MEMORY in metrics) latestRssBytes = readRssBytes()
+                if (PerformanceMetric.GPU_MEMORY in metrics && nowMs - latestGpuSampleElapsedMs >= GPU_REFRESH_INTERVAL_MS) {
+                    latestGpuEstimatedBytes = readLatestGpuResourceSummary()?.estimatedBytes
+                    latestGpuSampleElapsedMs = nowMs
+                }
+                if (PerformanceMetric.GC in metrics) synchronized(gcEventTimestampsMs) {
+                    if (memorySamplerThread === Thread.currentThread()) {
+                        latestGcAvailable = runCatching {
+                            if (!jvmGcLogFile.isFile) false else { updateGcFrequency(nowMs); true }
+                        }.getOrDefault(false)
+                    }
+                }
+                val snapshot = latestHudSnapshot
+                writeSnapshotFile(snapshot.fps, formatJvmMemory(readJvmRuntimeMemorySnapshot()),
+                    latestGpuEstimatedBytes?.let(::formatMb) ?: "--", latestRssBytes?.let(::formatMb) ?: "--",
+                    "${snapshot.gcPerMinute ?: "--"}/min")
                 try {
                     Thread.sleep(REFRESH_INTERVAL_MS)
                 } catch (_: InterruptedException) {
@@ -349,11 +253,11 @@ internal class GamePerformanceOverlayController(
         samplerThread?.interrupt()
     }
 
-    private fun readSwapCount(): Int {
+    private fun readSwapCount(): Int? {
         return try {
-            CallbackBridge.nativeGetGlSwapCount().coerceAtLeast(0)
+            CallbackBridge.nativeGetGlSwapCount().takeIf { it >= 0 }
         } catch (_: Throwable) {
-            0
+            null
         }
     }
 
@@ -362,11 +266,6 @@ internal class GamePerformanceOverlayController(
         pruneGcEvents(nowMs)
         val windowMs = resolveGcObservedWindowMs(nowMs)
         latestGcEventsPerMinute = calculateGcEventsPerMinute(windowMs)
-        latestGcWarmupAgeSeconds = if (windowMs < GC_WINDOW_DURATION_MS) {
-            (windowMs / 1000L).toInt()
-        } else {
-            null
-        }
     }
 
     private fun scanJvmGcLog(nowMs: Long) {
@@ -436,11 +335,6 @@ internal class GamePerformanceOverlayController(
         pruneGcEvents(nowMs)
         val windowMs = resolveGcObservedWindowMs(nowMs)
         latestGcEventsPerMinute = calculateGcEventsPerMinute(windowMs)
-        latestGcWarmupAgeSeconds = if (windowMs < GC_WINDOW_DURATION_MS) {
-            (windowMs / 1000L).toInt()
-        } else {
-            null
-        }
     }
 
     private fun consumeGcLogChunk(
@@ -567,32 +461,6 @@ internal class GamePerformanceOverlayController(
         }
     }
 
-    private fun readPssSnapshot(): PssMemorySnapshot? {
-        val manager = activityManager ?: return null
-        return try {
-            val info = manager.getProcessMemoryInfo(intArrayOf(processId))
-                ?.firstOrNull()
-                ?: return null
-            val nativeHeapSummaryBytes = readMemoryStatBytes(info, "summary.native-heap")
-            val graphicsSummaryBytes = readMemoryStatBytes(info, "summary.graphics")
-            val glMtrackPssBytes = MemoryInfoDetailReader.readGlMtrackPssBytes(info)
-            val unknownPssBytes = MemoryInfoDetailReader.readUnknownPssBytes(info)
-                ?: readMemoryStatBytes(info, "summary.private-other")
-            PssMemorySnapshot(
-                totalPssBytes = info.totalPss.toLong().coerceAtLeast(0L) * BYTES_PER_KB,
-                dalvikPssBytes = info.dalvikPss.toLong().coerceAtLeast(0L) * BYTES_PER_KB,
-                nativePssBytes = info.nativePss.toLong().coerceAtLeast(0L) * BYTES_PER_KB,
-                otherPssBytes = info.otherPss.toLong().coerceAtLeast(0L) * BYTES_PER_KB,
-                nativeHeapSummaryBytes = nativeHeapSummaryBytes,
-                graphicsSummaryBytes = graphicsSummaryBytes,
-                glMtrackPssBytes = glMtrackPssBytes,
-                unknownPssBytes = unknownPssBytes
-            )
-        } catch (_: Throwable) {
-            null
-        }
-    }
-
     private fun readLatestGpuResourceSummary(): GpuResourceSummary? {
         if (!latestLogFile.isFile) {
             return null
@@ -616,12 +484,8 @@ internal class GamePerformanceOverlayController(
                 val textureBytes = parseSummaryLong(latestSummary, "textureBytes") ?: 0L
                 val frameBufferBytes = parseSummaryLong(latestSummary, "frameBufferBytes") ?: 0L
                 val estimatedBytes = textureBytes + frameBufferBytes
-                val guardianTextureBytes = parseSummaryLong(latestSummary, "guardianTextureBytes") ?: 0L
-                val guardianFboBytes = parseSummaryLong(latestSummary, "guardianFboBytes") ?: 0L
-                val guardianReclaimedBytes = guardianTextureBytes + guardianFboBytes
                 GpuResourceSummary(
                     estimatedBytes = estimatedBytes.takeIf { it > 0L },
-                    guardianReclaimedBytes = guardianReclaimedBytes.takeIf { it > 0L }
                 )
             }
         } catch (_: Throwable) {
@@ -636,14 +500,6 @@ internal class GamePerformanceOverlayController(
         return regex.find(line)?.groupValues?.getOrNull(1)?.toLongOrNull()
     }
 
-    private fun readMemoryStatBytes(info: Debug.MemoryInfo, key: String): Long? {
-        return info.getMemoryStat(key)
-            ?.trim()
-            ?.toLongOrNull()
-            ?.coerceAtLeast(0L)
-            ?.times(BYTES_PER_KB)
-    }
-
     private fun formatMb(bytes: Long): String {
         val valueMb = (bytes.coerceAtLeast(0L) / BYTES_PER_MB).toInt()
         return String.format(Locale.US, "%dMB", valueMb)
@@ -656,42 +512,22 @@ internal class GamePerformanceOverlayController(
         return formatMb(snapshot.heapUsedBytes) + "/" + formatMb(snapshot.heapMaxBytes)
     }
 
-    private fun StringBuilder.appendMetric(icon: String, label: String, value: String) {
-        if (isNotEmpty()) {
-            append("   ")
-        }
-        append(if (labelsExpanded) label else icon)
-        append(' ')
-        append(value)
-    }
-
     /**
-     * 写启动器侧性能快照，供 amethyst-frame-probe mod 的 FrameHud 读取。
-     * 格式：key=value;key=value…\n，与 jvm_heap_snapshot.txt 保持一致。
-     * 仅在浮层可见时写入，避免浮层关闭后文件残留误导 mod 侧读取。
+     * Keep the existing diagnostic archive snapshot format, off the UI thread.
+     * The old mod HUD is disabled; this file no longer selects a second drawing path.
      */
     private fun writeSnapshotFile(
-        fps: Float,
+        fps: Float?,
         jvmText: String,
         gpuEstimatedText: String,
         totalMemText: String,
         gcText: String
     ) {
         try {
-            val line = "renderer=${rendererSummary};fps=${String.format(Locale.US, "%.1f", fps)};jvm=${jvmText};gpu=${gpuEstimatedText};mem=${totalMemText};gc=${gcText}\n"
+            val fpsText = fps?.let { String.format(Locale.US, "%.1f", it) } ?: "--"
+            val line = "renderer=${rendererSummary};fps=${fpsText};jvm=${jvmText};gpu=${gpuEstimatedText};mem=${totalMemText};gc=${gcText}\n"
             snapshotFile.writeText(line, Charsets.UTF_8)
         } catch (_: Throwable) {}
     }
 
-    private fun applyInsets(view: View, insets: WindowInsetsCompat) {
-        val layoutParams = view.layoutParams as? FrameLayout.LayoutParams ?: return
-        val bars = insets.getInsets(
-            WindowInsetsCompat.Type.navigationBars()
-        )
-        layoutParams.leftMargin = 0
-        layoutParams.rightMargin = 0
-        layoutParams.topMargin = 0
-        layoutParams.bottomMargin = bars.bottom
-        view.layoutParams = layoutParams
-    }
 }

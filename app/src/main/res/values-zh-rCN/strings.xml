@@ -2546,7 +2546,7 @@
     <string name="settings_frame_pacing_mode_built_in_desc">使用内置帧同步策略，并按照所选目标帧率限制帧数。</string>
     <string name="settings_frame_pacing_mode_swappy_desc">使用 Google Swappy 进行显示同步，不支持的设备可能出现卡顿。</string>
     <string name="settings_frame_pacing_mode_off_desc">关闭帧同步，不再受所选目标帧率限制。</string>
-    <string name="settings_performance_overlay_enabled">性能叠层</string>
+    <string name="settings_performance_overlay_enabled">性能浮层</string>
     <string name="settings_performance_overlay_disabled">性能叠层：关闭</string>
     <string name="settings_performance_overlay_desc">控制是否在游戏中显示实时 FPS / 内存叠层。</string>
     <string name="settings_touchscreen_enabled">触屏输入</string>

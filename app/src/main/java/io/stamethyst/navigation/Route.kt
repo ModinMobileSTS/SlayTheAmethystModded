@@ -42,6 +42,8 @@ sealed interface Route : NavKey {
     @Serializable
     data object SettingsPerformance : Route
     @Serializable
+    data object SettingsPerformanceOverlay : Route
+    @Serializable
     data object SettingsMtsCacheOptimizations : Route
     @Serializable
     data object SettingsMarketCloud : Route

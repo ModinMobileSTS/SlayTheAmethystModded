@@ -474,6 +474,7 @@ class SettingsScreenViewModel : ViewModel() {
         val keepScreenOnTimeoutMinutes: Int =
             LauncherPreferences.DEFAULT_KEEP_SCREEN_ON_TIMEOUT_MINUTES,
         val showGamePerformanceOverlay: Boolean = LauncherPreferences.DEFAULT_SHOW_GAME_PERFORMANCE_OVERLAY,
+        val performanceOverlaySettings: io.stamethyst.config.PerformanceOverlaySettings = io.stamethyst.config.PerformanceOverlaySettings(),
         val sustainedPerformanceModeEnabled: Boolean =
             LauncherPreferences.DEFAULT_SUSTAINED_PERFORMANCE_MODE_ENABLED,
         val systemGameModeDisplayName: String = "",
@@ -4196,6 +4197,13 @@ class SettingsScreenViewModel : ViewModel() {
         refreshConfiguration(host)
     }
 
+    fun onPerformanceOverlaySettingsChanged(host: Activity, settings: io.stamethyst.config.PerformanceOverlaySettings) {
+        if (uiState.busy) return
+        val normalized = settings.normalized()
+        io.stamethyst.config.LauncherConfig.savePerformanceOverlaySettings(host, normalized)
+        uiState = uiState.copy(performanceOverlaySettings = normalized)
+    }
+
     fun onSustainedPerformanceModeChanged(host: Activity, enabled: Boolean) {
         if (uiState.busy) {
             return
@@ -4820,6 +4828,7 @@ class SettingsScreenViewModel : ViewModel() {
             mtsCacheStartupOptimizations = input.mtsCacheStartupOptimizations,
             keepScreenOnTimeoutMinutes = input.keepScreenOnTimeoutMinutes,
             showGamePerformanceOverlay = diagnostics.showGamePerformanceOverlay,
+            performanceOverlaySettings = diagnostics.performanceOverlaySettings,
             sustainedPerformanceModeEnabled = diagnostics.sustainedPerformanceModeEnabled,
             lwjglDebugEnabled = diagnostics.lwjglDebugEnabled,
             preloadAllJreLibrariesEnabled = diagnostics.preloadAllJreLibrariesEnabled,

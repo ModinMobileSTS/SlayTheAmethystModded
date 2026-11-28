@@ -171,6 +171,7 @@ object StsLaunchSpec {
         val compilationTraceFlag = File(stsRoot, "jvm_compilation_trace.flag")
         val is64BitRuntime = is64BitRuntime(javaHome)
         val showPerformanceOverlay = LauncherConfig.isGamePerformanceOverlayEnabled(context)
+        val overlayMetrics = if (showPerformanceOverlay) LauncherConfig.readPerformanceOverlaySettings(context).metrics else emptySet()
         val requestedPerformanceDeepDiagnostics = performanceDeepDiagnosticsOverride
             ?: LauncherConfig.isGamePerformanceDeepDiagnosticsEnabled(context)
         val performanceDeepDiagnostics = requestedPerformanceDeepDiagnostics
@@ -231,11 +232,13 @@ object StsLaunchSpec {
         }
         args.add("-XX:ErrorFile=/dev/null")
         args.addAll(resourceTimingArgs(performanceDeepDiagnostics, RuntimePaths.resourceTimingsDir(context)))
-        if (performanceDeepDiagnostics) {
-            args.add("-XX:+UnlockDiagnosticVMOptions")
+        if (performanceDeepDiagnostics || io.stamethyst.config.PerformanceMetric.GC in overlayMetrics) {
             args.add("-verbose:gc")
             args.add("-Xloggc:${RuntimePaths.jvmGcLog(context).absolutePath}")
-            // Single switch activates FrameRingBuffer + amethyst-frame-probe HUD.
+        }
+        if (performanceDeepDiagnostics) {
+            args.add("-XX:+UnlockDiagnosticVMOptions")
+            // Single switch activates FrameRingBuffer + amethyst-frame-probe incident collection.
             // Budget defaults to 1000ms/foregroundFPS; override with frame_ring.budget_ms.
             args.add("-Damethyst.gdx.frame_ring=true")
             val budgetMs = (1000f / effectiveTargetFps.coerceAtLeast(1f)).roundToInt()
@@ -738,9 +741,10 @@ object StsLaunchSpec {
             "-Damethyst.gdx.gpu_resource_diag=" +
                 if (LauncherConfig.isGpuResourceDiagEnabled(context)) "true" else "false"
         )
-        if (performanceDeepDiagnostics) {
+        // The Android window owns the HUD, including deep diagnostics; avoid a second game-content HUD.
+        args.add("-Damethyst.gdx.frame_hud=false")
+        if (performanceDeepDiagnostics || io.stamethyst.config.PerformanceMetric.GPU_MEMORY in overlayMetrics) {
             args.add("-Damethyst.gdx.gpu_resource_summary=true")
-            args.add("-Damethyst.gdx.frame_hud=$showPerformanceOverlay")
         }
         if (ramSaverEnabled) {
             args.addAll(ramSaverOptimizationArgs(LauncherConfig.readRamSaverOptimizations(context)))

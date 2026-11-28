@@ -140,6 +140,7 @@ internal object SettingsRepository {
 
     data class DiagnosticsSnapshot(
         val showGamePerformanceOverlay: Boolean,
+        val performanceOverlaySettings: io.stamethyst.config.PerformanceOverlaySettings = io.stamethyst.config.PerformanceOverlaySettings(),
         val sustainedPerformanceModeEnabled: Boolean,
         val lwjglDebugEnabled: Boolean,
         val preloadAllJreLibrariesEnabled: Boolean,
@@ -312,6 +313,7 @@ internal object SettingsRepository {
             ),
             diagnostics = DiagnosticsSnapshot(
                 showGamePerformanceOverlay = LauncherPreferences.isGamePerformanceOverlayEnabled(context),
+                performanceOverlaySettings = LauncherConfig.readPerformanceOverlaySettings(context),
                 sustainedPerformanceModeEnabled =
                     LauncherPreferences.isSustainedPerformanceModeEnabled(context),
                 lwjglDebugEnabled = LauncherPreferences.isLwjglDebugEnabled(context),
@@ -520,6 +522,7 @@ internal object SettingsRepository {
             context,
             LauncherPreferences.DEFAULT_SHOW_GAME_PERFORMANCE_OVERLAY
         )
+        LauncherConfig.savePerformanceOverlaySettings(context, io.stamethyst.config.PerformanceOverlaySettings())
         LauncherPreferences.setSustainedPerformanceModeEnabled(
             context,
             LauncherPreferences.DEFAULT_SUSTAINED_PERFORMANCE_MODE_ENABLED
