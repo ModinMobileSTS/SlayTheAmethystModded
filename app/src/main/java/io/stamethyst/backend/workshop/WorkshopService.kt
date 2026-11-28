@@ -792,6 +792,28 @@ internal class WorkshopService(
     }
 
     /** Loads the lightweight data needed by list cards without community-page requests. */
+    suspend fun getUpdatedAtMillisBatch(
+        appId: UInt,
+        publishedFileIds: List<ULong>,
+    ): Map<ULong, Long> = withContext(Dispatchers.IO) {
+        val requestedIds = normalizePublishedFileIds(publishedFileIds)
+        if (requestedIds.isEmpty()) {
+            return@withContext emptyMap()
+        }
+        loadPublishedFileDetails(appId, requestedIds)
+            .mapNotNull { detail ->
+                if (detail.result != null && detail.result != 1) {
+                    return@mapNotNull null
+                }
+                val publishedFileId = detail.publishedFileId.toULongOrNull()
+                    ?: return@mapNotNull null
+                val timeUpdated = detail.timeUpdated?.takeIf { it > 0L }
+                    ?: return@mapNotNull null
+                publishedFileId to (timeUpdated * 1000L)
+            }
+            .toMap()
+    }
+
     suspend fun getSummaries(
         appId: UInt,
         publishedFileIds: List<ULong>,
@@ -2170,7 +2192,7 @@ internal class WorkshopService(
         private const val COMMUNITY_DETAIL_ATTEMPTS = 2
         private const val COMMUNITY_DETAIL_RETRY_DELAY_MS = 350L
         private const val COMMUNITY_DETAIL_CACHE_TTL_MS = 5 * 60_000L
-        private const val PUBLISHED_FILE_DETAILS_BATCH_SIZE = 100
+        internal const val PUBLISHED_FILE_DETAILS_BATCH_SIZE = 100
         private const val PUBLISHED_FILE_SUMMARY_PROGRESS_BATCH_SIZE = 20
         private const val COMMUNITY_DETAIL_CACHE_MAX_ENTRIES = 64
         private const val MAX_SUBSCRIPTION_STATUS_CHECK_PAGES = 50
@@ -2333,6 +2355,7 @@ private data class PublishedFileDetailsResponse(
 @Serializable
 private data class PublishedFileDetailsDto(
     @SerialName("publishedfileid") val publishedFileId: String = "",
+    val result: Int? = null,
     val creator: String? = null,
     val title: String = "",
     @SerialName("file_url") val fileUrl: String? = null,

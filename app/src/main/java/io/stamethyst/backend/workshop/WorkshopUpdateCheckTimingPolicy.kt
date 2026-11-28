@@ -4,7 +4,11 @@ internal fun isWorkshopUpdateCheckDue(
     lastCheckedAtMs: Long,
     nowMs: Long,
     checkIntervalMs: Long,
+    startupDeferredUntilMs: Long = 0L,
 ): Boolean {
+    if (startupDeferredUntilMs > 0L && nowMs < startupDeferredUntilMs) {
+        return false
+    }
     return lastCheckedAtMs <= 0L || nowMs < lastCheckedAtMs || nowMs - lastCheckedAtMs >= checkIntervalMs
 }
 

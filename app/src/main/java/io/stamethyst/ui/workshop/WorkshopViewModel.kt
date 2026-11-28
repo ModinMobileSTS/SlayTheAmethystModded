@@ -47,8 +47,8 @@ import io.stamethyst.backend.workshop.WorkshopSubscriptionVerificationException
 import io.stamethyst.backend.workshop.WorkshopSubscriptionSyncController
 import io.stamethyst.backend.workshop.WorkshopSubscriptionEnqueueResult
 import io.stamethyst.backend.workshop.WorkshopUnsubscriptionVerificationException
+import io.stamethyst.backend.workshop.WorkshopUpdateCheckCoordinator
 import io.stamethyst.backend.workshop.WorkshopUpdateCheckResult
-import io.stamethyst.backend.workshop.WorkshopUpdateChecker
 import io.stamethyst.backend.workshop.buildBaiduModDescriptionReference
 import io.stamethyst.backend.workshop.buildBaiduWorkshopCommentReference
 import io.stamethyst.backend.workshop.isActiveDownload
@@ -2167,7 +2167,7 @@ internal class WorkshopViewModel : ViewModel() {
             uiState = uiState.copy(downloadStatus = context.getString(R.string.workshop_status_checking_updates), updateChecking = true)
             runCatching {
                 withContext(Dispatchers.IO) {
-                    val report = WorkshopUpdateChecker(context).checkInstalledMods()
+                    val report = WorkshopUpdateCheckCoordinator.runCheckNow(context, service = service)
                     Pair(report, metadataStore?.list().orEmpty())
                 }
             }

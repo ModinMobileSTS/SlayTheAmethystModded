@@ -41,4 +41,24 @@ class WorkshopUpdateCheckTimingPolicyTest {
             )
         )
     }
+
+    @Test
+    fun checkIsNotDueDuringStartupDeferralWindow() {
+        assertFalse(
+            isWorkshopUpdateCheckDue(
+                lastCheckedAtMs = 0L,
+                nowMs = 10_000L,
+                checkIntervalMs = 1_000L,
+                startupDeferredUntilMs = 70_000L,
+            )
+        )
+        assertTrue(
+            isWorkshopUpdateCheckDue(
+                lastCheckedAtMs = 0L,
+                nowMs = 70_000L,
+                checkIntervalMs = 1_000L,
+                startupDeferredUntilMs = 70_000L,
+            )
+        )
+    }
 }
