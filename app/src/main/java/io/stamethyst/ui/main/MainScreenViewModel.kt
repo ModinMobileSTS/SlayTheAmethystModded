@@ -666,6 +666,10 @@ class MainScreenViewModel : ViewModel() {
     }
 
     fun refreshIfStale(host: Activity) {
+        val gameProcessRunning = GameLaunchReturnTracker.isGameProcessRunning(host)
+        if (uiState.gameProcessRunning != gameProcessRunning) {
+            uiState = uiState.copy(gameProcessRunning = gameProcessRunning)
+        }
         if (uiState.initializing) {
             startInitialRefreshInBackground(host)
             return
@@ -676,6 +680,16 @@ class MainScreenViewModel : ViewModel() {
             return
         }
         refresh(host)
+    }
+
+    fun onGameReturnAnalysisSettled(host: Activity, clearLaunchInFlight: Boolean = true) {
+        if (clearLaunchInFlight) {
+            clearLaunchInFlightState()
+        }
+        val gameProcessRunning = GameLaunchReturnTracker.isGameProcessRunning(host)
+        if (uiState.gameProcessRunning != gameProcessRunning) {
+            uiState = uiState.copy(gameProcessRunning = gameProcessRunning)
+        }
     }
 
     private data class InitialRefreshPreparation(
@@ -3607,6 +3621,7 @@ class MainScreenViewModel : ViewModel() {
             LauncherReturnAction.HeapPressureWarning -> {
                 BackExitNotice.consumeExpectedBackExitIfRecent(host)
                 ExpectedGameExitNotice.consumeExpectedGameExitIfRecent(host, launchStartedAtMs)
+                clearLaunchInFlightState()
                 dismissCrashRecovery()
                 maybeShowHeapPressureDialog(host, intent ?: return false)
             }
@@ -3616,6 +3631,7 @@ class MainScreenViewModel : ViewModel() {
                 ExpectedGameExitNotice.consumeExpectedGameExitIfRecent(host, launchStartedAtMs)
                 intent?.let(::clearCrashExtras)
                 suppressFutureProcessExitCrashFallback(host, launchStartedAtMs)
+                clearLaunchInFlightState()
                 showCrashRecovery(
                     code = action.payload.code,
                     isSignal = action.payload.isSignal,
@@ -3629,6 +3645,7 @@ class MainScreenViewModel : ViewModel() {
                 BackExitNotice.consumeExpectedBackExitIfRecent(host)
                 ExpectedGameExitNotice.consumeExpectedGameExitIfRecent(host, launchStartedAtMs)
                 ProcessExitInfoCapture.markLatestInterestingProcessExitInfoHandled(host, launchStartedAtMs)
+                clearLaunchInFlightState()
                 val detail = buildProcessExitCrashDetail(host, action.summary)
                 val code = action.summary.status.takeIf { it != 0 } ?: -1
                 showCrashRecovery(

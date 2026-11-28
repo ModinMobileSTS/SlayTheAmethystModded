@@ -552,6 +552,7 @@ class LauncherActivity : AppCompatActivity() {
                     if (remainingAttempts <= 0) {
                         // The game is still alive and may not have acquired its save lease yet.
                         // Preserve the launch marker/fence for the next resume.
+                        mainViewModel.onGameReturnAnalysisSettled(this@LauncherActivity)
                         mainViewModel.refresh(this@LauncherActivity)
                         cancelPendingGameReturnAnalysis()
                         return
@@ -567,6 +568,7 @@ class LauncherActivity : AppCompatActivity() {
                     )
                 ) {
                     GameLaunchReturnTracker.clearPendingGameLaunch(this@LauncherActivity, currentLaunchStartedAt)
+                    mainViewModel.onGameReturnAnalysisSettled(this@LauncherActivity)
                     if (!(mainViewModel.uiState.busy &&
                             mainViewModel.uiState.busyOperation == UiBusyOperation.STEAM_CLOUD_SYNC)
                     ) {
@@ -578,6 +580,7 @@ class LauncherActivity : AppCompatActivity() {
                 }
                 if (killRequested) {
                     GameLaunchReturnTracker.clearPendingGameLaunch(this@LauncherActivity, currentLaunchStartedAt)
+                    mainViewModel.onGameReturnAnalysisSettled(this@LauncherActivity)
                     mainViewModel.refresh(this@LauncherActivity)
                     settingsViewModel.startGameReturnAutoUpdateCheck(this@LauncherActivity)
                     cancelPendingGameReturnAnalysis()
@@ -586,6 +589,7 @@ class LauncherActivity : AppCompatActivity() {
                 remainingAttempts--
                 if (remainingAttempts <= 0) {
                     GameLaunchReturnTracker.clearPendingGameLaunch(this@LauncherActivity, currentLaunchStartedAt)
+                    mainViewModel.onGameReturnAnalysisSettled(this@LauncherActivity)
                     settingsViewModel.startGameReturnAutoUpdateCheck(this@LauncherActivity)
                     cancelPendingGameReturnAnalysis()
                     return
