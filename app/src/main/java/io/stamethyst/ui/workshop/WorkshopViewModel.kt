@@ -22,6 +22,7 @@ import io.stamethyst.backend.workshop.BaiduTranslationCredentials
 import io.stamethyst.backend.workshop.BaiduTranslationCredentialsRepository
 import io.stamethyst.backend.workshop.WorkshopBrowseFailureLogStore
 import io.stamethyst.backend.workshop.WorkshopBrowseQuery
+import io.stamethyst.backend.workshop.WorkshopBrowseHistoryStore
 import io.stamethyst.backend.workshop.WorkshopBrowseSort
 import io.stamethyst.backend.workshop.WorkshopBrowseTimeFilter
 import io.stamethyst.backend.workshop.WorkshopChangeNotes
@@ -99,6 +100,9 @@ internal class WorkshopViewModel : ViewModel() {
     private val translatedParts = mutableMapOf<List<String>, String>()
     private val translationClient = BaiduAiTextTranslationClient()
     private val downloadTaskPersistenceMutex = Mutex()
+    private val browseHistoryMutex = Mutex()
+    private var browseHistoryLoadGeneration = 0
+    private var detailNavigationSummary: WorkshopItemSummary? = null
 
     internal fun socialService(context: Context) =
         (service ?: WorkshopService(context.applicationContext).also { service = it }).social
@@ -144,10 +148,11 @@ internal class WorkshopViewModel : ViewModel() {
                 "load skip alreadyLoaded=true mode=$initialListMode elapsedMs=${SystemClock.elapsedRealtime() - loadStartedAtMs}",
             )
             refreshDownloadState(context)
-            if (uiState.listMode != initialListMode) {
+            if (uiState.listMode != initialListMode || initialListMode == WorkshopListMode.History) {
                 when (initialListMode) {
                     WorkshopListMode.Browse -> showWorkshopBrowse(context)
                     WorkshopListMode.Subscriptions -> showSubscribedWorkshopMods(context)
+                    WorkshopListMode.History -> showBrowseHistory(context)
                 }
             }
             return
@@ -155,7 +160,7 @@ internal class WorkshopViewModel : ViewModel() {
         loaded = true
         activeListMode = initialListMode
         val serviceStartedAtMs = SystemClock.elapsedRealtime()
-        service = service ?: WorkshopService(context)
+        if (initialListMode != WorkshopListMode.History) service = service ?: WorkshopService(context)
         val serviceCreateMs = SystemClock.elapsedRealtime() - serviceStartedAtMs
         metadataStore = metadataStore ?: WorkshopMetadataStore(context)
         metadataStore?.markMissingFiles()
@@ -169,8 +174,10 @@ internal class WorkshopViewModel : ViewModel() {
             WORKSHOP_PERF_TAG,
             "load firstInit serviceCreateMs=$serviceCreateMs steamLoggedIn=$steamLoggedIn mode=$activeListMode setupMs=${SystemClock.elapsedRealtime() - loadStartedAtMs}",
         )
-        viewModelScope.launch(Dispatchers.IO) {
-            WorkshopDownloadProcessService.startNextQueued(context)
+        if (initialListMode != WorkshopListMode.History) {
+            viewModelScope.launch(Dispatchers.IO) {
+                WorkshopDownloadProcessService.startNextQueued(context)
+            }
         }
         refreshDownloadState(context)
         when (activeListMode) {
@@ -180,6 +187,7 @@ internal class WorkshopViewModel : ViewModel() {
                 sort = LauncherPreferences.readWorkshopDefaultSort(context),
             )
             WorkshopListMode.Subscriptions -> loadSubscribedPage(context, page = 1, append = false)
+            WorkshopListMode.History -> showBrowseHistory(context)
         }
     }
 
@@ -191,6 +199,8 @@ internal class WorkshopViewModel : ViewModel() {
     }
 
     private fun findSummaryFallback(appId: UInt, publishedFileId: ULong): WorkshopItemSummary? {
+        detailNavigationSummary?.takeIf { it.appId == appId && it.publishedFileId == publishedFileId }
+            ?.let { return it }
         uiState.items.firstOrNull { item ->
             item.appId == appId && item.publishedFileId == publishedFileId
         }?.let { return it }
@@ -360,6 +370,7 @@ internal class WorkshopViewModel : ViewModel() {
                 append = false,
                 clearItems = false,
             )
+            WorkshopListMode.History -> showBrowseHistory(context)
         }
     }
 
@@ -369,6 +380,7 @@ internal class WorkshopViewModel : ViewModel() {
         when (state.listMode) {
             WorkshopListMode.Browse -> loadBrowsePage(context, queryText = activeQueryText, page = state.nextPage, append = true)
             WorkshopListMode.Subscriptions -> loadSubscribedPage(context, page = state.nextPage, append = true)
+            WorkshopListMode.History -> Unit
         }
     }
 
@@ -380,6 +392,72 @@ internal class WorkshopViewModel : ViewModel() {
     fun showWorkshopBrowse(context: Context) {
         activeListMode = WorkshopListMode.Browse
         loadBrowsePage(context, queryText = activeQueryText, page = 1, append = false)
+    }
+
+    fun showBrowseHistory(context: Context) {
+        activeListMode = WorkshopListMode.History
+        val generation = ++browseHistoryLoadGeneration
+        uiState = uiState.copy(
+            listMode = WorkshopListMode.History,
+            browseLoading = true,
+            loadingMore = false,
+            hasMorePages = false,
+            loadProgress = null,
+            errorMessage = null,
+        )
+        viewModelScope.launch {
+            try {
+                val items = withContext(Dispatchers.IO) { WorkshopBrowseHistoryStore(context).list() }
+                if (activeListMode == WorkshopListMode.History && generation == browseHistoryLoadGeneration) {
+                    uiState = uiState.copy(items = items, browseLoading = false)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (activeListMode == WorkshopListMode.History && generation == browseHistoryLoadGeneration) {
+                    uiState = uiState.copy(browseLoading = false, errorMessage = error.message)
+                }
+            }
+        }
+    }
+
+    fun clearBrowseHistory(context: Context) {
+        viewModelScope.launch {
+            try {
+                browseHistoryMutex.withLock {
+                    withContext(Dispatchers.IO) { WorkshopBrowseHistoryStore(context).clear() }
+                }
+                showBrowseHistory(context)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                uiState = uiState.copy(errorMessage = error.message)
+            }
+        }
+    }
+
+    fun rememberDetailSummary(item: WorkshopItemSummary) {
+        detailNavigationSummary = item
+    }
+
+    fun recordBrowseVisit(context: Context, appId: UInt, publishedFileId: ULong, fallback: WorkshopItemSummary?) {
+        val summary = fallback ?: findSummaryFallback(appId, publishedFileId)
+        persistBrowseHistory(context) { it.recordVisit(appId, publishedFileId, summary) }
+    }
+
+    fun updateBrowseHistorySummary(context: Context, summary: WorkshopItemSummary) {
+        persistBrowseHistory(context) { it.updateSummary(summary) }
+    }
+
+    private fun persistBrowseHistory(context: Context, update: (WorkshopBrowseHistoryStore) -> Unit) {
+        viewModelScope.launch {
+            browseHistoryMutex.withLock {
+                withContext(Dispatchers.IO) {
+                    runCatching { update(WorkshopBrowseHistoryStore(context)) }
+                        .onFailure { Log.w(WORKSHOP_PERF_TAG, "Could not save browsing history", it) }
+                }
+            }
+        }
     }
 
     private fun loadBrowsePage(
@@ -2250,6 +2328,7 @@ internal data class WorkshopUiState(
 internal enum class WorkshopListMode {
     Browse,
     Subscriptions,
+    History,
 }
 
 internal enum class WorkshopDetailSubscriptionStatus {

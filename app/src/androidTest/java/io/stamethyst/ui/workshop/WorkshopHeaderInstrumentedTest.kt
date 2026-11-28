@@ -44,7 +44,7 @@ class WorkshopHeaderInstrumentedTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun searchModesRespondToTouchBeforeAndAfterSubscriptionsButtonAppears() {
+    fun searchModesRespondBeforeAndAfterSteamLoginWithStableOverflowMenu() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val title = context.getString(R.string.workshop_market_title)
         val aiSelected = mutableStateOf(false)
@@ -64,10 +64,12 @@ class WorkshopHeaderInstrumentedTest {
                                     WorkshopHeaderPinnedContent(
                                         showBackButton = false,
                                         activeDownloadTaskCount = 0,
-                                        showSubscriptionsButton = showSubscriptions.value,
+                                        showActionsMenu = true,
+                                        showSubscriptions = showSubscriptions.value,
                                         title = title,
                                         onBack = {},
                                         onOpenSubscriptions = {},
+                                        onOpenBrowseHistory = {},
                                         onOpenDownloadCenter = {},
                                         modeTabs = {
                                             WorkshopSearchTabs(selected, motion) { aiSelected.value = it }
@@ -104,7 +106,8 @@ class WorkshopHeaderInstrumentedTest {
         aiTab.performTouchInput { click() }
         aiTab.assertIsSelected()
         compose.runOnIdle { showSubscriptions.value = true }
-        subscriptions.assertIsDisplayed()
+        subscriptions.assertDoesNotExist()
+        compose.onNodeWithContentDescription(context.getString(R.string.workshop_actions_menu)).assertIsDisplayed()
         aiTab.assertIsDisplayed().assertIsSelected()
         browseTab.assertIsDisplayed().performTouchInput { click() }
         browseTab.assertIsSelected()
@@ -123,10 +126,12 @@ class WorkshopHeaderInstrumentedTest {
                     WorkshopHeaderPinnedContent(
                         showBackButton = false,
                         activeDownloadTaskCount = 0,
-                        showSubscriptionsButton = true,
+                        showActionsMenu = true,
+                        showSubscriptions = true,
                         title = "Market",
                         onBack = {},
                         onOpenSubscriptions = { subscriptionsOpened = true },
+                        onOpenBrowseHistory = {},
                         onOpenDownloadCenter = {},
                         modeTabs = {
                             WorkshopSearchTabs(selected = aiSelected.value) { aiSelected.value = it }
@@ -144,21 +149,66 @@ class WorkshopHeaderInstrumentedTest {
         assertTrue(!titleLayout.single().isLineEllipsized(0))
         assertEquals(80f, market.left.value, 1f)
         val download = compose.onNodeWithContentDescription(context.getString(R.string.workshop_download_center_title))
-        val subscriptions = compose.onNodeWithContentDescription(context.getString(R.string.workshop_subscriptions_title))
+        val menu = compose.onNodeWithContentDescription(context.getString(R.string.workshop_actions_menu))
         val aiTab = compose.onNodeWithContentDescription(context.getString(R.string.market_ai_title))
         val browseTab = compose.onNodeWithContentDescription(context.getString(R.string.market_ai_ordinary))
         val downloadBounds = download.getUnclippedBoundsInRoot()
-        val subscriptionsBounds = subscriptions.getUnclippedBoundsInRoot()
+        val menuBounds = menu.getUnclippedBoundsInRoot()
         val aiBounds = aiTab.assertIsDisplayed().getUnclippedBoundsInRoot()
         val browseBounds = browseTab.assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue(market.bottom <= browseBounds.top)
         assertTrue(browseBounds.right <= aiBounds.left)
-        assertTrue(subscriptionsBounds.left >= downloadBounds.right)
+        assertTrue(menuBounds.left >= downloadBounds.right)
         assertTrue(aiBounds.right <= downloadBounds.left)
         assertEquals(downloadBounds.top.value, aiBounds.top.value, 0.5f)
         aiTab.performTouchInput { click() }.assertIsSelected()
         browseTab.performTouchInput { click() }.assertIsSelected()
-        subscriptions.performClick()
+        menu.performClick()
+        compose.onNodeWithText(context.getString(R.string.workshop_subscriptions_title)).performClick()
         compose.runOnIdle { assertTrue(subscriptionsOpened) }
+    }
+
+    @Test
+    fun loggedInMenuContainsSubscriptionsAndHistoryAndClosesAfterSelection() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        var subscriptionsOpened = 0
+        var historyOpened = 0
+        compose.setContent {
+            MaterialTheme {
+                WorkshopActionsMenu(true, { subscriptionsOpened++ }, { historyOpened++ })
+            }
+        }
+        val menu = compose.onNodeWithContentDescription(context.getString(R.string.workshop_actions_menu))
+        val subscriptions = compose.onNodeWithText(context.getString(R.string.workshop_subscriptions_title))
+        val history = compose.onNodeWithText(context.getString(R.string.workshop_history_title))
+        subscriptions.assertDoesNotExist()
+        history.assertDoesNotExist()
+        menu.performClick()
+        subscriptions.assertIsDisplayed()
+        history.assertIsDisplayed().performClick()
+        compose.runOnIdle {
+            assertEquals(1, historyOpened)
+            assertEquals(0, subscriptionsOpened)
+        }
+        history.assertDoesNotExist()
+        menu.performClick()
+        subscriptions.performClick()
+        compose.runOnIdle { assertEquals(1, subscriptionsOpened) }
+        subscriptions.assertDoesNotExist()
+    }
+
+    @Test
+    fun loggedOutMenuStillOpensHistoryWithoutSubscriptions() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        var historyOpened = false
+        compose.setContent {
+            MaterialTheme {
+                WorkshopActionsMenu(false, { error("Subscriptions must stay hidden") }, { historyOpened = true })
+            }
+        }
+        compose.onNodeWithContentDescription(context.getString(R.string.workshop_actions_menu)).performClick()
+        compose.onNodeWithText(context.getString(R.string.workshop_subscriptions_title)).assertDoesNotExist()
+        compose.onNodeWithText(context.getString(R.string.workshop_history_title)).assertIsDisplayed().performClick()
+        compose.runOnIdle { assertTrue(historyOpened) }
     }
 }

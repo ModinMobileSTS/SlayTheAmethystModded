@@ -1,0 +1,9 @@
+<resources>
+    <string name="workshop_actions_menu">市場選單</string>
+    <string name="workshop_history_title">瀏覽記錄</string>
+    <string name="workshop_history_subtitle">最近查看的模組，按瀏覽順序排列 · 最多保留 200 筆</string>
+    <string name="workshop_history_empty_title">暫無瀏覽記錄</string>
+    <string name="workshop_history_empty_description">從市場或 AI 搜尋中開啟過的模組會顯示在這裡，重新啟動啟動器後仍會保留。</string>
+    <string name="workshop_history_clear">清空瀏覽記錄</string>
+    <string name="workshop_history_clear_message">清空此裝置上的全部瀏覽記錄？已下載的模組和訂閱不會受到影響。</string>
+</resources>

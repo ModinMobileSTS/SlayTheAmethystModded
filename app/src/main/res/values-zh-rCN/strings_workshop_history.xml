@@ -1,0 +1,9 @@
+<resources>
+    <string name="workshop_actions_menu">市场菜单</string>
+    <string name="workshop_history_title">浏览记录</string>
+    <string name="workshop_history_subtitle">最近查看的模组，按浏览顺序排列 · 最多保留 200 条</string>
+    <string name="workshop_history_empty_title">暂无浏览记录</string>
+    <string name="workshop_history_empty_description">从市场或 AI 搜索中打开过的模组会显示在这里，重启启动器后仍会保留。</string>
+    <string name="workshop_history_clear">清空浏览记录</string>
+    <string name="workshop_history_clear_message">清空此设备上的全部浏览记录？已下载的模组和订阅不会受到影响。</string>
+</resources>

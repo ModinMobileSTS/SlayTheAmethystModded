@@ -167,6 +167,7 @@ internal fun WorkshopDetailContent(
     }
 
     LaunchedEffect(appId, publishedFileId) {
+        viewModel.recordBrowseVisit(context.applicationContext, appId, publishedFileId, fallbackSummary)
         viewModel.load(context.applicationContext)
         viewModel.loadDetails(context.applicationContext, appId, publishedFileId, fallbackSummary)
     }
@@ -179,7 +180,10 @@ internal fun WorkshopDetailContent(
         }
     }
 
-    val selectedDetails = state.selected?.takeIf { it.summary.publishedFileId == publishedFileId }
+    val selectedDetails = state.selected?.takeIf { it.summary.appId == appId && it.summary.publishedFileId == publishedFileId }
+    LaunchedEffect(selectedDetails?.summary) {
+        selectedDetails?.summary?.let { viewModel.updateBrowseHistorySummary(context.applicationContext, it) }
+    }
     val downloadSummary = selectedDetails?.summary ?: fallbackSummary ?: WorkshopItemSummary(
         publishedFileId = publishedFileId,
         appId = appId,

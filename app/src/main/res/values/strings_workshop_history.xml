@@ -1,0 +1,9 @@
+<resources>
+    <string name="workshop_actions_menu">Market menu</string>
+    <string name="workshop_history_title">Browsing history</string>
+    <string name="workshop_history_subtitle">Recently viewed mods, newest first · Up to 200 entries</string>
+    <string name="workshop_history_empty_title">No browsing history yet</string>
+    <string name="workshop_history_empty_description">Mods you open from the market or AI search will appear here, even after restarting the launcher.</string>
+    <string name="workshop_history_clear">Clear browsing history</string>
+    <string name="workshop_history_clear_message">Clear all browsing history on this device? Downloaded mods and subscriptions will not be affected.</string>
+</resources>

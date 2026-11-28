@@ -110,6 +110,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import io.stamethyst.R
@@ -153,7 +154,7 @@ internal fun WorkshopScreen(
     modifier: Modifier = Modifier,
     showBackButton: Boolean = true,
     initialListMode: WorkshopListMode = WorkshopListMode.Browse,
-    showSubscriptionsButton: Boolean = false,
+    showActionsMenu: Boolean = false,
     useFloatingHeader: Boolean = true,
     active: Boolean = true,
     title: String? = null,
@@ -162,11 +163,13 @@ internal fun WorkshopScreen(
     onOpenSteamLogin: () -> Unit,
     onOpenDownloadCenter: () -> Unit,
     onOpenSubscriptions: () -> Unit = {},
+    onOpenBrowseHistory: () -> Unit = {},
     onOpenDetails: (WorkshopItemSummary) -> Unit,
     onMarketLlmSettings: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val state = viewModel.uiState
+    var confirmClearHistory by remember { mutableStateOf(false) }
     val notificationPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     fun requestNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -250,7 +253,15 @@ internal fun WorkshopScreen(
     }
 
     LaunchedEffect(initialListMode) {
-        viewModel.load(context.applicationContext, initialListMode)
+        if (initialListMode != WorkshopListMode.History) {
+            viewModel.load(context.applicationContext, initialListMode)
+        }
+    }
+    if (initialListMode == WorkshopListMode.History) {
+        LifecycleResumeEffect(viewModel) {
+            viewModel.load(context.applicationContext, WorkshopListMode.History)
+            onPauseOrDispose {}
+        }
     }
 
     LaunchedEffect(active) {
@@ -311,7 +322,7 @@ internal fun WorkshopScreen(
                         Spacer(modifier = Modifier.height(headerContentTopInset))
                     }
                 }
-                if (!state.steamLoggedIn) {
+                if (!state.steamLoggedIn && state.listMode != WorkshopListMode.History) {
                     item(key = "workshop-status-header") {
                         WorkshopStatusHeader(
                             listMode = state.listMode,
@@ -354,10 +365,12 @@ internal fun WorkshopScreen(
                         ErrorPanel(
                             modifier = workshopListPlacementAnimation(enabled = !useFloatingHeader),
                             message = state.errorMessage,
+                            showNetworkHint = state.listMode != WorkshopListMode.History,
                             onRetry = {
                                 when (state.listMode) {
                                     WorkshopListMode.Browse -> viewModel.search(context.applicationContext, query, sort, timeFilter, category)
                                     WorkshopListMode.Subscriptions -> viewModel.showSubscribedWorkshopMods(context.applicationContext)
+                                    WorkshopListMode.History -> viewModel.showBrowseHistory(context.applicationContext)
                                 }
                             },
                         )
@@ -369,6 +382,7 @@ internal fun WorkshopScreen(
                         title = when (state.listMode) {
                             WorkshopListMode.Browse -> stringResource(R.string.workshop_section_browse)
                             WorkshopListMode.Subscriptions -> stringResource(R.string.workshop_subscriptions_title)
+                            WorkshopListMode.History -> stringResource(R.string.workshop_history_title)
                         },
                         subtitle = when {
                             state.items.isEmpty() && state.browseLoading -> ""
@@ -397,26 +411,30 @@ internal fun WorkshopScreen(
                                 title = when (state.listMode) {
                                     WorkshopListMode.Browse -> stringResource(R.string.workshop_empty_title)
                                     WorkshopListMode.Subscriptions -> stringResource(R.string.workshop_empty_subscriptions_title)
+                                    WorkshopListMode.History -> stringResource(R.string.workshop_history_empty_title)
                                 },
                                 description = when (state.listMode) {
                                     WorkshopListMode.Browse -> stringResource(R.string.workshop_empty_description)
                                     WorkshopListMode.Subscriptions -> stringResource(R.string.workshop_empty_subscriptions_description)
+                                    WorkshopListMode.History -> stringResource(R.string.workshop_history_empty_description)
                                 },
                                 actionLabel = when (state.listMode) {
                                     WorkshopListMode.Browse -> stringResource(R.string.common_action_refresh)
                                     WorkshopListMode.Subscriptions -> stringResource(R.string.workshop_action_refresh_subscriptions)
+                                    WorkshopListMode.History -> stringResource(R.string.common_action_refresh)
                                 },
                                 onRetry = {
                                     when (state.listMode) {
                                         WorkshopListMode.Browse -> viewModel.search(context.applicationContext, query, sort, timeFilter, category)
                                         WorkshopListMode.Subscriptions -> viewModel.showSubscribedWorkshopMods(context.applicationContext)
+                                        WorkshopListMode.History -> viewModel.showBrowseHistory(context.applicationContext)
                                     }
                                 },
                             )
                         }
                     }
                     else -> {
-                        items(state.items, key = { it.publishedFileId.toString() }) { item ->
+                        items(state.items, key = { "${it.appId}:${it.publishedFileId}" }) { item ->
                             val downloadState = resolveWorkshopModDownloadState(
                                 item = item,
                                 installedMods = state.installedMods,
@@ -480,13 +498,15 @@ internal fun WorkshopScreen(
                         WorkshopHeaderPinnedContent(
                             showBackButton = showBackButton,
                             activeDownloadTaskCount = activeDownloadTaskCount,
-                            showSubscriptionsButton = showSubscriptionsButton && state.steamLoggedIn,
+                            showActionsMenu = showActionsMenu,
+                            showSubscriptions = state.steamLoggedIn,
                             title = title ?: stringResource(R.string.workshop_market_title),
                             modeTabs = if (showSearchTabs) {
                                 { WorkshopSearchTabs(aiMode, modeMotion) { selectSearchMode(it) } }
                             } else null,
                             onBack = onBack,
                             onOpenSubscriptions = onOpenSubscriptions,
+                            onOpenBrowseHistory = onOpenBrowseHistory,
                             onOpenDownloadCenter = onOpenDownloadCenter,
                         )
                     }
@@ -577,6 +597,9 @@ internal fun WorkshopScreen(
                     subtitle = subtitle.orEmpty(),
                     onBack = onBack,
                     onOpenDownloadCenter = onOpenDownloadCenter,
+                    onClearHistory = if (initialListMode == WorkshopListMode.History && state.items.isNotEmpty()) {
+                        { confirmClearHistory = true }
+                    } else null,
                 )
             },
         ) { padding ->
@@ -596,6 +619,24 @@ internal fun WorkshopScreen(
             onConfirm = {
                 requestNotificationPermissionIfNeeded()
                 viewModel.confirmPendingDependencyDownload(context.applicationContext)
+            },
+        )
+    }
+    if (confirmClearHistory) {
+        AlertDialog(
+            onDismissRequest = { confirmClearHistory = false },
+            title = { Text(stringResource(R.string.workshop_history_clear)) },
+            text = { Text(stringResource(R.string.workshop_history_clear_message)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmClearHistory = false
+                    viewModel.clearBrowseHistory(context.applicationContext)
+                }) { Text(stringResource(R.string.workshop_history_clear)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearHistory = false }) {
+                    Text(stringResource(R.string.main_folder_dialog_cancel))
+                }
             },
         )
     }
@@ -631,13 +672,38 @@ internal fun WorkshopSubscriptionsScreen(
 }
 
 @Composable
+internal fun WorkshopBrowseHistoryScreen(
+    viewModel: WorkshopViewModel,
+    modifier: Modifier = Modifier,
+    onBack: () -> Unit,
+    onOpenSteamLogin: () -> Unit,
+    onOpenDownloadCenter: () -> Unit,
+    onOpenDetails: (WorkshopItemSummary) -> Unit,
+) {
+    WorkshopScreen(
+        viewModel = viewModel,
+        modifier = modifier,
+        initialListMode = WorkshopListMode.History,
+        useFloatingHeader = false,
+        title = stringResource(R.string.workshop_history_title),
+        subtitle = stringResource(R.string.workshop_history_subtitle),
+        onBack = onBack,
+        onOpenSteamLogin = onOpenSteamLogin,
+        onOpenDownloadCenter = onOpenDownloadCenter,
+        onOpenDetails = onOpenDetails,
+    )
+}
+
+@Composable
 internal fun WorkshopHeaderPinnedContent(
     showBackButton: Boolean,
     activeDownloadTaskCount: Int,
-    showSubscriptionsButton: Boolean,
+    showActionsMenu: Boolean,
+    showSubscriptions: Boolean,
     title: String,
     onBack: () -> Unit,
     onOpenSubscriptions: () -> Unit,
+    onOpenBrowseHistory: () -> Unit,
     onOpenDownloadCenter: () -> Unit,
     modeTabs: (@Composable () -> Unit)?,
 ) {
@@ -674,13 +740,8 @@ internal fun WorkshopHeaderPinnedContent(
                     )
                 }
             }
-            if (showSubscriptionsButton) {
-                IconButton(onClick = onOpenSubscriptions, modifier = Modifier.size(48.dp)) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_workshop_subscriptions),
-                        contentDescription = stringResource(R.string.workshop_subscriptions_title),
-                    )
-                }
+            if (showActionsMenu) {
+                WorkshopActionsMenu(showSubscriptions, onOpenSubscriptions, onOpenBrowseHistory)
             }
         }
     }
@@ -717,6 +778,34 @@ internal fun WorkshopHeaderPinnedContent(
 }
 
 @Composable
+internal fun WorkshopActionsMenu(
+    showSubscriptions: Boolean,
+    onOpenSubscriptions: () -> Unit,
+    onOpenBrowseHistory: () -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }, modifier = Modifier.size(48.dp)) {
+            Icon(painterResource(R.drawable.ic_more_vert), stringResource(R.string.workshop_actions_menu))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            if (showSubscriptions) {
+                DropdownMenuItem(
+                    text = { Text(stringResource(R.string.workshop_subscriptions_title)) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_workshop_subscriptions), null) },
+                    onClick = { expanded = false; onOpenSubscriptions() },
+                )
+            }
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.workshop_history_title)) },
+                leadingIcon = { Icon(painterResource(R.drawable.ic_ai_execution_history), null) },
+                onClick = { expanded = false; onOpenBrowseHistory() },
+            )
+        }
+    }
+}
+
+@Composable
 private fun WorkshopStandardTopBar(
     showBackButton: Boolean,
     activeDownloadTaskCount: Int,
@@ -724,6 +813,7 @@ private fun WorkshopStandardTopBar(
     subtitle: String,
     onBack: () -> Unit,
     onOpenDownloadCenter: () -> Unit,
+    onClearHistory: (() -> Unit)? = null,
 ) {
     val downloadCenterDescription = if (activeDownloadTaskCount > 0) {
         stringResource(R.string.workshop_download_center_with_active_tasks, activeDownloadTaskCount)
@@ -760,6 +850,11 @@ private fun WorkshopStandardTopBar(
             }
         },
         actions = {
+            if (onClearHistory != null) {
+                IconButton(onClick = onClearHistory) {
+                    Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.workshop_history_clear))
+                }
+            }
             IconButton(onClick = onOpenDownloadCenter) {
                 BadgedBox(
                     badge = {
@@ -828,6 +923,7 @@ private fun WorkshopStatusHeader(
                 text = when (listMode) {
                     WorkshopListMode.Browse -> stringResource(R.string.workshop_not_logged_in_browse)
                     WorkshopListMode.Subscriptions -> stringResource(R.string.workshop_not_logged_in_subscriptions)
+                    WorkshopListMode.History -> stringResource(R.string.workshop_history_subtitle)
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1714,6 +1810,7 @@ private fun PreviewImageSkeleton(showLabel: Boolean) {
 private fun ErrorPanel(
     modifier: Modifier = Modifier,
     message: String,
+    showNetworkHint: Boolean = true,
     onRetry: () -> Unit,
 ) {
     Card(
@@ -1724,7 +1821,7 @@ private fun ErrorPanel(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.workshop_error_loading_title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onErrorContainer)
             Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
-            WorkshopLoadFailureHint()
+            if (showNetworkHint) WorkshopLoadFailureHint()
             OutlinedButton(onClick = onRetry) { Text(stringResource(R.string.workshop_action_retry)) }
         }
     }

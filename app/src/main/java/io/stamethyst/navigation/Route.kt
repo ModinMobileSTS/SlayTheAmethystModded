@@ -72,6 +72,8 @@ sealed interface Route : NavKey {
     @Serializable
     data object WorkshopSubscriptions : Route
     @Serializable
+    data object WorkshopBrowseHistory : Route
+    @Serializable
     data class WorkshopDetail(
         val publishedFileId: String,
         val appId: Long = 646570L,

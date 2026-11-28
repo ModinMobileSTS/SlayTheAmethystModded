@@ -125,6 +125,7 @@ import io.stamethyst.ui.workshop.WorkshopDownloadCenterStore
 import io.stamethyst.ui.workshop.WorkshopDetailScreen
 import io.stamethyst.ui.workshop.resolveWorkshopModDownloadState
 import io.stamethyst.ui.workshop.WorkshopSubscriptionsScreen
+import io.stamethyst.ui.workshop.WorkshopBrowseHistoryScreen
 import io.stamethyst.ui.workshop.WorkshopViewModel
 import io.stamethyst.ui.quickstart.QuickStartScreen
 import io.stamethyst.ui.quickstart.QuickStartAutomaticImportScreen
@@ -400,6 +401,7 @@ fun LauncherContent(
     }
 
     fun openWorkshopItemDetails(item: WorkshopItemSummary) {
+        workshopViewModel.rememberDetailSummary(item)
         openWorkshopDetail(item.appId, item.publishedFileId)
     }
 
@@ -638,6 +640,7 @@ fun LauncherContent(
                             onOpenSteamLogin = { navigator.push(Route.SteamCloudLogin) },
                             onOpenDownloadCenter = { navigator.push(Route.WorkshopDownloadCenter) },
                             onOpenSubscriptions = { navigator.push(Route.WorkshopSubscriptions) },
+                            onOpenBrowseHistory = { navigator.push(Route.WorkshopBrowseHistory) },
                             onOpenWorkshopDetails = ::openWorkshopItemDetails,
                              onOpenInstalledWorkshopDetails = ::openInstalledWorkshopDetails,
                              onOpenAiEditor = ::openAiModEditor,
@@ -977,12 +980,13 @@ fun LauncherContent(
                                     viewModel = workshopViewModel,
                                     modifier = Modifier.fillMaxSize(),
                                     showBackButton = navigator.stackSize > 1,
-                                     showSubscriptionsButton = true,
-                                     onMarketLlmSettings = { navigator.push(Route.SettingsLlm) },
-                                     onBack = { navigator.goBack() },
+                                    showActionsMenu = true,
+                                    onMarketLlmSettings = { navigator.push(Route.SettingsLlm) },
+                                    onBack = { navigator.goBack() },
                                     onOpenSteamLogin = { navigator.push(Route.SteamCloudLogin) },
                                     onOpenDownloadCenter = { navigator.push(Route.WorkshopDownloadCenter) },
                                     onOpenSubscriptions = { navigator.push(Route.WorkshopSubscriptions) },
+                                    onOpenBrowseHistory = { navigator.push(Route.WorkshopBrowseHistory) },
                                     onOpenDetails = ::openWorkshopItemDetails,
                                 )
                             }
@@ -991,6 +995,17 @@ fun LauncherContent(
                         entry<Route.WorkshopSubscriptions> {
                             WorkshopSubscriptionsScreen(
                                 viewModel = workshopSubscriptionsViewModel,
+                                modifier = Modifier.fillMaxSize(),
+                                onBack = { navigator.goBack() },
+                                onOpenSteamLogin = { navigator.push(Route.SteamCloudLogin) },
+                                onOpenDownloadCenter = { navigator.push(Route.WorkshopDownloadCenter) },
+                                onOpenDetails = ::openWorkshopItemDetails,
+                            )
+                        }
+
+                        entry<Route.WorkshopBrowseHistory> {
+                            WorkshopBrowseHistoryScreen(
+                                viewModel = viewModel(key = "workshop-history"),
                                 modifier = Modifier.fillMaxSize(),
                                 onBack = { navigator.goBack() },
                                 onOpenSteamLogin = { navigator.push(Route.SteamCloudLogin) },
@@ -1499,6 +1514,7 @@ private fun LauncherDockPager(
     onOpenSteamLogin: () -> Unit,
     onOpenDownloadCenter: () -> Unit,
     onOpenSubscriptions: () -> Unit,
+    onOpenBrowseHistory: () -> Unit,
     onOpenWorkshopDetails: (WorkshopItemSummary) -> Unit,
     onOpenInstalledWorkshopDetails: (ModItemUi) -> Unit,
     onOpenAiEditor: (ModItemUi) -> Unit,
@@ -1609,13 +1625,14 @@ private fun LauncherDockPager(
                         viewModel = workshopViewModel,
                         modifier = Modifier.fillMaxSize(),
                         showBackButton = false,
-                        showSubscriptionsButton = true,
+                        showActionsMenu = true,
                         active = shouldPollWorkshopScreenDownloads,
                         onMarketLlmSettings = onMarketLlmSettings,
                         onBack = {},
                         onOpenSteamLogin = onOpenSteamLogin,
                         onOpenDownloadCenter = onOpenDownloadCenter,
                         onOpenSubscriptions = onOpenSubscriptions,
+                        onOpenBrowseHistory = onOpenBrowseHistory,
                         onOpenDetails = onOpenWorkshopDetails,
                     )
                 }
@@ -1812,6 +1829,7 @@ private fun Route?.launcherDockRoute(): Route? {
         Route.Mods -> Route.Mods
         Route.Workshop -> Route.Workshop
         Route.WorkshopSubscriptions -> Route.Workshop
+        Route.WorkshopBrowseHistory -> Route.Workshop
         Route.Settings -> Route.Settings
          Route.SettingsLauncher,
          Route.SettingsGame,
