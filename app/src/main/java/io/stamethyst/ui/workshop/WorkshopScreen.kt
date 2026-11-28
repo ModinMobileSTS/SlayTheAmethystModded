@@ -377,7 +377,7 @@ internal fun WorkshopScreen(
                     }
                 }
 
-                item(key = "workshop-section-title") {
+                if (initialListMode != WorkshopListMode.History) item(key = "workshop-section-title") {
                     SectionTitle(
                         title = when (state.listMode) {
                             WorkshopListMode.Browse -> stringResource(R.string.workshop_section_browse)
@@ -596,7 +596,7 @@ internal fun WorkshopScreen(
                     title = title ?: stringResource(R.string.workshop_market_title),
                     subtitle = subtitle.orEmpty(),
                     onBack = onBack,
-                    onOpenDownloadCenter = onOpenDownloadCenter,
+                    onOpenDownloadCenter = if (initialListMode == WorkshopListMode.History) null else onOpenDownloadCenter,
                     onClearHistory = if (initialListMode == WorkshopListMode.History && state.items.isNotEmpty()) {
                         { confirmClearHistory = true }
                     } else null,
@@ -686,7 +686,6 @@ internal fun WorkshopBrowseHistoryScreen(
         initialListMode = WorkshopListMode.History,
         useFloatingHeader = false,
         title = stringResource(R.string.workshop_history_title),
-        subtitle = stringResource(R.string.workshop_history_subtitle),
         onBack = onBack,
         onOpenSteamLogin = onOpenSteamLogin,
         onOpenDownloadCenter = onOpenDownloadCenter,
@@ -806,13 +805,13 @@ internal fun WorkshopActionsMenu(
 }
 
 @Composable
-private fun WorkshopStandardTopBar(
+internal fun WorkshopStandardTopBar(
     showBackButton: Boolean,
     activeDownloadTaskCount: Int,
     title: String,
     subtitle: String,
     onBack: () -> Unit,
-    onOpenDownloadCenter: () -> Unit,
+    onOpenDownloadCenter: (() -> Unit)?,
     onClearHistory: (() -> Unit)? = null,
 ) {
     val downloadCenterDescription = if (activeDownloadTaskCount > 0) {
@@ -855,7 +854,7 @@ private fun WorkshopStandardTopBar(
                     Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.workshop_history_clear))
                 }
             }
-            IconButton(onClick = onOpenDownloadCenter) {
+            if (onOpenDownloadCenter != null) IconButton(onClick = onOpenDownloadCenter) {
                 BadgedBox(
                     badge = {
                         if (activeDownloadTaskCount > 0) {
