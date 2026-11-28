@@ -313,6 +313,19 @@ launcher retains the last successful import even when another style is selected.
 game launch the renderer loads one shared, managed texture; unavailable custom files fall back
 to solid black. All styles use the existing 180 ms fade and leave card text and input intact.
 
+51. **Fix Spriter `pack` field shadowing in `LibGdxLoader` constructor patch** (`optispire.patches.ChangeSpriterLoader.PackingPolicy`).
+Reads and writes `LibGdxLoader.pack` through reflection on `__instance` instead of `@ByRef boolean[] ___pack`.
+In `BaseMod`'s `LibGdxLoader(Data, boolean pack)` constructor, the parameter name `pack` shadows
+the private field `this.pack` in Javassist-generated `@SpirePatch2` code, causing `@ByRef ___pack`
+to write back to the local parameter slot rather than `this.pack`. Because `this.pack` remained
+`true`, `ChangeSpriterLoader.NoPixmap` and `ChangeSpriterLoader.FinishLoading` skipped lazy
+loading and fell back to eager PNG decoding and unleaked 2048×2048 `PixmapPacker` native pages,
+causing native-heap OOM/LMKD kills when Spriter-heavy mods (such as `shadowverse` + `TheShadowverse`)
+were loaded together. Type: memory-management bug fix implemented by `ChangeSpriterLoader.PackingPolicy`.
+Regression coverage: `ChangeSpriterLoaderTest` runs ModTheSpire's real `Patcher` on `LibGdxLoader`
+and verifies `this.pack`, `ramsaver.spriter.pack` opt-in behavior, and lazy `Sprite` loading without
+`PixmapPacker` or `Pixmap` allocations.
+
 ## Maintenance rule
 
 If you add another runtime/gameplay fix through this mod, update this README in the same change and describe:

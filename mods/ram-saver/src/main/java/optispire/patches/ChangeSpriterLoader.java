@@ -11,9 +11,41 @@ import com.evacipated.cardcrawl.modthespire.lib.*;
 import javassist.CtBehavior;
 import optispire.RamSaverDiag;
 
+import java.lang.reflect.Field;
+
 public class ChangeSpriterLoader {
     // Opt-in only: the original packer eagerly holds source pixmaps and atlas pages.
     public static final String PACK_PROPERTY = "ramsaver.spriter.pack";
+
+    static final class PackFieldHolder {
+        static final Field FIELD = resolve();
+
+        private static Field resolve() {
+            try {
+                Field field = LibGdxLoader.class.getDeclaredField("pack");
+                field.setAccessible(true);
+                return field;
+            } catch (NoSuchFieldException e) {
+                throw new IllegalStateException("Unable to locate LibGdxLoader.pack field", e);
+            }
+        }
+    }
+
+    static boolean isPackEnabled(LibGdxLoader loader) {
+        try {
+            return PackFieldHolder.FIELD.getBoolean(loader);
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("Unable to read LibGdxLoader.pack field", e);
+        }
+    }
+
+    static void setPackEnabled(LibGdxLoader loader, boolean enabled) {
+        try {
+            PackFieldHolder.FIELD.setBoolean(loader, enabled);
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException("Unable to write LibGdxLoader.pack field", e);
+        }
+    }
 
     @SpirePatch2(
             clz = LibGdxLoader.class,
@@ -27,11 +59,17 @@ public class ChangeSpriterLoader {
     )
     public static class PackingPolicy {
         @SpirePostfixPatch
-        public static void apply(@ByRef boolean[] ___pack) {
-            // The boolean constructor overwrites the delegated constructor's pack flag.
-            ___pack[0] = ___pack[0] && Boolean.getBoolean(PACK_PROPERTY);
+        public static void apply(LibGdxLoader __instance) {
+            // LibGdxLoader(Data, boolean pack) has a parameter named "pack" that shadows the
+            // private field "this.pack" in Javassist, so @ByRef boolean[] ___pack mutates the
+            // local parameter instead of this.pack. Read and update the field explicitly.
+            boolean requested = isPackEnabled(__instance);
+            boolean effective = requested && Boolean.getBoolean(PACK_PROPERTY);
+            if (effective != requested) {
+                setPackEnabled(__instance, effective);
+            }
             if (RamSaverDiag.enabled()) {
-                RamSaverDiag.logStackRepeat("spriter_pack_policy", "LibGdxLoader", "pack=" + ___pack[0]);
+                RamSaverDiag.logStackRepeat("spriter_pack_policy", "LibGdxLoader", "pack=" + effective);
             }
         }
     }
