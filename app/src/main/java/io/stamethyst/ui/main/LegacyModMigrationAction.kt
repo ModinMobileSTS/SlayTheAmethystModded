@@ -120,7 +120,7 @@ internal fun LegacyModMigrationDialog(
         }
         HorizontalDivider()
         Text(
-            text = stringResource(R.string.main_mod_migration_description, WorkshopMigrationQueue.PARALLELISM),
+            text = stringResource(R.string.main_mod_migration_description),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp, bottom = 4.dp),

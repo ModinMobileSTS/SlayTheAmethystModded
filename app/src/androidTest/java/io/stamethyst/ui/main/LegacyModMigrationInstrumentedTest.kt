@@ -71,7 +71,7 @@ class LegacyModMigrationInstrumentedTest {
         }
         val menu = compose.onNodeWithContentDescription(context.getString(R.string.main_mod_actions_menu))
         val migrateItem = compose.onNodeWithText(context.getString(R.string.main_mod_migration_title))
-        val description = compose.onNodeWithText(context.getString(R.string.main_mod_migration_description, 5))
+        val description = compose.onNodeWithText(context.getString(R.string.main_mod_migration_description))
         migrateItem.assertDoesNotExist()
         menu.performClick()
         migrateItem.performClick()
