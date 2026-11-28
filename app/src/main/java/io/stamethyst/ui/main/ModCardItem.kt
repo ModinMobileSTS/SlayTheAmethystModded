@@ -35,6 +35,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +55,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -146,6 +152,7 @@ internal fun ModCard(
     var handleCoordinates by remember(mod.storagePath) { mutableStateOf<LayoutCoordinates?>(null) }
     var cardCoordinates by remember(mod.storagePath) { mutableStateOf<LayoutCoordinates?>(null) }
     var showDetailsDialog by remember(mod.storagePath) { mutableStateOf(false) }
+    var showHandleActions by remember(mod.storagePath) { mutableStateOf(false) }
     var detailsStartAtAi by remember(mod.storagePath) { mutableStateOf(false) }
     var detailsCommunitySelected by remember(mod.storagePath) { mutableStateOf(false) }
     var showPriorityDialog by remember(mod.storagePath) { mutableStateOf(false) }
@@ -181,6 +188,16 @@ internal fun ModCard(
     val deleteWorkshopDownloadEnabled = mod.canDeleteDownloadedWorkshopMod()
     val managementActionsEnabled = fileActionsEnabled || (selectionEnabled && mod.isToggleableContentPackage)
     val actionsEnabled = fileActionsEnabled || deleteWorkshopDownloadEnabled
+    val handleMoveEnabled = selectionEnabled && !mod.required && mod.canUseFolderOrganization()
+    val handleDeleteEnabled = actionsEnabled && !mod.required
+    val handleMenuEnabled = !batchSelectionMode && !isDraggedInOverlay &&
+        dragEnabled && dragEnabledState?.value != false && (handleMoveEnabled || handleDeleteEnabled)
+    val onHandleTap by rememberUpdatedState {
+        if (handleMenuEnabled) showHandleActions = true
+    }
+    LaunchedEffect(handleMenuEnabled) {
+        if (!handleMenuEnabled) showHandleActions = false
+    }
     val dragAffordanceProgress = if (dragAffordanceVisible) {
             (dragAffordanceAlpha?.value ?: 1f)
     } else {
@@ -194,7 +211,7 @@ internal fun ModCard(
     val dragHandleGestureModifier = Modifier
         .size(26.dp)
         .onGloballyPositioned { handleCoordinates = it }
-        .pointerInput(mod.storagePath) {
+        .pointerInput(mod.storagePath, dragEnabled, dragEnabledState) {
             awaitEachGesture {
                 val down = awaitFirstDown(
                     requireUnconsumed = false,
@@ -213,6 +230,12 @@ internal fun ModCard(
 
                     if (change.changedToUpIgnoreConsumed()) {
                         change.consume()
+                        if (isModHandleTap(
+                            durationMillis = change.uptimeMillis - down.uptimeMillis,
+                            distance = (change.position - down.position).getDistance(),
+                            longPressTimeoutMillis = viewConfiguration.longPressTimeoutMillis,
+                            touchSlop = viewConfiguration.touchSlop,
+                        )) onHandleTap()
                         break
                     }
 
@@ -476,6 +499,14 @@ internal fun ModCard(
                             .width(MOD_DRAG_HANDLE_SLOT_WIDTH * dragAffordanceProgress)
                             .clipToBounds()
                             .then(handleModifier)
+                            .testTag("mod_card_drag_handle")
+                            .semantics {
+                                role = Role.Button
+                                if (handleMenuEnabled) onClick {
+                                    onHandleTap()
+                                    true
+                                } else disabled()
+                            }
                             .graphicsLayer {
                                 alpha = dragAffordanceProgress
                                 scaleX = 0.92f + alpha * 0.08f
@@ -491,6 +522,20 @@ internal fun ModCard(
                             } else {
                                 MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)
                             }
+                        )
+                        ModHandleActionsMenu(
+                            expanded = showHandleActions && handleMenuEnabled,
+                            moveEnabled = handleMoveEnabled,
+                            deleteEnabled = handleDeleteEnabled,
+                            onDismiss = { showHandleActions = false },
+                            onMove = {
+                                showHandleActions = false
+                                callbacks.onMoveFolderPickerRequest(mod)
+                            },
+                            onDelete = {
+                                showHandleActions = false
+                                callbacks.onDeleteMod(mod)
+                            },
                         )
                     }
                 }
