@@ -117,7 +117,7 @@ internal fun SettingsPerformanceOverlayScreenContent(
                 SettingsSwitchItem(SettingsSwitchSpec(
                     checked = uiState.showGamePerformanceOverlay, enabled = !uiState.busy,
                     title = stringResource(R.string.performance_overlay_enable),
-                    description = stringResource(R.string.performance_overlay_edge_hint), onCheckedChange = onEnabledChanged,
+                    onCheckedChange = onEnabledChanged,
                 ))
                 Text(stringResource(R.string.performance_overlay_information), style = MaterialTheme.typography.labelLarge)
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -134,9 +134,14 @@ internal fun SettingsPerformanceOverlayScreenContent(
                     }
                 }
                 var expanded by rememberSaveable { mutableStateOf(false) }
-                TextButton(onClick = { expanded = !expanded }, enabled = enabled,
-                    modifier = Modifier.testTag("performance_overlay_custom")) {
-                    Text(stringResource(R.string.performance_overlay_custom, draft.metrics.size))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(onClick = { expanded = !expanded }, enabled = enabled,
+                        modifier = Modifier.testTag("performance_overlay_custom")) {
+                        Text(stringResource(R.string.performance_overlay_custom, draft.metrics.size))
+                    }
                 }
                 if (expanded) {
                     val groups = listOf(
@@ -159,10 +164,10 @@ internal fun SettingsPerformanceOverlayScreenContent(
                                                 role = Role.Checkbox, onValueChange = { save(draft.withMetric(metric, it)) }),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
+                                        Text(stringResource(metric.titleResId), Modifier.weight(1f).padding(end = 6.dp),
+                                            style = MaterialTheme.typography.bodySmall)
                                         Checkbox(checked = selected, onCheckedChange = null,
                                             enabled = enabled && (!selected || draft.metrics.size > 1))
-                                        Text(stringResource(metric.titleResId), Modifier.padding(start = 6.dp),
-                                            style = MaterialTheme.typography.bodySmall)
                                     }
                                 }
                             }
@@ -176,11 +181,11 @@ internal fun SettingsPerformanceOverlayScreenContent(
                     optionLabel = { stringResource(it.titleResId) },
                     onOptionSelected = { save(draft.copy(position = it)) },
                 ))
-                OverlaySlider(R.string.performance_overlay_text_size, draft.textSizeSp, 10..22, enabled,
+                OverlaySlider(R.string.performance_overlay_text_size, draft.textSizeSp, 10..22, enabled, " sp",
                     onChange = { draft = draft.copy(textSizeSp = it) }, onFinished = { save(draft) })
-                OverlaySlider(R.string.performance_overlay_opacity, draft.backgroundOpacity, 0..100, enabled,
+                OverlaySlider(R.string.performance_overlay_opacity, draft.backgroundOpacity, 0..100, enabled, "%",
                     onChange = { draft = draft.copy(backgroundOpacity = it) }, onFinished = { save(draft) })
-                OverlaySlider(R.string.performance_overlay_saturation, draft.saturation, 0..100, enabled,
+                OverlaySlider(R.string.performance_overlay_saturation, draft.saturation, 0..100, enabled, "%",
                     onChange = { draft = draft.copy(saturation = it) }, onFinished = { save(draft) })
                 SettingsSwitchItem(SettingsSwitchSpec(
                     checked = unavailable, enabled = enabled,
@@ -195,10 +200,18 @@ internal fun SettingsPerformanceOverlayScreenContent(
 }
 
 @Composable
-private fun OverlaySlider(title: Int, value: Int, range: IntRange, enabled: Boolean, onChange: (Int) -> Unit, onFinished: () -> Unit) {
+private fun OverlaySlider(
+    title: Int,
+    value: Int,
+    range: IntRange,
+    enabled: Boolean,
+    valueSuffix: String = "",
+    onChange: (Int) -> Unit,
+    onFinished: () -> Unit,
+) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(stringResource(title), style = MaterialTheme.typography.bodyMedium)
-        Text(value.toString(), style = MaterialTheme.typography.bodySmall)
+        Text("$value$valueSuffix", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     SettingsDiscreteSlider(value = value.toFloat(), onValueChange = { onChange(it.roundToInt()) },
         onValueChangeFinished = onFinished, valueRange = range.first.toFloat()..range.last.toFloat(),

@@ -273,11 +273,6 @@ private fun SteamCloudSaveModeOptionRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        RadioButton(
-            selected = selected,
-            enabled = controlEnabled,
-            onClick = null,
-        )
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -301,6 +296,11 @@ private fun SteamCloudSaveModeOptionRow(
                 },
             )
         }
+        RadioButton(
+            selected = selected,
+            enabled = controlEnabled,
+            onClick = null,
+        )
     }
 }
 

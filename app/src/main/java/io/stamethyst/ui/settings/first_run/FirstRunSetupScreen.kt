@@ -537,12 +537,6 @@ private fun FirstRunThemeColorOption(
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RadioButton(
-            selected = selected,
-            onClick = null,
-            enabled = settingsControlEnabled(enabled),
-        )
-        Spacer(modifier = Modifier.width(12.dp))
         Box(
             modifier = Modifier
                 .size(20.dp)
@@ -558,6 +552,13 @@ private fun FirstRunThemeColorOption(
         Text(
             text = themeColorDisplayName(themeColor),
             style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(12.dp))
+        RadioButton(
+            selected = selected,
+            onClick = null,
+            enabled = settingsControlEnabled(enabled),
         )
     }
 }

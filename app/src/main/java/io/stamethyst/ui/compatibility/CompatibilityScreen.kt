@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -29,6 +30,7 @@ import io.stamethyst.navigation.currentNavigator
 import io.stamethyst.ui.settings.common.SettingsDropdownField
 import io.stamethyst.ui.settings.common.SettingsDetailLayout
 import io.stamethyst.ui.settings.common.LocalSettingsActionGate
+import io.stamethyst.ui.settings.common.hapticToggleable
 import io.stamethyst.ui.settings.common.settingsControlEnabled
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -567,34 +569,46 @@ private fun CompatibilitySwitchRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     val actionGate = LocalSettingsActionGate.current
+    val controlEnabled = settingsControlEnabled(enabled)
+    val contentAlpha = if (controlEnabled) 1f else 0.38f
     Card(
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.weight(1f)
-                )
-                Switch(
-                    checked = checked,
-                    enabled = settingsControlEnabled(enabled),
-                    onCheckedChange = { changed ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .hapticToggleable(
+                    value = checked,
+                    enabled = enabled,
+                    role = Role.Switch,
+                    onValueChange = { changed ->
                         val action = { onCheckedChange(changed) }
                         if (actionGate != null) actionGate(action) else action()
                     },
                 )
+                .padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
+                )
             }
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodySmall
+            Switch(
+                checked = checked,
+                enabled = controlEnabled,
+                onCheckedChange = null,
             )
         }
     }

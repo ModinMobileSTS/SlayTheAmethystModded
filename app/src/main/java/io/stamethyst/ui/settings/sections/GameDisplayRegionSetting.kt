@@ -108,7 +108,7 @@ internal fun GameResolutionSetting(
     val area = if (geometry != null && initial != null) initial.region.toPixels(geometry.width, geometry.height) else null
     SettingsActionListItem(
         title = stringResource(R.string.settings_game_resolution_title),
-        supportingText = area?.let {
+        trailingText = area?.let {
             stringResource(R.string.settings_game_resolution_dimensions, it.width, it.height)
         },
         enabled = !uiState.busy && initial != null,
@@ -249,9 +249,11 @@ internal fun GameResolutionDialog(
                         )
                     }
                     if (geometry.cutoutBounds.isNotEmpty()) {
-                        TextButton(enabled = controlsEnabled, onClick = {
-                            updateFromPreview(geometry.legacyRegion(true, false))
-                        }) { Text(stringResource(R.string.settings_game_display_avoid_cutout)) }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            TextButton(enabled = controlsEnabled, onClick = {
+                                updateFromPreview(geometry.legacyRegion(true, false))
+                            }) { Text(stringResource(R.string.settings_game_display_avoid_cutout)) }
+                        }
                     }
                 }
                 HorizontalDivider()

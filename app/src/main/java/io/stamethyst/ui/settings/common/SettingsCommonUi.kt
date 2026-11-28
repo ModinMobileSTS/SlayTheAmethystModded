@@ -22,9 +22,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -34,8 +36,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -57,6 +57,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.stamethyst.R
@@ -232,16 +234,11 @@ internal fun <T> SettingsChoiceDialogItem(spec: SettingsChoiceSpec<T>) {
 
     SettingsActionListItem(
         title = spec.title,
-        supportingText = spec.valueText,
+        supportingText = spec.description,
+        trailingText = spec.valueText,
         enabled = spec.enabled,
         onClick = { showDialog = true }
     )
-    spec.description?.let { description ->
-        Text(
-            text = description,
-            style = MaterialTheme.typography.bodySmall
-        )
-    }
 
     if (showDialog) {
         AlertDialog(
@@ -255,18 +252,12 @@ internal fun <T> SettingsChoiceDialogItem(spec: SettingsChoiceSpec<T>) {
                             selected = spec.selectedValue == option,
                             enabled = optionIsEnabled,
                             text = spec.optionLabel(option),
+                            description = spec.optionDescription?.invoke(option),
                             onSelect = {
                                 spec.onOptionSelected(option)
                                 showDialog = false
                             }
                         )
-                        spec.optionDescription?.invoke(option)?.let { description ->
-                            Text(
-                                text = description,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(start = 48.dp)
-                            )
-                        }
                     }
                     spec.dialogDescription?.let { description ->
                         Text(
@@ -295,42 +286,62 @@ internal fun SwitchSettingRow(
     onCheckedChange: (Boolean) -> Unit,
     chipText: String? = null,
 ) {
-    val view = LocalView.current
     val actionGate = LocalSettingsActionGate.current
+    val controlEnabled = settingsControlEnabled(enabled)
+    val contentAlpha = if (controlEnabled) 1f else 0.38f
     Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .hapticToggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = { changed ->
+                    val action = { onCheckedChange(changed) }
+                    if (actionGate != null) actionGate(action) else action()
+                }
+            )
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Switch(
-            checked = checked,
-            enabled = settingsControlEnabled(enabled),
-            onCheckedChange = { changed ->
-                val action = { onCheckedChange(changed) }
-                if (actionGate != null) actionGate(action) else action()
-                performTapHapticFeedback(view)
-            }
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        if (chipText == null) {
-            Text(text = title)
-        } else {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            if (chipText == null) {
                 Text(
                     text = title,
-                    modifier = Modifier.weight(1f, fill = false)
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
                 )
-                SettingsMetadataChip(text = chipText)
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    SettingsMetadataChip(text = chipText)
+                }
+            }
+            description?.takeIf { it.isNotBlank() }?.let { value ->
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
+                )
             }
         }
-    }
-    description?.let { value ->
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall
+        Switch(
+            checked = checked,
+            enabled = controlEnabled,
+            onCheckedChange = null,
         )
     }
 }
@@ -358,35 +369,22 @@ internal fun SettingsActionListItem(
     supportingText: String? = null,
     enabled: Boolean,
     onClick: () -> Unit,
+    trailingText: String? = null,
+    supportingTextColor: Color? = null,
+    supportingTextMaxLines: Int = Int.MAX_VALUE,
 ) {
     val actionGate = LocalSettingsActionGate.current
     val controlEnabled = settingsControlEnabled(enabled)
     val dependenciesReady = LocalSettingsControlsEnabled.current
-    ListItem(
-        headlineContent = {
-            Text(text = title)
-        },
-        supportingContent = supportingText?.let { value ->
-            {
-                Text(
-                    text = value.takeIf { dependenciesReady }.orEmpty(),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        },
-        trailingContent = {
-            Text(
-                text = ">",
-                style = MaterialTheme.typography.titleMedium
-            )
-        },
-        colors = ListItemDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            headlineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (controlEnabled) 1f else 0.38f),
-            supportingColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (controlEnabled) 1f else 0.38f),
-            trailingIconColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (controlEnabled) 1f else 0.38f),
-        ),
+    val contentAlpha = if (controlEnabled) 1f else 0.38f
+    val headlineColor = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
+    val resolvedSupportingColor = (supportingTextColor ?: MaterialTheme.colorScheme.onSurfaceVariant)
+        .copy(alpha = contentAlpha)
+    val trailingColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha)
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier
             .fillMaxWidth()
             .shadow(2.dp, RoundedCornerShape(12.dp), clip = false)
@@ -395,7 +393,58 @@ internal fun SettingsActionListItem(
                 enabled = controlEnabled,
                 onClick = { if (actionGate != null) actionGate(onClick) else onClick() }
             )
-    )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = headlineColor,
+                )
+                if (!supportingText.isNullOrEmpty()) {
+                    Text(
+                        text = supportingText.takeIf { dependenciesReady }.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = resolvedSupportingColor,
+                        maxLines = supportingTextMaxLines,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                if (!trailingText.isNullOrEmpty()) {
+                    Text(
+                        text = trailingText.takeIf { dependenciesReady }.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = trailingColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.End,
+                        modifier = Modifier.widthIn(max = 156.dp),
+                    )
+                }
+                Icon(
+                    painter = painterResource(R.drawable.ic_chevron_right),
+                    contentDescription = null,
+                    tint = trailingColor,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+    }
 }
 
 
@@ -408,32 +457,13 @@ internal fun SettingsDangerActionListItem(
 ) {
     val actionGate = LocalSettingsActionGate.current
     val controlEnabled = settingsControlEnabled(enabled)
-    ListItem(
-        headlineContent = {
-            Text(
-                text = title,
-                color = MaterialTheme.colorScheme.error.copy(alpha = if (controlEnabled) 1f else 0.38f),
-            )
-        },
-        supportingContent = supportingText?.let { value ->
-            {
-                Text(
-                    text = value,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        },
-        trailingContent = {
-            Text(
-                text = ">",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.error.copy(alpha = if (controlEnabled) 1f else 0.38f),
-            )
-        },
-        colors = ListItemDefaults.colors(
-            containerColor = MaterialTheme.colorScheme.errorContainer
-        ),
+    val contentAlpha = if (controlEnabled) 1f else 0.38f
+    val errorColor = MaterialTheme.colorScheme.error.copy(alpha = contentAlpha)
+    val supportingColor = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = contentAlpha)
+
+    Surface(
+        color = MaterialTheme.colorScheme.errorContainer,
+        shape = RoundedCornerShape(12.dp),
         modifier = Modifier
             .fillMaxWidth()
             .shadow(2.dp, RoundedCornerShape(12.dp), clip = false)
@@ -442,7 +472,42 @@ internal fun SettingsDangerActionListItem(
                 enabled = controlEnabled,
                 onClick = { if (actionGate != null) actionGate(onClick) else onClick() }
             )
-    )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = errorColor,
+                )
+                if (!supportingText.isNullOrEmpty()) {
+                    Text(
+                        text = supportingText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = supportingColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Icon(
+                painter = painterResource(R.drawable.ic_chevron_right),
+                contentDescription = null,
+                tint = errorColor,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
 }
 
 
@@ -452,27 +517,45 @@ internal fun SettingsRadioOptionRow(
     enabled: Boolean,
     text: String,
     onSelect: () -> Unit,
+    description: String? = null,
+    descriptionColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
+    val controlEnabled = settingsControlEnabled(enabled)
+    val contentAlpha = if (controlEnabled) 1f else 0.38f
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
             .hapticToggleable(
                 value = selected,
-                enabled = settingsControlEnabled(enabled),
+                enabled = enabled,
+                role = Role.RadioButton,
                 onValueChange = { onSelect() }
             )
             .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = text,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
+            )
+            description?.takeIf { it.isNotBlank() }?.let { value ->
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = descriptionColor.copy(alpha = contentAlpha),
+                )
+            }
+        }
         RadioButton(
             selected = selected,
             onClick = null,
-            enabled = settingsControlEnabled(enabled)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = text,
-            modifier = Modifier.weight(1f)
+            enabled = controlEnabled,
         )
     }
 }
@@ -495,17 +578,12 @@ internal fun <T> SettingsDropdownField(
 
     SettingsActionListItem(
         title = label,
-        supportingText = valueText,
+        supportingText = supportingText,
+        trailingText = valueText,
+        supportingTextColor = supportingTextColor,
         enabled = enabled,
         onClick = { showDialog = true }
     )
-    supportingText?.let {
-        Text(
-            text = it,
-            color = supportingTextColor,
-            style = MaterialTheme.typography.bodySmall
-        )
-    }
 
     if (showDialog) {
         AlertDialog(
@@ -519,23 +597,12 @@ internal fun <T> SettingsDropdownField(
                             selected = valueText == optionLabel(option),
                             enabled = optionIsEnabled,
                             text = optionLabel(option),
+                            description = optionDescription?.invoke(option),
                             onSelect = {
                                 onOptionSelected(option)
                                 showDialog = false
                             }
                         )
-                        optionDescription?.invoke(option)?.let { description ->
-                            Text(
-                                text = description,
-                                color = if (optionIsEnabled) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(start = 48.dp)
-                            )
-                        }
                     }
                     supportingText?.let { description ->
                         Text(
@@ -610,12 +677,14 @@ internal fun Modifier.hapticClickable(
 internal fun Modifier.hapticToggleable(
     value: Boolean,
     enabled: Boolean,
+    role: Role? = null,
     onValueChange: (Boolean) -> Unit,
 ): Modifier = composed {
     val view = LocalView.current
     toggleable(
         value = value,
         enabled = settingsControlEnabled(enabled),
+        role = role,
         onValueChange = { changed ->
             performTapHapticFeedback(view)
             onValueChange(changed)

@@ -196,11 +196,16 @@ fun LauncherMobileGluesSettingsScreen(
                             onCheckedChange = { showCustomSettings = it }
                         )
                     )
-                    TextButton(
-                        onClick = { actionGate { viewModel.onResetMobileGluesSettings(activity) } },
-                        enabled = settingsControlEnabled(!uiState.busy)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.End,
                     ) {
-                        Text(stringResource(R.string.mobileglues_reset_defaults))
+                        TextButton(
+                            onClick = { actionGate { viewModel.onResetMobileGluesSettings(activity) } },
+                            enabled = settingsControlEnabled(!uiState.busy)
+                        ) {
+                            Text(stringResource(R.string.mobileglues_reset_defaults))
+                        }
                     }
                 }
 

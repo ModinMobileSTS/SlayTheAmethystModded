@@ -41,8 +41,8 @@ internal fun SaveImportConfirmationDialog(
                             value = index == state.candidateIndex, enabled = !busy, role = Role.RadioButton,
                             onValueChange = { onCandidate(index) },
                         ), verticalAlignment = Alignment.CenterVertically) {
+                            Text(state.candidates[index].prefix.ifEmpty { "/" }, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                             RadioButton(selected = index == state.candidateIndex, onClick = null, enabled = !busy)
-                            Text(state.candidates[index].prefix.ifEmpty { "/" }, style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -88,7 +88,15 @@ internal fun SaveImportConfirmationDialog(
                                     value = entry.path in selected, enabled = enabled, role = Role.Checkbox,
                                     onValueChange = { checked -> selected = ArrayList(if (checked) selected + entry.path else selected - entry.path) },
                                 ).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(checked = entry.path in selected, onCheckedChange = null, enabled = enabled)
+                                    Icon(when(entry.change) {
+                                        SaveArchiveResolver.Change.ADDED -> Icons.Add
+                                        SaveArchiveResolver.Change.REPLACED -> Icons.Sync
+                                        SaveArchiveResolver.Change.UNCHANGED -> Icons.DragHandle
+                                    }, stringResource(when(entry.change) {
+                                        SaveArchiveResolver.Change.ADDED -> R.string.save_import_added
+                                        SaveArchiveResolver.Change.REPLACED -> R.string.save_import_replaced
+                                        SaveArchiveResolver.Change.UNCHANGED -> R.string.save_import_same
+                                    }), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                                     Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                                         Text(entry.character ?: when(entry.category) {
                                             SaveImportPreview.Category.UNLOCKS -> stringResource(R.string.save_import_unlocks)
@@ -100,15 +108,7 @@ internal fun SaveImportConfirmationDialog(
                                         val ascension = entry.fields.firstOrNull { it.key.equals("ASCENSION_LEVEL", true) }
                                         if (ascension != null) Text(stringResource(R.string.save_import_ascension, ascension.before ?: "—", ascension.after ?: "—"), style = MaterialTheme.typography.bodySmall)
                                     }
-                                    Icon(when(entry.change) {
-                                        SaveArchiveResolver.Change.ADDED -> Icons.Add
-                                        SaveArchiveResolver.Change.REPLACED -> Icons.Sync
-                                        SaveArchiveResolver.Change.UNCHANGED -> Icons.DragHandle
-                                    }, stringResource(when(entry.change) {
-                                        SaveArchiveResolver.Change.ADDED -> R.string.save_import_added
-                                        SaveArchiveResolver.Change.REPLACED -> R.string.save_import_replaced
-                                        SaveArchiveResolver.Change.UNCHANGED -> R.string.save_import_same
-                                    }), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    Checkbox(checked = entry.path in selected, onCheckedChange = null, enabled = enabled)
                                 }
                             }
                         }

@@ -165,7 +165,7 @@ internal fun SettingsAppearanceSection(
         if (settingTitleResId == null || settingTitleResId == R.string.settings_theme_color_title) {
             SettingsActionListItem(
                 title = stringResource(R.string.settings_theme_color_title),
-                supportingText = themeColorDisplayName(uiState.themeColor),
+                trailingText = themeColorDisplayName(uiState.themeColor),
                 enabled = !uiState.busy,
                 onClick = { showThemeColorDialog = true }
             )
@@ -218,7 +218,7 @@ internal fun SettingsAppearanceSection(
         if (settingTitleResId == null || settingTitleResId == R.string.settings_boot_overlay_style_title) {
             SettingsActionListItem(
                 title = stringResource(R.string.settings_boot_overlay_style_title),
-                supportingText = bootOverlayStyleDisplayName(uiState.bootOverlayStyle),
+                trailingText = bootOverlayStyleDisplayName(uiState.bootOverlayStyle),
                 enabled = !uiState.busy && uiState.slingBreakDependencyProgress == null,
                 onClick = { showBootOverlayStyleDialog = true }
             )
@@ -229,7 +229,7 @@ internal fun SettingsAppearanceSection(
             settingTitleResId == R.string.settings_boot_overlay_custom_image_title) {
             SettingsActionListItem(
                 title = stringResource(R.string.settings_boot_overlay_custom_image_title),
-                supportingText = bootOverlayCustomImageSummary(uiState.bootOverlayImageConfig),
+                trailingText = bootOverlayCustomImageSummary(uiState.bootOverlayImageConfig),
                 enabled = !uiState.busy && uiState.bootOverlayStyle == BootOverlayStyle.MODERN,
                 onClick = { showBootOverlayCustomImageDialog = true }
             )
@@ -239,7 +239,7 @@ internal fun SettingsAppearanceSection(
             settingTitleResId == R.string.settings_loading_animation_title) {
             SettingsActionListItem(
                 title = stringResource(R.string.settings_loading_animation_title),
-                supportingText = loadingAnimationDisplayName(uiState.bootOverlayAnimation),
+                trailingText = loadingAnimationDisplayName(uiState.bootOverlayAnimation),
                 enabled = !uiState.busy && uiState.bootOverlayStyle.supportsLoadingAnimation,
                 onClick = { showBootOverlayAnimationDialog = true }
             )
@@ -491,11 +491,16 @@ internal fun BootOverlayCustomImageDialogContent(
                 }
             }
         }
-        HapticTextButton(
-            onClick = onReset,
-            enabled = enabled && config.hasCustomImages
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
         ) {
-            Text(stringResource(R.string.settings_boot_overlay_custom_image_reset))
+            HapticTextButton(
+                onClick = onReset,
+                enabled = enabled && config.hasCustomImages
+            ) {
+                Text(stringResource(R.string.settings_boot_overlay_custom_image_reset))
+            }
         }
     }
 }
@@ -667,13 +672,6 @@ internal fun BootOverlayImageModeOption(
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RadioButton(
-            selected = selected,
-            onClick = null,
-            enabled = settingsControlEnabled(enabled),
-            modifier = Modifier.size(28.dp)
-        )
-        Spacer(modifier = Modifier.width(4.dp))
         Text(
             text = title,
             style = MaterialTheme.typography.labelLarge,
@@ -682,6 +680,13 @@ internal fun BootOverlayImageModeOption(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
+        )
+        Spacer(modifier = Modifier.width(4.dp))
+        RadioButton(
+            selected = selected,
+            onClick = null,
+            enabled = settingsControlEnabled(enabled),
+            modifier = Modifier.size(28.dp)
         )
     }
 }
@@ -859,13 +864,6 @@ internal fun BootOverlayStyleOption(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                RadioButton(
-                    selected = selected,
-                    onClick = null,
-                    enabled = settingsControlEnabled(enabled),
-                    modifier = Modifier.size(28.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = bootOverlayStyleDisplayName(style),
                     color = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant,
@@ -874,6 +872,13 @@ internal fun BootOverlayStyleOption(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                RadioButton(
+                    selected = selected,
+                    onClick = null,
+                    enabled = settingsControlEnabled(enabled),
+                    modifier = Modifier.size(28.dp)
                 )
             }
         }
@@ -987,15 +992,18 @@ internal fun ThemeColorOptionRow(
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        ThemeColorSwatch(themeColor = themeColor, selected = selected)
+        Spacer(modifier = Modifier.width(12.dp))
+        Text(
+            text = themeColorDisplayName(themeColor),
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(modifier = Modifier.width(10.dp))
         RadioButton(
             selected = selected,
             onClick = null,
             enabled = settingsControlEnabled(enabled)
         )
-        Spacer(modifier = Modifier.width(10.dp))
-        ThemeColorSwatch(themeColor = themeColor, selected = selected)
-        Spacer(modifier = Modifier.width(12.dp))
-        Text(text = themeColorDisplayName(themeColor))
     }
 }
 

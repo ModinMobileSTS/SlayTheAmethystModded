@@ -227,10 +227,7 @@ internal fun SettingsSteamCloudSection(
         SettingsDependencyContent(uiState, SettingsLoadDomain.STEAM_SAVES) {
             SettingsActionListItem(
                 title = stringResource(R.string.settings_steam_cloud_save_settings_title),
-                supportingText = stringResource(
-                    R.string.settings_steam_cloud_save_settings_summary,
-                    currentSaveModeText,
-                ),
+                trailingText = currentSaveModeText,
                 enabled = !uiState.busy,
                 onClick = actions.onOpenSteamCloudSaveSettings,
             )

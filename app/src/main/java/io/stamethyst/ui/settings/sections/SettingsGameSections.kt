@@ -501,7 +501,7 @@ internal fun SettingsPlayerNameAction(
 
     SettingsActionListItem(
         title = stringResource(R.string.settings_player_name_dialog_title),
-        supportingText = uiState.playerName,
+        trailingText = uiState.playerName,
         enabled = !uiState.busy,
         onClick = {
             pendingPlayerName = uiState.playerName

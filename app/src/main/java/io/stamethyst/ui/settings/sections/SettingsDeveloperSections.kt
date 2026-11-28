@@ -15,6 +15,7 @@ import android.content.Intent
 import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.animation.AnimatedVisibility
@@ -327,17 +328,22 @@ internal fun LauncherDeveloperSettingsScreenContent(
                                 null
                             },
                         )
-                        HapticTextButton(
-                            enabled = !uiState.busy,
-                            onClick = {
-                                localTestEndpointInputInvalid = !onLocalTestEndpointsChanged(
-                                    localTestOnlineServiceBaseUrl,
-                                    localTestConfigServerUrl,
-                                    localTestEntryNodeUrl,
-                                )
-                            },
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
                         ) {
-                            Text(stringResource(R.string.settings_cloud_control_test_save_endpoints))
+                            HapticTextButton(
+                                enabled = !uiState.busy,
+                                onClick = {
+                                    localTestEndpointInputInvalid = !onLocalTestEndpointsChanged(
+                                        localTestOnlineServiceBaseUrl,
+                                        localTestConfigServerUrl,
+                                        localTestEntryNodeUrl,
+                                    )
+                                },
+                            ) {
+                                Text(stringResource(R.string.settings_cloud_control_test_save_endpoints))
+                            }
                         }
                     }
                 }
@@ -781,10 +787,6 @@ internal fun SettingsDeveloperRuntimeSection(
 
     if (settingTitleResId == null || settingTitleResId == R.string.settings_system_game_mode_title) SettingsDependencyContent(uiState, SettingsLoadDomain.GAME_MODE) {
         SettingsSystemGameModeSetting(uiState)
-        Text(
-            text = uiState.systemGameModeDescription.takeIf { settingsControlEnabled() }.orEmpty(),
-            style = MaterialTheme.typography.bodySmall
-        )
     }
 
     if (settingTitleResId == null || settingTitleResId == R.string.settings_boot_overlay_manual_enabled) SettingsSwitchItem(
@@ -1128,9 +1130,8 @@ internal fun SettingsSystemGameModeSetting(uiState: SettingsScreenViewModel.UiSt
     var showDialog by rememberSaveable { mutableStateOf(false) }
     SettingsActionListItem(
         title = stringResource(R.string.settings_system_game_mode_title),
-        supportingText = stringResource(
-            R.string.settings_system_game_mode_summary, uiState.systemGameModeDisplayName,
-        ),
+        supportingText = uiState.systemGameModeDescription,
+        trailingText = uiState.systemGameModeDisplayName,
         enabled = !uiState.busy,
         onClick = { showDialog = true },
     )

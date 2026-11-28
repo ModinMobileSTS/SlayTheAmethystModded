@@ -148,11 +148,6 @@ private fun SteamCloudSyncBlacklistOptionRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Checkbox(
-            checked = selected,
-            enabled = controlEnabled,
-            onCheckedChange = null,
-        )
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -178,5 +173,10 @@ private fun SteamCloudSyncBlacklistOptionRow(
                 )
             }
         }
+        Checkbox(
+            checked = selected,
+            enabled = controlEnabled,
+            onCheckedChange = null,
+        )
     }
 }

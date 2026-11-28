@@ -357,8 +357,16 @@ internal fun LlmSettingsContent(
             )
         }
         if (viewModel.saveError) {
-            Column {
-                Text(stringResource(R.string.llm_save_failed), color = MaterialTheme.colorScheme.error)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    stringResource(R.string.llm_save_failed),
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
                 TextButton(onClick = viewModel::retrySave) { Text(stringResource(R.string.llm_retry)) }
             }
         }
@@ -534,8 +542,8 @@ internal fun LlmSettingsContent(
                                     }),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                Text(model, Modifier.weight(1f).padding(end = 8.dp))
                                 RadioButton(selected = modelName == model, onClick = null)
-                                Text(model, Modifier.weight(1f).padding(start = 8.dp))
                             }
                             IconButton(onClick = {
                                 viewModel.removeModel(model)
