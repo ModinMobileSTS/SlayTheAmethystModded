@@ -121,6 +121,13 @@ internal fun LauncherSettingsScreenPreview() {
              targetFpsOptions = listOf(120f, 60f, 40f, 30f, 24f),
             keepScreenOnTimeoutMinuteOptions = listOf(0, 5, 10, 30, 60),
             updateStatusSummary = "最近检查：2026-03-09 11:20\n远端版本：1.0.6-hotfix1\n结果：发现新版本\n下载源：gh-proxy.com",
+            updateLastCheckedAtText = "03-09 11:20",
+            updateLastKnownRemoteTag = "1.0.6-hotfix1",
+            updateLastMetadataSourceDisplayName = "gh-proxy.com",
+            updateHasStoredUpdateAvailable = true,
+            slingBreakInstalledVersion = "v0.3.2",
+            slingBreakLastCheckedAtText = "03-09 11:20",
+            slingBreakLastMetadataSourceDisplayName = "gh-proxy.com",
         ),
         feedbackSubmissionNotice = FeedbackSubmissionNotice(
             title = "反馈已提交",
@@ -360,6 +367,7 @@ internal fun LauncherSettingsLauncherScreenContent(
     onAutoCheckUpdatesChanged: (Boolean) -> Unit = {},
     onPreferredUpdateMirrorChanged: (UpdateSource) -> Unit = {},
     onManualCheckUpdates: () -> Unit = {},
+    onShowUpdatePrompt: () -> Unit = {},
     onCheckSlingBreakUpdates: () -> Unit = {},
     onInstallSlingBreakUpdate: () -> Unit = {},
     onOpenReleaseHistory: () -> Unit = {},
@@ -409,13 +417,18 @@ internal fun LauncherSettingsLauncherScreenContent(
             }
         }
         item {
-            SettingsSectionCard(title = stringResource(R.string.update_section_title), iconResId = R.drawable.ic_settings_update) {
+            SettingsSectionCard(
+                title = stringResource(R.string.update_section_title),
+                iconResId = R.drawable.ic_settings_update,
+                trailingAction = { UpdateSectionHeaderBadge(uiState) },
+            ) {
                 SettingsUpdateSection(
                     uiState = uiState,
                     actions = UpdateSettingsActions(
                         onAutoCheckUpdatesChanged = onAutoCheckUpdatesChanged,
                         onPreferredUpdateMirrorChanged = onPreferredUpdateMirrorChanged,
                         onManualCheckUpdates = onManualCheckUpdates,
+                        onShowUpdatePrompt = onShowUpdatePrompt,
                         onCheckSlingBreakUpdates = onCheckSlingBreakUpdates,
                         onInstallSlingBreakUpdate = onInstallSlingBreakUpdate,
                         onOpenReleaseHistory = onOpenReleaseHistory,

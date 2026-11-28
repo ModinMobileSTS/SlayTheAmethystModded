@@ -128,6 +128,7 @@ fun LauncherSettingsLauncherScreen(
             viewModel.onPreferredUpdateMirrorChanged(activity, source)
         },
         onManualCheckUpdates = { viewModel.onManualCheckUpdates(activity) },
+        onShowUpdatePrompt = viewModel::showUpdatePrompt,
         onCheckSlingBreakUpdates = { viewModel.checkSlingBreakUpdates(activity) },
         onInstallSlingBreakUpdate = { viewModel.installSlingBreakUpdate(activity) },
         onOpenReleaseHistory = { viewModel.onOpenReleaseHistory(activity) },

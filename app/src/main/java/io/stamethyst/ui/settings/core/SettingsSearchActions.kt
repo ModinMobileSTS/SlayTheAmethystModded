@@ -64,6 +64,7 @@ internal fun settingsSearchActions(
         onAutoCheckUpdatesChanged = { viewModel.onAutoCheckUpdatesChanged(activity, it) },
         onPreferredUpdateMirrorChanged = { viewModel.onPreferredUpdateMirrorChanged(activity, it) },
         onManualCheckUpdates = { viewModel.onManualCheckUpdates(activity) },
+        onShowUpdatePrompt = viewModel::showUpdatePrompt,
         onOpenReleaseHistory = { viewModel.onOpenReleaseHistory(activity) },
         onDismissReleaseHistoryDialog = viewModel::dismissReleaseHistoryDialog,
         onCheckSlingBreakUpdates = { viewModel.checkSlingBreakUpdates(activity) },

@@ -1022,6 +1022,38 @@ object LauncherPreferences {
         LauncherConfig.saveLastUpdateErrorSummary(context, summary)
     }
 
+    fun readSlingBreakLastUpdateCheckAtMs(context: Context): Long {
+        return LauncherConfig.readSlingBreakLastUpdateCheckAtMs(context)
+    }
+
+    fun saveSlingBreakLastUpdateCheckAtMs(context: Context, timestampMs: Long) {
+        LauncherConfig.saveSlingBreakLastUpdateCheckAtMs(context, timestampMs)
+    }
+
+    fun readSlingBreakLastKnownRemoteTag(context: Context): String? {
+        return LauncherConfig.readSlingBreakLastKnownRemoteTag(context)
+    }
+
+    fun saveSlingBreakLastKnownRemoteTag(context: Context, tag: String?) {
+        LauncherConfig.saveSlingBreakLastKnownRemoteTag(context, tag)
+    }
+
+    fun readSlingBreakLastSuccessfulMetadataSourceId(context: Context): String? {
+        return LauncherConfig.readSlingBreakLastSuccessfulMetadataSourceId(context)
+    }
+
+    fun saveSlingBreakLastSuccessfulMetadataSourceId(context: Context, sourceId: String?) {
+        LauncherConfig.saveSlingBreakLastSuccessfulMetadataSourceId(context, sourceId)
+    }
+
+    fun readSlingBreakLastUpdateErrorSummary(context: Context): String? {
+        return LauncherConfig.readSlingBreakLastUpdateErrorSummary(context)
+    }
+
+    fun saveSlingBreakLastUpdateErrorSummary(context: Context, summary: String?) {
+        LauncherConfig.saveSlingBreakLastUpdateErrorSummary(context, summary)
+    }
+
     fun isFirstRunSetupCompleted(context: Context): Boolean {
         return LauncherConfig.isFirstRunSetupCompleted(context)
     }

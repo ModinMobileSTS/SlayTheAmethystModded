@@ -254,6 +254,14 @@ object LauncherConfig {
     private const val PREF_KEY_LAST_SUCCESSFUL_METADATA_SOURCE_ID = "last_successful_metadata_source_id"
     private const val PREF_KEY_LAST_SUCCESSFUL_DOWNLOAD_SOURCE_ID = "last_successful_download_source_id"
     private const val PREF_KEY_LAST_UPDATE_ERROR_SUMMARY = "last_update_error_summary"
+    private const val PREF_KEY_SLING_BREAK_LAST_UPDATE_CHECK_AT_MS =
+        "sling_break_last_update_check_at_ms"
+    private const val PREF_KEY_SLING_BREAK_LAST_KNOWN_REMOTE_TAG =
+        "sling_break_last_known_remote_tag"
+    private const val PREF_KEY_SLING_BREAK_LAST_SUCCESSFUL_METADATA_SOURCE_ID =
+        "sling_break_last_successful_metadata_source_id"
+    private const val PREF_KEY_SLING_BREAK_LAST_UPDATE_ERROR_SUMMARY =
+        "sling_break_last_update_error_summary"
     private const val PREF_KEY_FIRST_RUN_SETUP_COMPLETED = "first_run_setup_completed"
     private const val PREF_KEY_BASIC_TUTORIAL_NOTICE_DISMISSED = "basic_tutorial_notice_dismissed"
     private const val PREF_KEY_DEVELOPER_SETTINGS_WARNING_DISMISSED =
@@ -2714,6 +2722,64 @@ object LauncherConfig {
                 remove(PREF_KEY_LAST_UPDATE_ERROR_SUMMARY)
             } else {
                 putString(PREF_KEY_LAST_UPDATE_ERROR_SUMMARY, summary.trim())
+            }
+        }
+    }
+
+    fun readSlingBreakLastUpdateCheckAtMs(context: Context): Long {
+        return prefs(context).getLong(PREF_KEY_SLING_BREAK_LAST_UPDATE_CHECK_AT_MS, 0L)
+    }
+
+    fun saveSlingBreakLastUpdateCheckAtMs(context: Context, timestampMs: Long) {
+        prefs(context).edit {
+            putLong(PREF_KEY_SLING_BREAK_LAST_UPDATE_CHECK_AT_MS, timestampMs)
+        }
+    }
+
+    fun readSlingBreakLastKnownRemoteTag(context: Context): String? {
+        return prefs(context).getString(PREF_KEY_SLING_BREAK_LAST_KNOWN_REMOTE_TAG, null)
+            ?.trim()
+            ?.ifEmpty { null }
+    }
+
+    fun saveSlingBreakLastKnownRemoteTag(context: Context, tag: String?) {
+        prefs(context).edit {
+            if (tag.isNullOrBlank()) {
+                remove(PREF_KEY_SLING_BREAK_LAST_KNOWN_REMOTE_TAG)
+            } else {
+                putString(PREF_KEY_SLING_BREAK_LAST_KNOWN_REMOTE_TAG, tag.trim())
+            }
+        }
+    }
+
+    fun readSlingBreakLastSuccessfulMetadataSourceId(context: Context): String? {
+        return prefs(context).getString(PREF_KEY_SLING_BREAK_LAST_SUCCESSFUL_METADATA_SOURCE_ID, null)
+            ?.trim()
+            ?.ifEmpty { null }
+    }
+
+    fun saveSlingBreakLastSuccessfulMetadataSourceId(context: Context, sourceId: String?) {
+        prefs(context).edit {
+            if (sourceId.isNullOrBlank()) {
+                remove(PREF_KEY_SLING_BREAK_LAST_SUCCESSFUL_METADATA_SOURCE_ID)
+            } else {
+                putString(PREF_KEY_SLING_BREAK_LAST_SUCCESSFUL_METADATA_SOURCE_ID, sourceId.trim())
+            }
+        }
+    }
+
+    fun readSlingBreakLastUpdateErrorSummary(context: Context): String? {
+        return prefs(context).getString(PREF_KEY_SLING_BREAK_LAST_UPDATE_ERROR_SUMMARY, null)
+            ?.trim()
+            ?.ifEmpty { null }
+    }
+
+    fun saveSlingBreakLastUpdateErrorSummary(context: Context, summary: String?) {
+        prefs(context).edit {
+            if (summary.isNullOrBlank()) {
+                remove(PREF_KEY_SLING_BREAK_LAST_UPDATE_ERROR_SUMMARY)
+            } else {
+                putString(PREF_KEY_SLING_BREAK_LAST_UPDATE_ERROR_SUMMARY, summary.trim())
             }
         }
     }

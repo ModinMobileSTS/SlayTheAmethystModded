@@ -190,7 +190,16 @@ internal object SettingsRepository {
         val preferredUpdateMirror: UpdateSource,
         val availableUpdateMirrors: List<UpdateSource>,
         val currentVersionText: String,
-        val statusSummary: String
+        val statusSummary: String,
+        val lastCheckedAtText: String? = null,
+        val lastKnownRemoteTag: String? = null,
+        val lastMetadataSourceDisplayName: String? = null,
+        val lastErrorSummary: String? = null,
+        val hasStoredUpdateAvailable: Boolean = false,
+        val slingBreakLastCheckedAtText: String? = null,
+        val slingBreakLastKnownRemoteTag: String? = null,
+        val slingBreakLastMetadataSourceDisplayName: String? = null,
+        val slingBreakLastErrorSummary: String? = null,
     )
 
     fun loadThemeMode(context: Context): LauncherThemeMode {
@@ -371,12 +380,34 @@ internal object SettingsRepository {
     }
 
     fun loadUpdateStateSnapshot(context: Context): UpdateStateSnapshot {
+        val lastCheckedAtMs = LauncherPreferences.readLastUpdateCheckAtMs(context)
+        val remoteTag = LauncherPreferences.readLastKnownRemoteTag(context)
+        val errorSummary = LauncherPreferences.readLastUpdateErrorSummary(context)
+        val hasStoredUpdate = errorSummary.isNullOrBlank() &&
+            !remoteTag.isNullOrBlank() &&
+            LauncherUpdateVersioning.isRemoteNewer(BuildConfig.VERSION_NAME, remoteTag)
+        val slingBreakLastCheckedAtMs = LauncherPreferences.readSlingBreakLastUpdateCheckAtMs(context)
         return UpdateStateSnapshot(
             autoCheckUpdatesEnabled = LauncherPreferences.isAutoCheckUpdatesEnabled(context),
             preferredUpdateMirror = UpdateMirrorManager.current(context),
             availableUpdateMirrors = UpdateMirrorManager.selectableSources(context),
             currentVersionText = BuildConfig.VERSION_NAME,
-            statusSummary = buildUpdateStatusSummary(context)
+            statusSummary = buildUpdateStatusSummary(context),
+            lastCheckedAtText = lastCheckedAtMs.takeIf { it > 0L }?.let(::formatCompactUpdateCheckTime),
+            lastKnownRemoteTag = remoteTag,
+            lastMetadataSourceDisplayName = resolveUpdateSourceDisplayName(
+                LauncherPreferences.readLastSuccessfulMetadataSourceId(context)
+            ),
+            lastErrorSummary = errorSummary,
+            hasStoredUpdateAvailable = hasStoredUpdate,
+            slingBreakLastCheckedAtText = slingBreakLastCheckedAtMs
+                .takeIf { it > 0L }
+                ?.let(::formatCompactUpdateCheckTime),
+            slingBreakLastKnownRemoteTag = LauncherPreferences.readSlingBreakLastKnownRemoteTag(context),
+            slingBreakLastMetadataSourceDisplayName = resolveUpdateSourceDisplayName(
+                LauncherPreferences.readSlingBreakLastSuccessfulMetadataSourceId(context)
+            ),
+            slingBreakLastErrorSummary = LauncherPreferences.readSlingBreakLastUpdateErrorSummary(context),
         )
     }
 
@@ -695,6 +726,11 @@ internal object SettingsRepository {
 
     private fun formatUpdateCheckTime(timestampMs: Long): String {
         return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+            .format(Date(timestampMs))
+    }
+
+    private fun formatCompactUpdateCheckTime(timestampMs: Long): String {
+        return SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
             .format(Date(timestampMs))
     }
 }

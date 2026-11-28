@@ -415,6 +415,11 @@ class SettingsScreenViewModel : ViewModel() {
         val slingBreakUpdateChecking: Boolean = false,
         val slingBreakUpdateStatus: String = "",
         val slingBreakUpdateRelease: io.stamethyst.backend.update.UpdateReleaseInfo? = null,
+        val slingBreakUpdateAvailable: Boolean = false,
+        val slingBreakLastCheckedAtText: String? = null,
+        val slingBreakLastKnownRemoteTag: String? = null,
+        val slingBreakLastMetadataSourceDisplayName: String? = null,
+        val slingBreakLastErrorSummary: String? = null,
         val bootOverlayAnimation: BootOverlayAnimation =
             LauncherPreferences.DEFAULT_BOOT_OVERLAY_ANIMATION,
         val bootOverlayImageConfig: BootOverlayImageConfig = BootOverlayImageConfig(
@@ -515,6 +520,11 @@ class SettingsScreenViewModel : ViewModel() {
         val availableUpdateMirrors: List<UpdateSource> = UpdateMirrorManager.selectableSources(),
         val currentVersionText: String = BuildConfig.VERSION_NAME,
         val updateStatusSummary: String = "",
+        val updateLastCheckedAtText: String? = null,
+        val updateLastKnownRemoteTag: String? = null,
+        val updateLastMetadataSourceDisplayName: String? = null,
+        val updateLastErrorSummary: String? = null,
+        val updateHasStoredUpdateAvailable: Boolean = false,
         val updateCheckInProgress: Boolean = false,
         val availableUpdatePromptState: UpdatePromptState? = null,
         val updatePromptState: UpdatePromptState? = null,
@@ -663,6 +673,8 @@ class SettingsScreenViewModel : ViewModel() {
     }
 
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+    // Start update checks without waiting for unrelated settings work.
+    private val launcherUpdateCheckExecutor = Executors.newSingleThreadExecutor()
     private val refreshExecutors = SettingsLoadDomain.entries.associateWith {
         Executors.newSingleThreadExecutor()
     }
@@ -835,27 +847,70 @@ class SettingsScreenViewModel : ViewModel() {
     fun checkSlingBreakUpdates(host: Activity) {
         if (uiState.slingBreakUpdateChecking || uiState.slingBreakDependencyProgress != null) return
         val context = host.applicationContext
-        uiState = uiState.copy(slingBreakUpdateChecking = true, slingBreakUpdateStatus = "", slingBreakUpdateRelease = null,
-            slingBreakInstalledVersion = SlingBreakInstallation.read(context)?.rawTagName.orEmpty())
+        uiState = uiState.copy(
+            slingBreakUpdateChecking = true,
+            slingBreakUpdateStatus = "",
+            slingBreakUpdateRelease = null,
+            slingBreakUpdateAvailable = false,
+            slingBreakInstalledVersion = SlingBreakInstallation.read(context)?.rawTagName.orEmpty(),
+        )
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         Thread({
             val result = runCatching { SlingBreakService.check(context) }.getOrElse {
                 io.stamethyst.backend.update.UpdateCheckExecutionResult.Failure(it.message.orEmpty())
             }
             main.post {
+                val checkedAtMs = System.currentTimeMillis()
+                LauncherPreferences.saveSlingBreakLastUpdateCheckAtMs(context, checkedAtMs)
                 when (result) {
-                    is io.stamethyst.backend.update.UpdateCheckExecutionResult.Success -> uiState = uiState.copy(
-                        slingBreakUpdateChecking = false,
-                        slingBreakUpdateRelease = result.release.takeIf {
-                            val current = SlingBreakInstallation.read(context)
-                            current == null || io.stamethyst.backend.minigame.SlingBreakReleases.compare(it, current) >= 0
-                        },
-                        slingBreakUpdateStatus = if (result.hasUpdate) context.getString(R.string.godot_update_available, result.release.rawTagName)
-                            else context.getString(R.string.update_status_result_latest),
-                    )
-                    is io.stamethyst.backend.update.UpdateCheckExecutionResult.Failure -> uiState = uiState.copy(
-                        slingBreakUpdateChecking = false, slingBreakUpdateStatus = context.getString(R.string.update_check_result_failed, result.errorSummary),
-                    )
+                    is io.stamethyst.backend.update.UpdateCheckExecutionResult.Success -> {
+                        LauncherPreferences.saveSlingBreakLastKnownRemoteTag(
+                            context,
+                            result.release.rawTagName,
+                        )
+                        LauncherPreferences.saveSlingBreakLastSuccessfulMetadataSourceId(
+                            context,
+                            result.metadataSource.id,
+                        )
+                        LauncherPreferences.saveSlingBreakLastUpdateErrorSummary(context, null)
+                        val snapshot = SettingsRepository.loadUpdateStateSnapshot(context)
+                        uiState = uiState.copy(
+                            slingBreakUpdateChecking = false,
+                            slingBreakUpdateRelease = result.release.takeIf {
+                                val current = SlingBreakInstallation.read(context)
+                                current == null || io.stamethyst.backend.minigame.SlingBreakReleases.compare(it, current) >= 0
+                            },
+                            slingBreakUpdateAvailable = result.hasUpdate,
+                            slingBreakUpdateStatus = if (result.hasUpdate) context.getString(R.string.godot_update_available, result.release.rawTagName)
+                                else context.getString(R.string.update_status_result_latest),
+                            slingBreakLastCheckedAtText = snapshot.slingBreakLastCheckedAtText,
+                            slingBreakLastKnownRemoteTag = snapshot.slingBreakLastKnownRemoteTag,
+                            slingBreakLastMetadataSourceDisplayName = snapshot.slingBreakLastMetadataSourceDisplayName,
+                            slingBreakLastErrorSummary = snapshot.slingBreakLastErrorSummary,
+                        )
+                    }
+                    is io.stamethyst.backend.update.UpdateCheckExecutionResult.Failure -> {
+                        val errorSummary = result.errorSummary.ifBlank {
+                            context.getString(R.string.update_status_result_failed)
+                        }
+                        LauncherPreferences.saveSlingBreakLastUpdateErrorSummary(context, errorSummary)
+                        result.release?.let {
+                            LauncherPreferences.saveSlingBreakLastKnownRemoteTag(context, it.rawTagName)
+                        }
+                        result.metadataSource?.let {
+                            LauncherPreferences.saveSlingBreakLastSuccessfulMetadataSourceId(context, it.id)
+                        }
+                        val snapshot = SettingsRepository.loadUpdateStateSnapshot(context)
+                        uiState = uiState.copy(
+                            slingBreakUpdateChecking = false,
+                            slingBreakUpdateAvailable = false,
+                            slingBreakUpdateStatus = context.getString(R.string.update_check_result_failed, errorSummary),
+                            slingBreakLastCheckedAtText = snapshot.slingBreakLastCheckedAtText,
+                            slingBreakLastKnownRemoteTag = snapshot.slingBreakLastKnownRemoteTag,
+                            slingBreakLastMetadataSourceDisplayName = snapshot.slingBreakLastMetadataSourceDisplayName,
+                            slingBreakLastErrorSummary = snapshot.slingBreakLastErrorSummary,
+                        )
+                    }
                 }
             }
         }, "slingbreak-update-check").start()
@@ -901,16 +956,27 @@ class SettingsScreenViewModel : ViewModel() {
             uiState = uiState.copy(slingBreakDependencyProgress = progress, slingBreakDownloadMessage = message)
         }, slingBreakMirrorSwitchController, release, { failure ->
             slingBreakMirrorSwitchController.removeSlowDownloadListener(listener)
-            if (failure == null && slingBreakSelectAfterInstall) LauncherPreferences.saveBootOverlayStyle(context, BootOverlayStyle.GODOT_SLING_BREAK)
+            if (failure == null) {
+                if (slingBreakSelectAfterInstall) {
+                    LauncherPreferences.saveBootOverlayStyle(context, BootOverlayStyle.GODOT_SLING_BREAK)
+                }
+                val installedTag = SlingBreakInstallation.read(context)?.rawTagName.orEmpty()
+                if (installedTag.isNotBlank()) {
+                    LauncherPreferences.saveSlingBreakLastKnownRemoteTag(context, installedTag)
+                }
+                LauncherPreferences.saveSlingBreakLastUpdateErrorSummary(context, null)
+            }
+            val installedTag = SlingBreakInstallation.read(context)?.rawTagName.orEmpty()
             uiState = uiState.copy(
                 slingBreakDependencyProgress = null,
                 slingBreakDependencyFailure = failure,
                 slingBreakSlowDownloadSwitch = null,
                 bootOverlayStyle = if (failure == null && slingBreakSelectAfterInstall) BootOverlayStyle.GODOT_SLING_BREAK else uiState.bootOverlayStyle,
-                slingBreakInstalledVersion = SlingBreakInstallation.read(context)?.rawTagName.orEmpty(),
+                slingBreakInstalledVersion = installedTag,
                 slingBreakUpdateStatus = if (failure == null) context.getString(R.string.godot_installed_offline,
-                    SlingBreakInstallation.read(context)?.rawTagName.orEmpty()) else uiState.slingBreakUpdateStatus,
+                    installedTag) else uiState.slingBreakUpdateStatus,
                 slingBreakUpdateRelease = if (failure == null) null else uiState.slingBreakUpdateRelease,
+                slingBreakUpdateAvailable = if (failure == null) false else uiState.slingBreakUpdateAvailable,
             )
             refreshConfiguration(host)
         })
@@ -1279,7 +1345,7 @@ class SettingsScreenViewModel : ViewModel() {
         }
         uiState = uiState.copy(updateCheckInProgress = true)
         val preferredSource = resolveSelectedMirrorSource(host)
-        executor.execute {
+        launcherUpdateCheckExecutor.execute {
             val result = LauncherUpdateService.checkForUpdates(
                 context = host,
                 currentVersion = BuildConfig.VERSION_NAME,
@@ -1451,6 +1517,15 @@ class SettingsScreenViewModel : ViewModel() {
             availableUpdateMirrors = snapshot.availableUpdateMirrors,
             currentVersionText = snapshot.currentVersionText,
             updateStatusSummary = snapshot.statusSummary,
+            updateLastCheckedAtText = snapshot.lastCheckedAtText,
+            updateLastKnownRemoteTag = snapshot.lastKnownRemoteTag,
+            updateLastMetadataSourceDisplayName = snapshot.lastMetadataSourceDisplayName,
+            updateLastErrorSummary = snapshot.lastErrorSummary,
+            updateHasStoredUpdateAvailable = snapshot.hasStoredUpdateAvailable,
+            slingBreakLastCheckedAtText = snapshot.slingBreakLastCheckedAtText,
+            slingBreakLastKnownRemoteTag = snapshot.slingBreakLastKnownRemoteTag,
+            slingBreakLastMetadataSourceDisplayName = snapshot.slingBreakLastMetadataSourceDisplayName,
+            slingBreakLastErrorSummary = snapshot.slingBreakLastErrorSummary,
             updateCheckInProgress = updateCheckInProgress,
             availableUpdatePromptState = availableUpdatePromptState,
             updatePromptState = updatePromptState,
@@ -6599,6 +6674,7 @@ class SettingsScreenViewModel : ViewModel() {
         refreshExecutors.values.forEach { it.shutdownNow() }
         steamProfileTask.cancel()
         steamProfileExecutor.shutdownNow()
+        launcherUpdateCheckExecutor.shutdownNow()
         executor.shutdownNow()
         steamCloudLoginCleanupExecutor.shutdown()
         steamCloudControlExecutor.shutdown()
