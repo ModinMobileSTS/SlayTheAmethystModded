@@ -58,29 +58,33 @@ class UgcWorkshopDownloader(
         if (request.writeChunksDirectly) check(request.workDir != null) {
             "Direct Workshop writes require a separate work directory"
         }
-        log("Loading Steam CM websocket candidates")
-        val cmServers = batchTransfer?.cmServers(directoryClient) ?: directoryClient.loadServers()
-        log("Loaded ${cmServers.size} CM websocket candidates")
         val cdnTransport = SteamCdnTransport(client)
 
         sessionFactory().use { session ->
             val contentClient = SteamContentClient(session, directoryClient)
-            val connectResult = runCatching { sessionConnector(session, cmServers) }
-            connectResult
+            val connectionFailure = runCatching {
+                log("Loading Steam CM websocket candidates")
+                val cmServers = batchTransfer?.cmServers(directoryClient) ?: directoryClient.loadServers()
+                log("Loaded ${cmServers.size} CM websocket candidates")
+                sessionConnector(session, cmServers)
+            }
                 .onSuccess { log("Connected to Steam CM cell=${it.cellId} steamId=${it.steamId}") }
                 .onFailure {
+                    if (it is Error) throw it
                     if (it is CancellationException || it is InterruptedException) throw it
                     if (it.isSteamRateLimited()) {
                         log("Steam CM login was rate limited; stopping before CDN fallback")
                         throw WorkshopSteamRateLimitedException(it)
-                    } else if (allowPublicCdnFallbackOnSessionFailure) {
-                        log("Steam CM connection failed, continuing with public CDN flow: ${it.message}")
-                    } else {
-                        throw it
                     }
+                    if (!allowPublicCdnFallbackOnSessionFailure) throw it
+                    log("Steam CM connection failed, continuing with public CDN flow: ${it.message}")
                 }
+                .exceptionOrNull()
 
             val metadataLogLock = Mutex()
+            suspend fun loadPublicContentServers(): List<CdnServer> =
+                batchTransfer?.publicCdnServers(directoryClient) ?: directoryClient.loadContentServers()
+
             suspend fun loadManifestRequestCode(): ULong = runCatching {
                 contentClient.getManifestRequestCode(
                     appId = request.appId,
@@ -88,6 +92,7 @@ class UgcWorkshopDownloader(
                     manifestId = item.manifestId,
                 )
             }.getOrElse {
+                if (it is Error) throw it
                 if (it is CancellationException || it is InterruptedException) throw it
                 if (request.writeChunksDirectly) {
                     currentCoroutineContext().ensureActive()
@@ -102,20 +107,67 @@ class UgcWorkshopDownloader(
             suspend fun loadContentServers(): List<CdnServer> = runCatching {
                 contentClient.getServersForSteamPipe()
             }.getOrElse {
+                if (it is Error) throw it
                 if (it is CancellationException || it is InterruptedException) throw it
                 if (request.writeChunksDirectly) currentCoroutineContext().ensureActive()
                 metadataLogLock.withLock { log("Falling back to public content server directory API") }
-                batchTransfer?.publicCdnServers(directoryClient) ?: directoryClient.loadContentServers()
+                loadPublicContentServers()
             }
 
-            val (manifestRequestCode, contentServers) = if (request.writeChunksDirectly) {
+            suspend fun requestDepotKey(bypassCache: Boolean = false): Result<ByteArray> {
+                if (connectionFailure != null) {
+                    return Result.failure(
+                        MissingWorkshopDepotKeyException(
+                            "Could not connect to Steam to retrieve the Workshop decryption key",
+                            connectionFailure,
+                        ),
+                    )
+                }
+                if (!bypassCache) {
+                    batchTransfer?.cachedDepotKey(request.appId, item.depotId)?.let { cached ->
+                        metadataLogLock.withLock { log("Reused cached depot key for depot=${item.depotId}") }
+                        return Result.success(cached)
+                    }
+                }
+                return runCatching {
+                    session.requestDepotDecryptionKey(appId = request.appId, depotId = item.depotId)
+                }.onSuccess { key ->
+                    batchTransfer?.cacheDepotKey(request.appId, item.depotId, key)
+                    metadataLogLock.withLock { log("Loaded depot key for depot=${item.depotId}") }
+                }.fold(
+                    onSuccess = { Result.success(it) },
+                    onFailure = {
+                        if (it is Error) throw it
+                        if (it is CancellationException || it is InterruptedException) throw it
+                        if (request.writeChunksDirectly) {
+                            currentCoroutineContext().ensureActive()
+                            if (it.isSteamRateLimited(includeServiceMethod = true) || it.isDepotKeyRateLimited()) {
+                                throw WorkshopSteamRateLimitedException(it)
+                            }
+                        }
+                        metadataLogLock.withLock { log("Depot key request failed for depot=${item.depotId}: ${it.message}") }
+                        Result.failure(
+                            MissingWorkshopDepotKeyException(
+                                "Depot key request failed for depot=${item.depotId}: ${it.message}",
+                                it,
+                            ),
+                        )
+                    },
+                )
+            }
+
+            val explicitlyPublic = request.writeChunksDirectly && item.isExplicitlyPublicFor(request)
+            val (manifestRequestCode, contentServers, eagerDepotKey) = if (connectionFailure != null) {
+                // Any CM call on a failed session would start another logon round,
+                // so public fallback must use only the HTTP directory and CDN.
+                Triple(0uL, loadPublicContentServers(), null)
+            } else {
                 coroutineScope {
                     val code = async { loadManifestRequestCode() }
                     val servers = async { loadContentServers() }
-                    code.await() to servers.await()
+                    val key = if (explicitlyPublic) null else async { requestDepotKey().getOrNull() }
+                    Triple(code.await(), servers.await(), key?.await())
                 }
-            } else {
-                loadManifestRequestCode() to loadContentServers()
             }
 
             require(contentServers.isNotEmpty()) { "No CDN servers available for SteamPipe" }
@@ -125,61 +177,87 @@ class UgcWorkshopDownloader(
                 contentServers = contentServers,
                 preferSteamChinaServers = preferSteamChinaCdn,
             )
-            require(serverPool.downloadServers.isNotEmpty()) { "No CDN download servers available for app=${request.appId}" }
+            val manifestServers = serverPool.downloadServers.distinctBy { it.host to it.vHost }
+            val downloadServers = if (connectionFailure == null) serverPool.downloadServers else manifestServers
+            require(downloadServers.isNotEmpty()) { "No CDN download servers available for app=${request.appId}" }
             log(
-                "Selected ${serverPool.downloadServers.size} weighted CDN entries " +
-                    "from ${serverPool.downloadServers.distinctBy(CdnServer::host).size} servers",
+                "Selected ${downloadServers.size} CDN entries " +
+                    "from ${manifestServers.size} servers",
             )
             serverPool.proxyServer?.let { proxy ->
                 log("Detected CDN proxy host=${proxy.host} template=${proxy.proxyRequestPathTemplate ?: "(none)"}")
             }
             val cdnAuthTokenCache = ConcurrentHashMap<String, String>()
-
-            suspend fun requestDepotKey(): Result<ByteArray> = runCatching {
-                session.requestDepotDecryptionKey(
-                    appId = request.appId,
-                    depotId = item.depotId,
-                )
-            }.onSuccess {
-                log("Loaded depot key for depot=${item.depotId}")
-            }.onFailure {
-                if (it is CancellationException || it is InterruptedException) throw it
-                if (request.writeChunksDirectly) {
-                    currentCoroutineContext().ensureActive()
-                    if (it.isSteamRateLimited(includeServiceMethod = true) || it.isDepotKeyRateLimited()) {
-                        throw WorkshopSteamRateLimitedException(it)
-                    }
+            val resolveCdnAuthToken: (suspend (String) -> String)? = if (connectionFailure != null) null else { host ->
+                cdnAuthTokenCache[host] ?: contentClient.getCdnAuthToken(request.appId, item.depotId, host).token.also {
+                    cdnAuthTokenCache[host] = it
                 }
-                log("Depot key request failed for depot=${item.depotId}: ${it.message}")
             }
-            val explicitlyPublic = request.writeChunksDirectly && item.isExplicitlyPublicFor(request)
-            val eagerDepotKey = if (explicitlyPublic) null else requestDepotKey().getOrNull()
-
-            val manifest = downloadManifest(
-                exact = request.workDir != null,
-                appId = request.appId,
-                item = item,
-                contentServers = serverPool.downloadServers,
+            suspend fun requestCdnBytes(
+                server: CdnServer,
+                path: String,
+                requestTimeoutMillis: Long? = null,
+            ): ByteArray = cdnTransport.requestBytes(
+                server = server,
+                path = path,
+                query = cdnAuthTokenCache[server.host],
                 proxyServer = serverPool.proxyServer,
-                manifestRequestCode = manifestRequestCode,
-                contentClient = contentClient,
-                cdnTransport = cdnTransport,
-                cdnAuthTokenCache = cdnAuthTokenCache,
-                log = log,
+                resolveAuthToken = resolveCdnAuthToken,
+                requestTimeoutMillis = requestTimeoutMillis,
             )
+
+            val manifest = try {
+                downloadManifest(
+                    exact = request.workDir != null,
+                    item = item,
+                    contentServers = manifestServers,
+                    manifestRequestCode = manifestRequestCode,
+                    requestCdnBytes = { server, path -> requestCdnBytes(server, path, MANIFEST_REQUEST_TIMEOUT_MS) },
+                    log = log,
+                )
+            } catch (error: WorkshopDownloadException) {
+                if (connectionFailure == null) throw error
+                log("Public CDN manifest fallback failed: ${error.message}")
+                throw WorkshopSteamConnectionException(
+                    "Could not connect to Steam, and the public CDN could not provide the Workshop file list",
+                    connectionFailure,
+                ).apply { addSuppressed(error) }
+            }
+            if (manifest.filenamesEncrypted && connectionFailure != null) {
+                throw WorkshopSteamConnectionException(
+                    "Could not connect to Steam to decrypt the Workshop file list",
+                    connectionFailure,
+                )
+            }
             val publicChunks = if (explicitlyPublic && !manifest.filenamesEncrypted &&
                 manifest.files.all { it.chunks.isEmpty() || it.shaContent.size == 20 }
             ) {
                 PublicSteamPipeChunks { requestDepotKey().getOrThrow() }
             } else null
-            val depotKey = if (explicitlyPublic && publicChunks == null) requestDepotKey().getOrNull() else eagerDepotKey
+            var depotKey = if (explicitlyPublic && publicChunks == null) requestDepotKey().getOrNull() else eagerDepotKey
+            val initialDepotKey = depotKey
             val preparedManifest = when {
-                manifest.filenamesEncrypted && depotKey != null -> {
+                manifest.filenamesEncrypted && initialDepotKey != null -> {
                     log("Decrypting encrypted manifest filenames with depot key")
-                    runCatching { manifest.decryptFilenames(depotKey) }
-                        .getOrElse {
-                            log("Manifest filename decryption failed; continuing with encoded names: ${it.message}")
-                            manifest
+                    runCatching { manifest.decryptFilenames(initialDepotKey) }
+                        .getOrElse { firstError ->
+                            if (batchTransfer != null && connectionFailure == null) {
+                                batchTransfer.invalidateDepotKey(request.appId, item.depotId)
+                                val refreshedKey = requestDepotKey(bypassCache = true).getOrNull()
+                                if (refreshedKey != null && !refreshedKey.contentEquals(initialDepotKey)) {
+                                    depotKey = refreshedKey
+                                    runCatching { manifest.decryptFilenames(refreshedKey) }.getOrElse { retryError ->
+                                        log("Manifest filename decryption failed; continuing with encoded names: ${retryError.message}")
+                                        manifest
+                                    }
+                                } else {
+                                    log("Manifest filename decryption failed; continuing with encoded names: ${firstError.message}")
+                                    manifest
+                                }
+                            } else {
+                                log("Manifest filename decryption failed; continuing with encoded names: ${firstError.message}")
+                                manifest
+                            }
                         }
                 }
 
@@ -190,8 +268,25 @@ class UgcWorkshopDownloader(
 
                 else -> manifest
             }
+            val resolvedDepotKey = depotKey
             val processChunk: suspend (ByteArray, ManifestChunk) -> ByteArray =
-                publicChunks?.let { it::process } ?: { raw, chunk -> ChunkProcessor.process(raw, chunk, depotKey) }
+                publicChunks?.let { it::process } ?: { raw, chunk ->
+                    try {
+                        ChunkProcessor.process(raw, chunk, resolvedDepotKey)
+                    } catch (error: WorkshopDownloadException) {
+                        if (resolvedDepotKey == null && error.message?.contains("no depot key is available") == true) {
+                            throw MissingWorkshopDepotKeyException(
+                                if (connectionFailure != null) {
+                                    "Could not connect to Steam to retrieve the Workshop decryption key"
+                                } else {
+                                    error.message ?: "No depot key is available to decrypt Workshop chunk"
+                                },
+                                connectionFailure ?: error,
+                            )
+                        }
+                        throw error
+                    }
+                }
             val freshPayload = if (request.writeChunksDirectly) {
                 FreshWorkshopPayload(request.outputDir, preparedManifest).also { it.prepare() }
             } else null
@@ -250,13 +345,9 @@ class UgcWorkshopDownloader(
 
             val stageDir = if (freshPayload == null) File(request.workDir ?: request.outputDir, ".chunks").apply { mkdirs() } else null
             cacheChunks(
-                appId = request.appId,
                 depotId = item.depotId,
-                contentServers = serverPool.downloadServers,
-                proxyServer = serverPool.proxyServer,
-                contentClient = contentClient,
-                cdnTransport = cdnTransport,
-                cdnAuthTokenCache = cdnAuthTokenCache,
+                contentServers = downloadServers,
+                requestCdnBytes = { server, path -> requestCdnBytes(server, path) },
                 chunks = chunks,
                 stageDir = stageDir,
                 freshPayload = freshPayload,
@@ -321,14 +412,10 @@ class UgcWorkshopDownloader(
 
     private suspend fun downloadManifest(
         exact: Boolean,
-        appId: UInt,
         item: ResolvedWorkshopItem.UgcManifestItem,
         contentServers: List<CdnServer>,
-        proxyServer: CdnServer?,
         manifestRequestCode: ULong,
-        contentClient: SteamContentClient,
-        cdnTransport: SteamCdnTransport,
-        cdnAuthTokenCache: ConcurrentHashMap<String, String>,
+        requestCdnBytes: suspend (CdnServer, String) -> ByteArray,
         log: suspend (String) -> Unit,
     ): DepotManifest {
         var lastError: Throwable? = null
@@ -342,17 +429,7 @@ class UgcWorkshopDownloader(
                         append("/$manifestRequestCode")
                     }
                 }
-                val bytes = requestBytes(
-                    server = server,
-                    proxyServer = proxyServer,
-                    path = path,
-                    query = cdnAuthTokenCache[server.host],
-                    appId = appId,
-                    depotId = item.depotId,
-                    contentClient = contentClient,
-                    cdnTransport = cdnTransport,
-                    cdnAuthTokenCache = cdnAuthTokenCache,
-                )
+                val bytes = requestCdnBytes(server, path)
                 val manifest = DepotManifestParser.parse(unzipSingleEntry(bytes), preserveFilenameSpaces = exact)
                 if (exact && (manifest.depotId != item.depotId || manifest.manifestId != item.manifestId)) {
                     throw WorkshopDownloadException("Unexpected Workshop manifest identity")
@@ -368,13 +445,9 @@ class UgcWorkshopDownloader(
     }
 
     private suspend fun cacheChunks(
-        appId: UInt,
         depotId: UInt,
         contentServers: List<CdnServer>,
-        proxyServer: CdnServer?,
-        contentClient: SteamContentClient,
-        cdnTransport: SteamCdnTransport,
-        cdnAuthTokenCache: ConcurrentHashMap<String, String>,
+        requestCdnBytes: suspend (CdnServer, String) -> ByteArray,
         chunks: List<ManifestChunk>,
         stageDir: File?,
         freshPayload: FreshWorkshopPayload?,
@@ -395,13 +468,9 @@ class UgcWorkshopDownloader(
             val stageFile = stageDir?.let { File(it, "${chunk.idHex}.chunk") }
             if (stageFile != null && tryReuseCachedChunk(stageFile, chunk, downloaded, completedChunks, totalBytes, totalChunks, totalFiles, emit)) return
             val processed = downloadChunkWithRetries(
-                appId = appId,
                 depotId = depotId,
                 contentServers = contentServers,
-                proxyServer = proxyServer,
-                contentClient = contentClient,
-                cdnTransport = cdnTransport,
-                cdnAuthTokenCache = cdnAuthTokenCache,
+                requestCdnBytes = requestCdnBytes,
                 chunk = chunk,
                 processChunk = processChunk,
                 serverStartOffset = chunkIndex,
@@ -472,13 +541,9 @@ class UgcWorkshopDownloader(
     }
 
     private suspend fun downloadChunkWithRetries(
-        appId: UInt,
         depotId: UInt,
         contentServers: List<CdnServer>,
-        proxyServer: CdnServer?,
-        contentClient: SteamContentClient,
-        cdnTransport: SteamCdnTransport,
-        cdnAuthTokenCache: ConcurrentHashMap<String, String>,
+        requestCdnBytes: suspend (CdnServer, String) -> ByteArray,
         chunk: ManifestChunk,
         processChunk: suspend (ByteArray, ManifestChunk) -> ByteArray,
         serverStartOffset: Int = 0,
@@ -489,21 +554,19 @@ class UgcWorkshopDownloader(
 
         for (attempt in 1..MAX_CHUNK_DOWNLOAD_ATTEMPTS) {
             // Offset per chunk so parallel workers spread across the pool instead
-            // of all opening connections against the single lowest-load edge.
-            for (server in rotateServers(contentServers, serverStartOffset + attempt - 1)) {
+            // of all opening connections against the single lowest-load edge, while
+            // never retrying the same failing host multiple times within one attempt.
+            for (server in rotateServers(contentServers, serverStartOffset + attempt - 1).distinctBy { it.host to it.vHost }) {
                 try {
                     currentCoroutineContext().ensureActive()
                     val path = "depot/$depotId/chunk/${chunk.idHex}"
-                    val fetch: suspend () -> ByteArray = {
-                        requestBytes(server, proxyServer, path, cdnAuthTokenCache[server.host], appId, depotId,
-                            contentClient, cdnTransport, cdnAuthTokenCache)
-                    }
+                    val fetch: suspend () -> ByteArray = { requestCdnBytes(server, path) }
                     val raw = batchTransfer?.withChunkRequest(fetch) ?: fetch()
                     received.addAndGet(raw.size.toLong())
                     return processChunk(raw, chunk)
                 } catch (error: Throwable) {
-                    if (error is CancellationException || error is InterruptedException ||
-                        error is WorkshopSteamRateLimitedException
+                    if (error is Error || error is CancellationException || error is InterruptedException ||
+                        error is WorkshopSteamRateLimitedException || error is MissingWorkshopDepotKeyException
                     ) throw error
                     lastError = error
                     log("Chunk ${chunk.idHex} failed from ${server.host}: ${error.fullMessage()}")
@@ -617,30 +680,6 @@ class UgcWorkshopDownloader(
         }
     }
 
-    private suspend fun requestBytes(
-        server: CdnServer,
-        proxyServer: CdnServer?,
-        path: String,
-        query: String?,
-        appId: UInt,
-        depotId: UInt,
-        contentClient: SteamContentClient,
-        cdnTransport: SteamCdnTransport,
-        cdnAuthTokenCache: ConcurrentHashMap<String, String>,
-    ): ByteArray {
-        return cdnTransport.requestBytes(
-            server = server,
-            path = path,
-            query = query,
-            proxyServer = proxyServer,
-            resolveAuthToken = { host ->
-                cdnAuthTokenCache[host] ?: contentClient.getCdnAuthToken(appId, depotId, host).token.also {
-                    cdnAuthTokenCache[host] = it
-                }
-            },
-        )
-    }
-
     private fun unzipSingleEntry(zipBytes: ByteArray): ByteArray {
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zip ->
             val entry = zip.nextEntry ?: throw WorkshopDownloadException("Zip payload was empty")
@@ -687,6 +726,7 @@ class UgcWorkshopDownloader(
         const val DEFAULT_MAX_CONCURRENT_CHUNKS = 4
         private const val MAX_CHUNK_DOWNLOAD_ATTEMPTS = 3
         private const val CHUNK_RETRY_DELAY_MILLIS = 750L
+        private const val MANIFEST_REQUEST_TIMEOUT_MS = 20_000L
     }
 }
 

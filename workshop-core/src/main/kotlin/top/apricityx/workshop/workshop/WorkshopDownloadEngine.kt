@@ -43,14 +43,23 @@ class WorkshopDownloadEngine(
         }
 
         try {
-            send(DownloadEvent.StateChanged(DownloadState.Resolving))
-            emitLog("Resolving workshop metadata for app=${request.appId} publishedFileId=${request.publishedFileId}")
+            val preResolved = request.preResolvedItem?.takeIf { request.workDir == null }
+            val initialResolved = if (preResolved != null) {
+                emitLog("Using pre-resolved workshop metadata for app=${request.appId} publishedFileId=${request.publishedFileId}")
+                if (preResolved.metadataJson.isNotBlank()) {
+                    metadataFile.writeText(preResolved.metadataJson)
+                }
+                preResolved
+            } else {
+                send(DownloadEvent.StateChanged(DownloadState.Resolving))
+                emitLog("Resolving workshop metadata for app=${request.appId} publishedFileId=${request.publishedFileId}")
+                resolver.resolve(request.appId, request.publishedFileId, exact = request.workDir != null).also {
+                    metadataFile.writeText(it.metadataJson)
+                    emitLog("Metadata saved to ${metadataFile.name}")
+                }
+            }
 
-            val resolved = resolver.resolve(request.appId, request.publishedFileId, exact = request.workDir != null)
-            metadataFile.writeText(resolved.metadataJson)
-            emitLog("Metadata saved to ${metadataFile.name}")
-
-            val originalDirectories = when (resolved) {
+            suspend fun executeResolved(resolved: ResolvedWorkshopItem): List<String>? = when (resolved) {
                 is ResolvedWorkshopItem.DirectUrlItem -> {
                     send(DownloadEvent.StateChanged(DownloadState.Downloading))
                     emitLog("Using file_url direct download path")
@@ -63,6 +72,21 @@ class WorkshopDownloadEngine(
                     emitLog("Using UGC manifest path manifest=${resolved.manifestId} depot=${resolved.depotId}")
                     ugcWorkshopDownloader.download(request, resolved, ::emitEvent, ::emitLog)
                 }
+            }
+
+            val originalDirectories = try {
+                executeResolved(initialResolved)
+            } catch (error: WorkshopDownloadException) {
+                if (preResolved == null || error is WorkshopSteamConnectionException || error is MissingWorkshopDepotKeyException) {
+                    throw error
+                }
+                emitLog("Pre-resolved metadata download failed (${error.message}); refreshing workshop metadata")
+                send(DownloadEvent.StateChanged(DownloadState.Resolving))
+                val freshResolved = resolver.resolve(request.appId, request.publishedFileId, exact = false)
+                metadataFile.writeText(freshResolved.metadataJson)
+                emitLog("Refreshed metadata saved to ${metadataFile.name}")
+                if (freshResolved == initialResolved) throw error
+                executeResolved(freshResolved)
             }
 
             val files = completedFiles

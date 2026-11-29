@@ -11,6 +11,11 @@ data class WorkshopDownloadRequest(
     val workDir: File? = null,
     /** Only for an empty disposable payload; deliberately does not support resume. */
     val writeChunksDirectly: Boolean = false,
+    /**
+     * Optional metadata already resolved by the caller (e.g. detail screen or service prefetch).
+     * Ignored when [workDir] is set so exact migrations always fetch fresh Steam metadata.
+     */
+    val preResolvedItem: ResolvedWorkshopItem? = null,
 )
 
 @Serializable
@@ -76,7 +81,17 @@ sealed interface ResolvedWorkshopItem {
     ) : ResolvedWorkshopItem
 }
 
-class WorkshopDownloadException(message: String, cause: Throwable? = null) : Exception(message, cause)
+open class WorkshopDownloadException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
+internal class WorkshopSteamConnectionException(
+    message: String,
+    cause: Throwable? = null,
+) : WorkshopDownloadException(message, cause)
+
+internal class MissingWorkshopDepotKeyException(
+    message: String,
+    cause: Throwable? = null,
+) : WorkshopDownloadException(message, cause)
 
 /** Steam temporarily rejected the CM login because the client is rate limited. */
 class WorkshopSteamRateLimitedException(cause: Throwable? = null) : Exception(

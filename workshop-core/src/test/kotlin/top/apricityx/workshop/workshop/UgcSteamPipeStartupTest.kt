@@ -5,6 +5,7 @@ import com.google.protobuf.MessageLite
 import com.google.protobuf.Parser
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -48,39 +49,152 @@ import top.apricityx.workshop.steam.protocol.SteamProtocolException
 
 class UgcSteamPipeStartupTest {
     @Test(timeout = 10_000)
-    fun firstChunkAB_publicMigrationDoesNotWaitForKeyAndOverlapsMetadata() = runBlocking {
-        val codeGate = CompletableDeferred<Unit>()
-        val serversGate = CompletableDeferred<Unit>()
-        val keyGate = CompletableDeferred<Unit>()
+    fun failedLogonUsesPublicCdnWithoutMakingAnotherSessionRequest() = runBlocking {
+        for (direct in listOf(false, true)) {
+            val session = FixtureSession(logonFailure = SocketTimeoutException("Timed out waiting for CM logon"))
+            withFixture(session) { fixture ->
+                fixture.download(direct = direct)
+
+                assertArrayEquals(expectedFile, fixture.file.readBytes())
+                assertEquals(1, fixture.completed.get())
+                assertEquals(1, fixture.publicDirectoryRequests.get())
+                assertEquals(1, fixture.publicManifestRequests.get())
+                assertFalse(session.codeStarted.isCompleted)
+                assertFalse(session.serversStarted.isCompleted)
+                assertFalse(session.keyStarted.isCompleted)
+                assertEquals(0, session.cdnTokenRequests.get())
+            }
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun publicCdnRequiringATokenDoesNotRestartTheFailedLogon() = runBlocking {
+        val session = FixtureSession(logonFailure = SocketTimeoutException("Timed out waiting for CM logon"))
+        withFixture(session, rejectPublicManifest = true) { fixture ->
+            val failure = runCatching { fixture.download(direct = false) }.exceptionOrNull()
+
+            assertTrue(failure?.message.orEmpty().contains("Could not connect to Steam"))
+            assertEquals(1, fixture.publicDirectoryRequests.get())
+            assertEquals(2, fixture.publicManifestRequests.get())
+            assertEquals(0, session.cdnTokenRequests.get())
+            assertEquals(0, fixture.chunkRequests.get())
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun encryptedFilenamesWithoutASessionFailBeforeDownloadingChunks() = runBlocking {
+        val session = FixtureSession(logonFailure = SocketTimeoutException("Timed out waiting for CM logon"))
+        withFixture(session, encryptedName = true) { fixture ->
+            val failure = runCatching { fixture.download(direct = false) }.exceptionOrNull()
+
+            assertTrue(failure?.message.orEmpty().contains("Could not connect to Steam"))
+            assertFalse(session.keyStarted.isCompleted)
+            assertEquals(0, fixture.chunkRequests.get())
+            assertEquals(0, fixture.completed.get())
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun publicCdn401AfterFailedLogonPreservesSteamConnectionMessage() = runBlocking {
+        val session = FixtureSession(logonFailure = SocketTimeoutException("Timed out waiting for CM logon"))
+        withFixture(session, rejectPublicManifestStatus = 401) { fixture ->
+            val failure = runCatching { fixture.download(direct = false) }.exceptionOrNull()
+
+            assertTrue(failure != null)
+            assertTrue(failure!!.userVisibleDownloadFailureMessage().contains("Could not connect to Steam"))
+            assertEquals(1, fixture.publicDirectoryRequests.get())
+            assertEquals(2, fixture.publicManifestRequests.get())
+            assertEquals(0, session.cdnTokenRequests.get())
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun encryptedChunksWithoutSessionFailImmediatelyWithoutRetryingEveryServer() = runBlocking {
+        val session = FixtureSession(logonFailure = SocketTimeoutException("Timed out waiting for CM logon"))
+        withFixture(session, encryptedChunks = true) { fixture ->
+            val failure = runCatching { fixture.download(direct = false) }.exceptionOrNull()
+
+            assertTrue(failure?.message.orEmpty().contains("Could not connect to Steam"))
+            assertFalse(session.keyStarted.isCompleted)
+            assertTrue("Expected fast-fail without 3x server retry storm, got ${fixture.chunkRequests.get()}", fixture.chunkRequests.get() <= parts.size)
+            assertEquals(0, fixture.completed.get())
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun engineSkipsDuplicateResolveForPreResolvedItemAndRefreshesStaleManifest() = runBlocking {
+        // Fresh pre-resolved item skips GetPublishedFileDetails completely.
+        withFixture(FixtureSession(loadKey = { TEST_KEY }), encryptedName = true, encryptedChunks = true) { fixture ->
+            val resolveCalls = AtomicInteger()
+            val events = fixture.downloadThroughEngine(
+                preResolvedItem = ResolvedWorkshopItem.UgcManifestItem(456uL, 111u, "Fixture", ""),
+                resolveCounter = resolveCalls,
+            )
+            assertTrue(events.any { it is DownloadEvent.Completed })
+            assertEquals(0, resolveCalls.get())
+            assertArrayEquals(expectedFile, fixture.file.readBytes())
+        }
+
+        // Stale pre-resolved manifestId falls back once to fresh GetPublishedFileDetails and succeeds.
+        withFixture(FixtureSession(loadKey = { TEST_KEY }), encryptedName = true, encryptedChunks = true) { fixture ->
+            val resolveCalls = AtomicInteger()
+            val events = fixture.downloadThroughEngine(
+                preResolvedItem = ResolvedWorkshopItem.UgcManifestItem(999uL, 111u, "Stale", ""),
+                resolveCounter = resolveCalls,
+            )
+            assertTrue(events.any { it is DownloadEvent.Completed })
+            assertEquals(1, resolveCalls.get())
+            assertArrayEquals(expectedFile, fixture.file.readBytes())
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun batchTransferReusesCachedDepotKeyAcrossDownloads() = runBlocking {
+        val batch = WorkshopBatchTransfer()
+        val session1 = FixtureSession(loadKey = { TEST_KEY })
+        withFixture(session1, encryptedName = true, encryptedChunks = true) { fixture ->
+            fixture.download(direct = false, batchTransfer = batch)
+            assertArrayEquals(expectedFile, fixture.file.readBytes())
+            assertEquals(1, session1.keyRequests.get())
+        }
+        val session2 = FixtureSession(loadKey = { error("Cached depot key should be reused") })
+        withFixture(session2, encryptedName = true, encryptedChunks = true) { fixture ->
+            fixture.download(direct = false, batchTransfer = batch)
+            assertArrayEquals(expectedFile, fixture.file.readBytes())
+            assertEquals(0, session2.keyRequests.get())
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun firstChunkAB_normalOverlapsAllMetadataAndPublicMigrationSkipsEagerKey() = runBlocking {
+        val metadataGate = CompletableDeferred<Unit>()
         withFixture(
             FixtureSession(
-                loadCode = { codeGate.await() },
-                loadServers = { serversGate.await() },
-                loadKey = { keyGate.await(); throw SteamProtocolException("Fixture key denied for public plaintext") },
+                loadCode = { metadataGate.await() },
+                loadServers = { metadataGate.await() },
+                loadKey = { metadataGate.await(); throw SteamProtocolException("Fixture key denied for public plaintext") },
             ),
         ) { normal ->
-            // Same plaintext fixture: ordinary download still waits for its eager key request.
+            // Ordinary download overlaps manifest code, CDN list, and depot key in one CM round-trip.
             val download = async { normal.download(direct = false) }
-            normal.session.codeStarted.await()
-            assertFalse(normal.session.serversStarted.isCompleted)
-            codeGate.complete(Unit)
-            normal.session.serversStarted.await()
-            assertFalse(normal.session.keyStarted.isCompleted)
-            serversGate.complete(Unit)
-            normal.session.keyStarted.await()
+            withTimeout(2_000) {
+                normal.session.codeStarted.await()
+                normal.session.serversStarted.await()
+                normal.session.keyStarted.await()
+            }
             assertFalse(normal.firstChunk.isCompleted)
-            keyGate.complete(Unit)
+            metadataGate.complete(Unit)
             normal.firstChunk.await()
             download.await()
             assertEquals(1, normal.session.keyRequests.get())
             assertArrayEquals(expectedFile, normal.file.readBytes())
         }
 
-        val metadataGate = CompletableDeferred<Unit>()
+        val fastGate = CompletableDeferred<Unit>()
         withFixture(
             FixtureSession(
-                loadCode = { metadataGate.await() },
-                loadServers = { metadataGate.await() },
+                loadCode = { fastGate.await() },
+                loadServers = { fastGate.await() },
                 loadKey = { error("A verified public plaintext item must not request a key") },
             ),
         ) { fast ->
@@ -90,7 +204,7 @@ class UgcSteamPipeStartupTest {
                 fast.session.serversStarted.await()
             }
             assertFalse(fast.firstChunk.isCompleted)
-            metadataGate.complete(Unit)
+            fastGate.complete(Unit)
             fast.firstChunk.await()
             download.await()
             assertEquals(0, fast.session.keyRequests.get())
@@ -227,6 +341,8 @@ class UgcSteamPipeStartupTest {
         includeFileHash: Boolean = true,
         wrongFileHash: Boolean = false,
         wrongManifestVersion: Boolean = false,
+        rejectPublicManifest: Boolean = false,
+        rejectPublicManifestStatus: Int = 403,
         block: suspend (Fixture) -> Unit,
     ) {
         val repository = generateSequence(File("").absoluteFile) { it.parentFile }
@@ -234,7 +350,11 @@ class UgcSteamPipeStartupTest {
         val temp = File(repository, "agent-tmp/mod-library-migration/perf-124/startup").apply { mkdirs() }
         val root = Files.createTempDirectory(temp.toPath(), "ugc-mock-").toFile()
         try {
-            block(Fixture(root, session, visibility, encryptedName, encryptedChunks, includeFileHash, wrongFileHash, wrongManifestVersion))
+            block(Fixture(
+                root, session, visibility, encryptedName, encryptedChunks,
+                includeFileHash, wrongFileHash, wrongManifestVersion,
+                rejectPublicManifest || rejectPublicManifestStatus != 403, rejectPublicManifestStatus,
+            ))
         } finally {
             root.deleteRecursively()
         }
@@ -249,6 +369,8 @@ class UgcSteamPipeStartupTest {
         includeFileHash: Boolean,
         wrongFileHash: Boolean,
         wrongManifestVersion: Boolean,
+        rejectPublicManifest: Boolean,
+        rejectPublicManifestStatus: Int,
     ) {
         private val payload = File(root, "payload").apply { mkdir() }
         private val work = File(root, "work").apply { mkdir() }
@@ -257,6 +379,8 @@ class UgcSteamPipeStartupTest {
         val allChunks = CompletableDeferred<Unit>()
         val chunkRequests = AtomicInteger()
         val completed = AtomicInteger()
+        val publicDirectoryRequests = AtomicInteger()
+        val publicManifestRequests = AtomicInteger()
         private val chunkBytes = parts.map { if (encryptedChunks) encrypt(zip(it)) else it }
         private val manifest = manifestZip(chunkBytes, encryptedName, includeFileHash, wrongFileHash, wrongManifestVersion)
         private val details = """
@@ -267,35 +391,88 @@ class UgcSteamPipeStartupTest {
         private val client = OkHttpClient.Builder().addInterceptor { chain ->
             val request = chain.request()
             val path = request.url.encodedPath
-            val bytes = when {
+            val (status, bytes) = when {
                 request.url.host == "api.steampowered.com" && path.contains("/GetCMListForConnect/") ->
-                    """{"response":{"serverlist":[{"endpoint":"cm.test:443","type":"websockets"}]}}""".encodeToByteArray()
+                    200 to """{"response":{"serverlist":[{"endpoint":"cm.test:443","type":"websockets"}]}}""".encodeToByteArray()
 
-                request.url.host == "cdn.test" && path == "/depot/111/manifest/456/5/789" -> manifest
+                request.url.host == "api.steampowered.com" && path.contains("/GetServersForSteamPipe/") -> {
+                    publicDirectoryRequests.incrementAndGet()
+                    val servers = listOf("cdn.test", "other-cdn.test").mapIndexed { index, host ->
+                        """{"type":"CDN","source_id":${index + 1},"host":"$host","vhost":"$host","https_support":"mandatory","weighted_load":$index}"""
+                    }.joinToString(",")
+                    200 to """{"response":{"servers":[$servers]}}""".encodeToByteArray()
+                }
+
+                request.url.host == "cdn.test" && path == "/depot/111/manifest/456/5/789" -> 200 to manifest
+                request.url.host in listOf("cdn.test", "other-cdn.test") && path == "/depot/111/manifest/456/5" -> {
+                    publicManifestRequests.incrementAndGet()
+                    if (rejectPublicManifest) rejectPublicManifestStatus to ByteArray(0) else 200 to manifest
+                }
                 request.url.host == "cdn.test" && path.startsWith("/depot/111/chunk/") -> {
                     firstChunk.complete(Unit)
                     if (chunkRequests.incrementAndGet() == parts.size) allChunks.complete(Unit)
                     val chunk = parts.indices.single { id(it).toHexString().equals(path.substringAfterLast('/'), ignoreCase = true) }
-                    chunkBytes[chunk]
+                    200 to chunkBytes[chunk]
                 }
+                request.url.host == "other-cdn.test" && path.startsWith("/depot/111/chunk/") -> 403 to ByteArray(0)
 
                 else -> throw AssertionError("Unexpected offline fixture URL: ${request.url}")
             }
-            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("Fixture HTTP $status")
                 .body(bytes.toResponseBody()).build()
         }.build()
 
-        suspend fun download(direct: Boolean = true) {
-            UgcWorkshopDownloader(client, SteamDirectoryClient(client), sessionFactory = { session }).download(
+        suspend fun download(direct: Boolean = true, batchTransfer: WorkshopBatchTransfer? = null) {
+            UgcWorkshopDownloader(client, SteamDirectoryClient(client), sessionFactory = { session }, batchTransfer = batchTransfer).download(
                 WorkshopDownloadRequest(222u, 123uL, payload, work, writeChunksDirectly = direct),
                 ResolvedWorkshopItem.UgcManifestItem(456uL, 111u, "Fixture", details),
                 emit = { if (it is DownloadEvent.FileCompleted) completed.incrementAndGet() },
                 log = {},
             )
         }
+
+        suspend fun downloadThroughEngine(
+            preResolvedItem: ResolvedWorkshopItem?,
+            resolveCounter: AtomicInteger = AtomicInteger(),
+        ): List<DownloadEvent> {
+            val engineDetails = """{"response":{"publishedfiledetails":[{"publishedfileid":"123","consumer_app_id":111,"result":1,"hcontent_file":"456","title":"Fixture"}]}}"""
+            val engineClient = client.newBuilder().apply {
+                interceptors().add(0, okhttp3.Interceptor { chain ->
+                    val request = chain.request()
+                    val path = request.url.encodedPath
+                    when {
+                        request.url.host == "api.steampowered.com" && path.contains("/GetPublishedFileDetails/") -> {
+                            resolveCounter.incrementAndGet()
+                            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                                .body(engineDetails.toResponseBody()).build()
+                        }
+                        request.url.host == "cdn.test" && path == "/depot/111/manifest/999/5/789" -> {
+                            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(404).message("Not Found")
+                                .body(ByteArray(0).toResponseBody()).build()
+                        }
+                        else -> chain.proceed(request)
+                    }
+                })
+            }.build()
+            val engine = WorkshopDownloadEngine.createDefault(
+                client = engineClient,
+                sessionFactory = { session },
+            )
+            val events = mutableListOf<DownloadEvent>()
+            engine.download(
+                WorkshopDownloadRequest(
+                    appId = 222u,
+                    publishedFileId = 123uL,
+                    outputDir = payload,
+                    preResolvedItem = preResolvedItem,
+                ),
+            ).collect { events += it }
+            return events
+        }
     }
 
     private class FixtureSession(
+        private val logonFailure: Exception? = null,
         private val loadCode: suspend () -> Unit = {},
         private val loadServers: suspend () -> Unit = {},
         private val loadKey: suspend () -> ByteArray = { error("Unexpected key request") },
@@ -306,8 +483,12 @@ class UgcSteamPipeStartupTest {
         val keyStarted = CompletableDeferred<Unit>()
         val closed = CompletableDeferred<Unit>()
         val keyRequests = AtomicInteger()
+        val cdnTokenRequests = AtomicInteger()
         override suspend fun connect(servers: List<CmServer>) = Unit
-        override suspend fun connectAnonymous(servers: List<CmServer>) = currentSession.value
+        override suspend fun connectAnonymous(servers: List<CmServer>): SessionContext {
+            logonFailure?.let { throw it }
+            return currentSession.value
+        }
         override suspend fun connectWithRefreshToken(servers: List<CmServer>, account: SteamAccountSession) = currentSession.value
         override fun close() { closed.complete(Unit) }
         override suspend fun requestDepotDecryptionKey(appId: UInt, depotId: UInt): ByteArray {
@@ -315,6 +496,7 @@ class UgcSteamPipeStartupTest {
             assertEquals(111u, depotId)
             keyRequests.incrementAndGet()
             keyStarted.complete(Unit)
+            logonFailure?.let { throw it }
             return loadKey()
         }
 
@@ -330,17 +512,24 @@ class UgcSteamPipeStartupTest {
             when (methodName) {
                 "ContentServerDirectory.GetManifestRequestCode#1" -> {
                     codeStarted.complete(Unit)
+                    logonFailure?.let { throw it }
                     loadCode()
                     CContentServerDirectory_GetManifestRequestCode_Response.newBuilder().setManifestRequestCode(789L).build() as T
                 }
 
                 "ContentServerDirectory.GetServersForSteamPipe#1" -> {
                     serversStarted.complete(Unit)
+                    logonFailure?.let { throw it }
                     loadServers()
                     CContentServerDirectory_GetServersForSteamPipe_Response.newBuilder().addServers(
                         CContentServerDirectory_ServerInfo.newBuilder().setType("CDN").setHost("cdn.test").setVhost("cdn.test")
                             .setHttpsSupport("mandatory").setNumEntriesInClientList(1),
                     ).build() as T
+                }
+
+                "ContentServerDirectory.GetCDNAuthToken#1" -> {
+                    cdnTokenRequests.incrementAndGet()
+                    throw logonFailure ?: error("Unexpected CDN token request")
                 }
 
                 else -> error("Unexpected service: $methodName")
