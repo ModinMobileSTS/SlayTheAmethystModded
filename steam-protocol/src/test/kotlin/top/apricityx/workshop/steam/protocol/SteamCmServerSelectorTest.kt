@@ -126,6 +126,57 @@ class SteamCmServerSelectorTest {
         }
     }
 
+    @Test fun clusterAndHostDiversityBypassesClusteredDeadDatacenterInFirstBatch() = runBlocking {
+        val clustered = listOf(
+            CmServer("cmp1-tyo3.steamserver.net:27020", "websockets"),
+            CmServer("cmp1-tyo3.steamserver.net:27018", "websockets"),
+            CmServer("cmp1-tyo3.steamserver.net:27019", "websockets"),
+            CmServer("cmp1-tyo3.steamserver.net:443", "websockets"),
+            CmServer("cmp2-tyo3.steamserver.net:27020", "websockets"),
+            CmServer("cmp2-tyo3.steamserver.net:27018", "websockets"),
+            CmServer("cmp2-tyo3.steamserver.net:27019", "websockets"),
+            CmServer("cmp2-tyo3.steamserver.net:443", "websockets"),
+            CmServer("cmp1-hkg1.steamserver.net:27025", "websockets"),
+            CmServer("cmp2-hkg1.steamserver.net:27024", "websockets"),
+            CmServer("cmp3-hkg1.steamserver.net:27019", "websockets"),
+        )
+        Fixture(
+            mapOf(
+                "cmp1-tyo3.steamserver.net" to 10_000L,
+                "cmp2-tyo3.steamserver.net" to 10_000L,
+                "cmp1-hkg1.steamserver.net" to 10L,
+                "cmp2-hkg1.steamserver.net" to 20L,
+                "cmp3-hkg1.steamserver.net" to 30L,
+            ),
+        ).use { fixture ->
+            val selector = SteamCmServerSelector(fixture.factory, collectionWindowMs = 20)
+            val selected = withTimeout(500) { selector.select(clustered) }
+            assertEquals("cmp1-hkg1.steamserver.net:27025", selected.first().endpoint)
+            assertEquals(0, fixture.active.get())
+        }
+    }
+
+    @Test fun hostAndClusterFailuresDeprioritizeSiblingPortsUntilRecovered() {
+        var now = 0L
+        val health = SteamCmServerHealth { now }
+        val tyo1p1 = CmServer("cmp1-tyo3.steamserver.net:27020", "websockets")
+        val tyo1p2 = CmServer("cmp1-tyo3.steamserver.net:27018", "websockets")
+        val tyo2p1 = CmServer("cmp2-tyo3.steamserver.net:27019", "websockets")
+        val hkg1p1 = CmServer("cmp1-hkg1.steamserver.net:27025", "websockets")
+        val list = listOf(tyo1p1, tyo1p2, tyo2p1, hkg1p1)
+
+        health.failed("wifi", tyo1p1)
+        val afterFail = health.rank("wifi", list)
+        assertEquals(listOf(hkg1p1, tyo2p1, tyo1p2, tyo1p1), afterFail)
+
+        // Probing a different port on tyo3 proves the cluster reachable, while tyo1p1 stays cooled.
+        health.probed("wifi", tyo1p2, 25.0)
+        val afterRecover = health.rank("wifi", list)
+        assertEquals(tyo1p2, afterRecover.first())
+        assertEquals(tyo1p1, afterRecover.last())
+        assertTrue(health.isCooling("wifi", tyo1p1))
+    }
+
     internal class Fixture(private val delays: Map<String, Long>) : AutoCloseable {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val active = AtomicInteger()

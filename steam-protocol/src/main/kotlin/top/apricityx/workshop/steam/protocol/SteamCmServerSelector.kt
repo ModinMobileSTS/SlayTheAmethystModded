@@ -123,33 +123,152 @@ class SteamCmServerHealth(private val nowMs: () -> Long = { System.nanoTime() / 
         var failures: Int = 0,
         var retryAt: Long = 0,
     )
-    private val entries = object : LinkedHashMap<Pair<String, String>, Entry>(128, .75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, String>, Entry>?) = size > 128
-    }
+
+    private val entries = boundedLruMap<Pair<String, String>, Entry>()
+    private val hostPenaltyUntil = boundedLruMap<Pair<String, String>, Long>()
+    private val clusterPenaltyUntil = boundedLruMap<Pair<String, String>, Long>()
+
     private fun entry(scope: String, server: CmServer) = entries.getOrPut(scope to server.websocketUri) { Entry() }
+
     @Synchronized fun probed(scope: String, server: CmServer, latencyMs: Double) {
         val entry = entry(scope, server)
         entry.latencyMs = if (entry.latencyMs == Double.MAX_VALUE) latencyMs else .7 * entry.latencyMs + .3 * latencyMs
-        // Handshake success must not erase a login-routing failure/cooldown.
+        // Handshake success proves this host and cluster are reachable; keep endpoint-level cooldown untouched.
+        hostPenaltyUntil.remove(scope to cmServerHost(server))
+        clusterPenaltyUntil.remove(scope to cmServerCluster(server))
     }
+
     @Synchronized fun loggedOn(scope: String, server: CmServer) {
         entry(scope, server).apply { successAt = nowMs(); failures = 0; retryAt = 0 }
+        hostPenaltyUntil.remove(scope to cmServerHost(server))
+        clusterPenaltyUntil.remove(scope to cmServerCluster(server))
     }
+
     @Synchronized fun failed(scope: String, server: CmServer) {
+        val now = nowMs()
         entry(scope, server).apply {
             failures = (failures + 1).coerceAtMost(4)
             successAt = null
-            retryAt = nowMs() + 30_000L * failures
+            retryAt = now + 30_000L * failures
         }
+        val softUntil = now + 30_000L
+        val hostKey = scope to cmServerHost(server)
+        hostPenaltyUntil[hostKey] = maxOf(hostPenaltyUntil[hostKey] ?: 0L, softUntil)
+        val clusterKey = scope to cmServerCluster(server)
+        clusterPenaltyUntil[clusterKey] = maxOf(clusterPenaltyUntil[clusterKey] ?: 0L, softUntil)
     }
+
     @Synchronized fun isCooling(scope: String, server: CmServer) = entry(scope, server).retryAt > nowMs()
+
     @Synchronized fun isRecentWinner(scope: String, server: CmServer): Boolean {
         val entry = entry(scope, server)
         return !isCooling(scope, server) && entry.successAt?.let { nowMs() - it < 600_000 } == true
     }
-    @Synchronized fun rank(scope: String, servers: List<CmServer>): List<CmServer> = servers.sortedWith(
-        compareBy<CmServer> { isCooling(scope, it) }
-            .thenByDescending { isRecentWinner(scope, it) }
-            .thenBy { entry(scope, it).latencyMs },
-    )
+
+    @Synchronized fun rank(scope: String, servers: List<CmServer>): List<CmServer> {
+        if (servers.size <= 1) return servers
+        val now = nowMs()
+        val winners = mutableListOf<CmServer>()
+        val measured = mutableListOf<CmServer>()
+        val unmeasuredClean = mutableListOf<CmServer>()
+        val unmeasuredClusterPenalized = mutableListOf<CmServer>()
+        val unmeasuredHostPenalized = mutableListOf<CmServer>()
+        val cooling = mutableListOf<CmServer>()
+
+        for (server in servers) {
+            val item = entry(scope, server)
+            val isEndpointCooling = item.retryAt > now
+            if (isEndpointCooling) {
+                cooling += server
+                continue
+            }
+            val recent = item.successAt?.let { now - it < 600_000 } == true
+            if (recent) {
+                winners += server
+                continue
+            }
+            if (item.latencyMs < Double.MAX_VALUE) {
+                measured += server
+                continue
+            }
+            val hostPenalized = (hostPenaltyUntil[scope to cmServerHost(server)] ?: 0L) > now
+            val clusterPenalized = (clusterPenaltyUntil[scope to cmServerCluster(server)] ?: 0L) > now
+            when {
+                hostPenalized -> unmeasuredHostPenalized += server
+                clusterPenalized -> unmeasuredClusterPenalized += server
+                else -> unmeasuredClean += server
+            }
+        }
+
+        val byLatency = compareBy<CmServer> { entry(scope, it).latencyMs }
+        winners.sortWith(byLatency)
+        measured.sortWith(
+            compareBy<CmServer> { (hostPenaltyUntil[scope to cmServerHost(it)] ?: 0L) > now }
+                .thenBy { (clusterPenaltyUntil[scope to cmServerCluster(it)] ?: 0L) > now }
+                .thenComparing(byLatency),
+        )
+        cooling.sortWith(byLatency)
+
+        return buildList(servers.size) {
+            addAll(winners)
+            addAll(measured)
+            addAll(interleaveCmServersByClusterAndHost(unmeasuredClean))
+            addAll(interleaveCmServersByClusterAndHost(unmeasuredClusterPenalized))
+            addAll(interleaveCmServersByClusterAndHost(unmeasuredHostPenalized))
+            addAll(cooling)
+        }
+    }
+
+    private fun <K, V> boundedLruMap(): LinkedHashMap<K, V> =
+        object : LinkedHashMap<K, V>(128, .75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?) = size > 128
+        }
+}
+
+private val CM_CLUSTER_REGEX = Regex("^[^-]+-([^-.:]+)\\..*$")
+
+internal fun cmServerHost(server: CmServer): String =
+    server.endpoint.substringBefore(':').lowercase()
+
+internal fun cmServerCluster(server: CmServer): String {
+    val host = cmServerHost(server)
+    return CM_CLUSTER_REGEX.matchEntire(host)?.groupValues?.getOrNull(1) ?: host
+}
+
+/**
+ * Schedules candidates round-robin by cluster/DC and hostname so correlated failures on one host
+ * or datacenter never starve healthy datacenters in the first concurrent probing batch.
+ * Preserves input order unchanged when every endpoint already resolves to a distinct host.
+ */
+internal fun interleaveCmServersByClusterAndHost(servers: List<CmServer>): List<CmServer> {
+    if (servers.size <= 2) return servers
+    val byCluster = LinkedHashMap<String, LinkedHashMap<String, ArrayDeque<CmServer>>>()
+    for (server in servers) {
+        val cluster = cmServerCluster(server)
+        val host = cmServerHost(server)
+        byCluster
+            .getOrPut(cluster) { LinkedHashMap() }
+            .getOrPut(host) { ArrayDeque() }
+            .addLast(server)
+    }
+    if (byCluster.size == servers.size) return servers
+
+    val result = ArrayList<CmServer>(servers.size)
+    val clusterQueue = ArrayDeque<ArrayDeque<ArrayDeque<CmServer>>>(byCluster.size)
+    for (hostsMap in byCluster.values) {
+        clusterQueue.addLast(ArrayDeque(hostsMap.values))
+    }
+    while (clusterQueue.isNotEmpty()) {
+        val hostQueues = clusterQueue.removeFirst()
+        if (hostQueues.isEmpty()) continue
+        val portQueue = hostQueues.removeFirst()
+        result.add(portQueue.removeFirst())
+        if (portQueue.isNotEmpty()) {
+            hostQueues.addLast(portQueue)
+        }
+        if (hostQueues.isNotEmpty()) {
+            clusterQueue.addLast(hostQueues)
+        }
+    }
+    return result
 }

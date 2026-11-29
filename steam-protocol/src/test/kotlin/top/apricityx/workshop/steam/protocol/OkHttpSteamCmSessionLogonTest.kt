@@ -363,6 +363,57 @@ class OkHttpSteamCmSessionLogonTest {
         assertEquals(0, factory.logons)
     }
 
+    @Test fun prepareCandidatesSkipsInFlightPreferredAndFindsHealthyDcImmediately() = runBlocking {
+        val clustered = listOf(
+            CmServer("cmp1-tyo3.steamserver.net:27020", "websockets"),
+            CmServer("cmp1-tyo3.steamserver.net:27018", "websockets"),
+            CmServer("cmp2-tyo3.steamserver.net:27019", "websockets"),
+            CmServer("cmp2-tyo3.steamserver.net:27020", "websockets"),
+            CmServer("cmp1-hkg1.steamserver.net:27025", "websockets"),
+        )
+        SteamCmServerSelectorTest.Fixture(
+            mapOf(
+                "cmp1-tyo3.steamserver.net" to 10_000L,
+                "cmp2-tyo3.steamserver.net" to 10_000L,
+                "cmp1-hkg1.steamserver.net" to 10L,
+            ),
+        ).use { probes ->
+            val factory = FakeFactory(listOf(Outcome.NoHandshake, Outcome.Success))
+            val selector = SteamCmServerSelector(
+                probes.factory,
+                optimisticConnectTimeoutMs = 50,
+                collectionWindowMs = 20,
+            )
+            OkHttpSteamCmSession(webSocketFactory = factory, serverSelector = selector).use { session ->
+                withTimeout(2_000) {
+                    session.connectAnonymous(clustered)
+                }
+                assertTrue(
+                    "In-flight preferred endpoint must not be duplicated in probes",
+                    probes.sockets.none { it.request().url.port == 27020 && it.request().url.host == "cmp1-tyo3.steamserver.net" },
+                )
+                assertEquals("cmp1-hkg1.steamserver.net", factory.sockets.last().request().url.host)
+                assertEquals(1, factory.logons)
+                assertEquals(0, probes.active.get())
+            }
+        }
+    }
+
+    @Test fun noSelectorInterleavesClustersSoThreeDeadFirstNodesStillReachHealthyDc() = runBlocking {
+        val clustered = listOf(
+            CmServer("cmp1-tyo3.steamserver.net:27020", "websockets"),
+            CmServer("cmp1-tyo3.steamserver.net:27018", "websockets"),
+            CmServer("cmp2-tyo3.steamserver.net:27019", "websockets"),
+            CmServer("cmp1-hkg1.steamserver.net:27025", "websockets"),
+        )
+        val factory = FakeFactory(listOf(Outcome.HandshakeFailure, Outcome.Success))
+        OkHttpSteamCmSession(webSocketFactory = factory).use { session ->
+            assertNotNull(session.connectAnonymous(clustered))
+            assertEquals("cmp1-hkg1.steamserver.net", factory.sockets.last().request().url.host)
+            assertEquals(1, factory.logons)
+        }
+    }
+
     private sealed interface Outcome {
         data object Unavailable : Outcome
         data object Success : Outcome

@@ -221,7 +221,7 @@ class OkHttpSteamCmSession(
         val selected = prepareCandidates(servers)
         val connected = currentServer?.takeIf { webSocket != null }
         val candidates = (listOfNotNull(connected) + selected)
-            .distinctBy(CmServer::websocketUri).take(if (serverSelector == null) MAX_LOGON_ATTEMPTS else 20)
+            .distinctBy(CmServer::websocketUri).take(if (serverSelector == null) MAX_NO_SELECTOR_ATTEMPTS else 20)
         var lastError: Exception? = null
         var logonAttempts = 0
         candidates.forEachIndexed { index, server ->
@@ -296,9 +296,9 @@ class OkHttpSteamCmSession(
 
     /** Keep a slow-but-usable connection alive while probing alternatives. Never race logons. */
     private suspend fun prepareCandidates(servers: List<CmServer>): List<CmServer> = coroutineScope {
-        val selector = serverSelector ?: return@coroutineScope rotateServers(servers)
+        val selector = serverSelector ?: return@coroutineScope interleaveCmServersByClusterAndHost(rotateServers(servers))
         currentServer?.takeIf { webSocket != null }?.let {
-            return@coroutineScope listOf(it) + rotateServers(servers)
+            return@coroutineScope listOf(it) + interleaveCmServersByClusterAndHost(rotateServers(servers))
         }
         val preferred = selector.preferred(selectionScope, servers) ?: return@coroutineScope emptyList()
         val connection = async {
@@ -314,21 +314,23 @@ class OkHttpSteamCmSession(
             }
         }
         val fast = withTimeoutOrNull(selector.optimisticConnectTimeoutMs) { connection.await() }
-        if (fast == true) return@coroutineScope listOf(preferred) + rotateServers(servers)
-        if (fast == false) return@coroutineScope selectServers(servers)
-        val probes = async { selectServers(servers) }
+        if (fast == true) return@coroutineScope listOf(preferred) + interleaveCmServersByClusterAndHost(rotateServers(servers))
+        val probeCandidates = servers.filterNot { it == preferred }.ifEmpty { servers }
+        if (fast == false) return@coroutineScope (selectServers(probeCandidates) + preferred).distinctBy(CmServer::websocketUri)
+        // preferred is already in flight via `connection`; do not burn one of the probe slots duplicating it.
+        val probes = async { selectServers(probeCandidates) }
         try {
             select {
                 connection.onAwait { connected ->
                     if (connected) {
                         probes.cancelAndJoin()
-                        listOf(preferred) + rotateServers(servers)
-                    } else probes.await()
+                        listOf(preferred) + interleaveCmServersByClusterAndHost(rotateServers(servers))
+                    } else (probes.await() + preferred).distinctBy(CmServer::websocketUri)
                 }
                 probes.onAwait { selected ->
                     connection.cancelAndJoin()
                     closeTransport()
-                    selected
+                    (selected + preferred).distinctBy(CmServer::websocketUri)
                 }
             }
         } finally {
@@ -832,6 +834,7 @@ class OkHttpSteamCmSession(
         private const val OBFUSCATION_MASK = 0xBAADF00D.toInt()
         private const val REQUEST_TIMEOUT_MS = DEFAULT_HTTP_TIMEOUT_SECONDS * 1_000L
         private const val MAX_LOGON_ATTEMPTS = 3
+        private const val MAX_NO_SELECTOR_ATTEMPTS = 8
         private const val LOGON_RETRY_DELAY_MS = 500L
 
         fun closeAllActiveSessions() {
