@@ -122,25 +122,30 @@ class OkHttpSteamCmSession(
             checkOpen()
             reconnectPlan = ReconnectPlan.Anonymous(servers.toList())
         }
-        logonWithFailover(
-            servers = servers,
-            requestLabel = "anonymous",
-            buildBody = {
-                CMsgClientLogon.newBuilder()
-                    .setProtocolVersion(SteamPacketCodec.clientLogonProtocol)
-                    .setClientOsType(DEFAULT_CLIENT_OS_TYPE)
-                    .setClientLanguage("english")
-                    .setCellId(0)
-                    .setClientPackageVersion(1771)
-                    .setObfuscatedPrivateIp(defaultObfuscatedPrivateIp())
-                    .setDeprecatedObfustucatedPrivateIp(defaultObfuscatedPrivateIp().v4)
-                    .setMachineName(machineName)
-                    .setMachineId(ByteString.copyFrom(machineId))
-                    .setSupportsRateLimitResponse(true)
-                    .build()
-            },
-            headerSteamId = anonymousSteamId(),
-        )
+        try {
+            logonWithFailover(
+                servers = servers,
+                requestLabel = "anonymous",
+                buildBody = {
+                    CMsgClientLogon.newBuilder()
+                        .setProtocolVersion(SteamPacketCodec.clientLogonProtocol)
+                        .setClientOsType(DEFAULT_CLIENT_OS_TYPE)
+                        .setClientLanguage("english")
+                        .setCellId(0)
+                        .setClientPackageVersion(1771)
+                        .setObfuscatedPrivateIp(defaultObfuscatedPrivateIp())
+                        .setDeprecatedObfustucatedPrivateIp(defaultObfuscatedPrivateIp().v4)
+                        .setMachineName(machineName)
+                        .setMachineId(ByteString.copyFrom(machineId))
+                        .setSupportsRateLimitResponse(true)
+                        .build()
+                },
+                headerSteamId = anonymousSteamId(),
+            )
+        } catch (error: Throwable) {
+            synchronized(transportLock) { reconnectPlan = null }
+            throw error
+        }
     }
 
     override suspend fun connectWithRefreshToken(

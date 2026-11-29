@@ -167,6 +167,16 @@ class OkHttpSteamCmSessionLogonTest {
         }
     }
 
+    @Test fun failedAnonymousLogonClearsReconnectPlanForFollowUpRpcs() = runBlocking {
+        val factory = FakeFactory(List(5) { Outcome.HandshakeFailure })
+        OkHttpSteamCmSession(webSocketFactory = factory).use { session ->
+            assertTrue(runCatching { session.connectAnonymous(servers.take(1)) }.isFailure)
+            val socketsAfterLogon = factory.sockets.size
+            assertTrue(runCatching { session.requestDepotDecryptionKey(646570u, 646570u) }.isFailure)
+            assertEquals("Follow-up RPC must not restart failed anonymous logon", socketsAfterLogon, factory.sockets.size)
+        }
+    }
+
     @Test fun transportConnectedBeforeLogonStillFailsOver() = runBlocking {
         val factory = FakeFactory(listOf(Outcome.Unavailable, Outcome.Success))
         OkHttpSteamCmSession(webSocketFactory = factory).use { session ->
