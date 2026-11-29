@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import io.stamethyst.R
 import io.stamethyst.config.RamSaverOptimization
@@ -13,6 +14,7 @@ import io.stamethyst.config.MtsCacheStartupOptimization
 import io.stamethyst.config.SteamCloudSaveMode
 import io.stamethyst.navigation.Route
 import io.stamethyst.ui.settings.common.SettingsActionListItem
+import io.stamethyst.ui.settings.common.SettingsLauncherIcons
 import io.stamethyst.ui.settings.common.SettingsSearchEntry
 import io.stamethyst.ui.settings.common.SettingsDependencyContent
 import io.stamethyst.ui.settings.common.LocalSettingsControlsEnabled
@@ -44,6 +46,7 @@ internal data class SettingsSearchActions(
     val onOpenBasicTutorial: () -> Unit,
     val onPlayerNameChanged: (String) -> Boolean,
     val onApplyModFileNameAliases: () -> Unit,
+    val onClearWorkshopPreviewCache: () -> Unit,
     val onResetLauncherSettingsToDefaults: () -> Unit,
     val onImportMods: () -> Unit,
     val onExportMods: () -> Unit,
@@ -94,6 +97,7 @@ private fun SettingsSearchResultControl(
         actions == null -> SettingsActionListItem(
             title = stringResource(title),
             supportingText = entry.subtitleResId?.let { stringResource(it) },
+            leadingIcon = settingsSearchFallbackIcon(title, entry.route),
             enabled = !uiState.busyOperation.locksInteraction(uiState.busy),
             onClick = { onOpenSettingsRoute(entry.route) },
         )
@@ -135,6 +139,9 @@ private fun SettingsSearchResultControl(
         title == R.string.settings_llm_title -> actions.details.llm()
         title == R.string.settings_steam_cloud_title -> SteamAccountSection(uiState, actions.steamCloud)
         title in marketTitles -> SettingsMarketSection(uiState, actions.market, title)
+        title == R.string.settings_market_clear_preview_cache_title -> SettingsClearWorkshopPreviewCacheAction(
+            uiState.busy, actions.onClearWorkshopPreviewCache,
+        )
         title == R.string.settings_market_workshop_auto_import_defaults_title -> SettingsWorkshopAutoImportDefaultsSection(
             uiState,
             actions.onWorkshopAutoImportAtlasDownscaleChanged,
@@ -177,6 +184,7 @@ private fun SettingsSearchResultControl(
         else -> SettingsActionListItem(
             title = stringResource(title),
             supportingText = entry.subtitleResId?.let { stringResource(it) },
+            leadingIcon = settingsSearchFallbackIcon(title, entry.route),
             enabled = !uiState.busy,
             onClick = {
                 when (title) {
@@ -194,6 +202,34 @@ private fun SettingsSearchResultControl(
                 }
             },
         )
+    }
+}
+
+private fun settingsSearchFallbackIcon(
+    titleResId: Int,
+    route: Route,
+): ImageVector = when (titleResId) {
+    R.string.settings_basic_tutorial_action -> SettingsLauncherIcons.Tutorial
+    R.string.settings_first_run_reopen_action -> SettingsLauncherIcons.Compass
+    R.string.settings_feedback_entry_new -> SettingsLauncherIcons.MessageSquare
+    R.string.settings_feedback_entry_subscriptions -> SettingsLauncherIcons.Bookmark
+    R.string.settings_feedback_entry_issue_browser -> SettingsLauncherIcons.Bug
+    R.string.settings_reimport_sts_jar_title -> SettingsLauncherIcons.Package
+    R.string.settings_export_all_mods -> SettingsLauncherIcons.Package
+    R.string.settings_import_saves, R.string.settings_export_saves -> SettingsLauncherIcons.Archive
+    R.string.settings_export_error_logs -> SettingsLauncherIcons.FileText
+    else -> when (route) {
+        Route.SettingsLauncher -> SettingsLauncherIcons.ThemeMode
+        Route.SettingsGame -> SettingsLauncherIcons.Gamepad
+        Route.SettingsPerformance -> SettingsLauncherIcons.Gauge
+        Route.SettingsMarketCloud -> SettingsLauncherIcons.Cloud
+        Route.SettingsLlm -> SettingsLauncherIcons.Sliders
+        Route.SettingsFeedback -> SettingsLauncherIcons.Archive
+        Route.NativeLibraryMarket -> SettingsLauncherIcons.Package
+        Route.DeveloperSettings -> SettingsLauncherIcons.Wrench
+        Route.SettingsAbout -> SettingsLauncherIcons.Tutorial
+        Route.Feedback -> SettingsLauncherIcons.MessageSquare
+        else -> SettingsLauncherIcons.Sliders
     }
 }
 
@@ -232,7 +268,6 @@ private val marketTitles = setOf(
     R.string.settings_market_workshop_acceleration_enabled_title,
     R.string.settings_market_workshop_language_title,
     R.string.settings_market_workshop_auto_import_enabled_title,
-    R.string.settings_market_clear_preview_cache_title,
 )
 
 private val developerRuntimeTitles = setOf(

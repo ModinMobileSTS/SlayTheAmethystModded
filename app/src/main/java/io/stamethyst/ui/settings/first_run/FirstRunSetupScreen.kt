@@ -589,6 +589,7 @@ private fun FirstRunRenderStep(
                 enabled = !uiState.busy,
                 title = stringResource(R.string.settings_gameplay_larger_ui_enabled),
                 description = stringResource(R.string.settings_first_run_render_larger_ui_desc),
+                leadingIcon = SettingsLauncherIcons.Maximize,
                 onCheckedChange = onGameplayLargerUiChanged,
             )
         )
@@ -675,6 +676,7 @@ private fun FirstRunInputStep(
             options = TouchscreenInputMode.entries,
             optionLabel = { mode -> mode.displayName() },
             optionDescription = { mode -> mode.description() },
+            leadingIcon = SettingsLauncherIcons.Touch,
             onOptionSelected = onTouchscreenInputModeChanged,
         )
         HorizontalDivider()
@@ -690,6 +692,7 @@ private fun FirstRunInputStep(
             options = SpecialKeyInputMode.entries,
             optionLabel = { mode -> mode.displayName() },
             optionDescription = { mode -> mode.description() },
+            leadingIcon = SettingsLauncherIcons.Gamepad,
             onOptionSelected = onSpecialKeyInputModeChanged,
         )
         SettingsSwitchItem(
@@ -698,6 +701,7 @@ private fun FirstRunInputStep(
                 enabled = !uiState.busy,
                 title = stringResource(R.string.settings_touch_double_click_as_right_click_enabled),
                 description = stringResource(R.string.settings_first_run_input_double_click_desc),
+                leadingIcon = SettingsLauncherIcons.Touch,
                 onCheckedChange = onTouchDoubleClickAsRightClickChanged,
             )
         )
@@ -718,6 +722,7 @@ private fun FirstRunInputStep(
                     options = TouchMouseInteractionMode.entries,
                     optionLabel = { mode -> mode.displayName() },
                     optionDescription = { mode -> mode.description() },
+                    leadingIcon = SettingsLauncherIcons.Mouse,
                     onOptionSelected = onTouchMouseInteractionModeChanged,
                 )
             }
@@ -746,6 +751,7 @@ private fun FirstRunUpdatesStep(
                 enabled = !uiState.busy,
                 title = stringResource(R.string.update_auto_check_enabled),
                 description = stringResource(R.string.settings_first_run_updates_mirror_required_desc),
+                leadingIcon = SettingsLauncherIcons.AutoCheckUpdates,
                 onCheckedChange = onAutoCheckUpdatesChanged,
             )
         )
@@ -757,6 +763,7 @@ private fun FirstRunUpdatesStep(
             supportingText = stringResource(R.string.settings_first_run_updates_mirror_switch_desc),
             options = uiState.availableUpdateMirrors,
             optionLabel = { it.displayName },
+            leadingIcon = SettingsLauncherIcons.Mirror,
             onOptionSelected = onPreferredUpdateMirrorChanged,
         )
 
@@ -772,6 +779,7 @@ private fun FirstRunUpdatesStep(
                     R.string.update_manual_check_title
                 }
             ),
+            leadingIcon = SettingsLauncherIcons.Refresh,
             enabled = controlsEnabled,
             onClick = onManualCheckUpdates,
         )
@@ -784,6 +792,7 @@ private fun FirstRunUpdatesStep(
                     R.string.update_history_title
                 }
             ),
+            leadingIcon = SettingsLauncherIcons.History,
             enabled = controlsEnabled,
             onClick = onOpenReleaseHistory,
         )
@@ -851,15 +860,9 @@ private fun FirstRunUpdatesStep(
 private fun FirstRunUpdateHistoryEntryCard(
     entry: SettingsScreenViewModel.UpdateHistoryEntryState,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-    ) {
+    SettingsGroupSurface {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
@@ -871,7 +874,8 @@ private fun FirstRunUpdateHistoryEntryCard(
                     R.string.update_history_dialog_published_at,
                     entry.publishedAtText
                 ),
-                style = MaterialTheme.typography.bodySmall
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             SimpleMarkdownCard(
                 title = stringResource(R.string.update_dialog_notes_title),
@@ -913,6 +917,7 @@ private fun FirstRunSetupSteamCloudStep(
                 enabled = !uiState.busy,
                 title = stringResource(R.string.settings_steam_cloud_watt_acceleration_enabled_title),
                 description = stringResource(R.string.settings_first_run_steam_cloud_acceleration_desc),
+                leadingIcon = SettingsLauncherIcons.Zap,
                 onCheckedChange = onSteamCloudWattAccelerationChanged,
             )
         )

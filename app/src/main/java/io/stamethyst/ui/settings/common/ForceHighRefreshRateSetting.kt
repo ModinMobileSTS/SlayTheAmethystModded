@@ -31,6 +31,7 @@ internal fun ForceHighRefreshRateSetting(enabled: Boolean = true) {
             title = stringResource(R.string.settings_force_high_refresh_rate_title),
             description = stringResource(R.string.settings_force_high_refresh_rate_desc),
             chipText = stringResource(R.string.settings_ram_saver_experimental_chip),
+            leadingIcon = SettingsLauncherIcons.Zap,
             onCheckedChange = { ForceHighRefreshRateController.setEnabled(context, it) },
         )
     )

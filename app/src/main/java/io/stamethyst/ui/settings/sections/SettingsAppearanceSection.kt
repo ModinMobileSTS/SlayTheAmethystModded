@@ -102,6 +102,201 @@ internal data class AppearanceSettingsActions(
 
 
 @Composable
+internal fun LauncherAppearanceGroups(
+    uiState: SettingsScreenViewModel.UiState,
+    actions: AppearanceSettingsActions,
+) {
+    val view = LocalView.current
+    var showThemeColorDialog by rememberSaveable { mutableStateOf(false) }
+    var showBootOverlayStyleDialog by rememberSaveable { mutableStateOf(false) }
+    var showBootOverlayAnimationDialog by rememberSaveable { mutableStateOf(false) }
+    var showBootOverlayCustomImageDialog by rememberSaveable { mutableStateOf(false) }
+    var showGodotDownloadConfirmation by rememberSaveable { mutableStateOf(false) }
+    var chromeBackgroundOpacitySliderValue by remember(uiState.chromeBackgroundOpacity) {
+        mutableFloatStateOf(uiState.chromeBackgroundOpacity)
+    }
+    var lastChromeBackgroundOpacityStep by remember(uiState.chromeBackgroundOpacity) {
+        mutableIntStateOf(chromeBackgroundOpacityToStep(uiState.chromeBackgroundOpacity))
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 1. Appearance group
+        SettingsGroup(
+            title = stringResource(R.string.settings_appearance_section_title),
+            topSpacing = 0.dp,
+        ) {
+            item {
+                SettingsGroupedChoiceRow(
+                    spec = SettingsChoiceSpec(
+                        title = stringResource(R.string.settings_theme_mode_title),
+                        valueText = themeModeDisplayName(uiState.themeMode),
+                        enabled = !uiState.busy,
+                        selectedValue = uiState.themeMode,
+                        options = LauncherThemeMode.entries,
+                        optionLabel = { themeMode -> themeModeDisplayName(themeMode) },
+                        onOptionSelected = actions.onThemeModeChanged,
+                    ),
+                    leadingIcon = SettingsLauncherIcons.ThemeMode,
+                )
+            }
+            item {
+                SettingsGroupedRow(
+                    title = stringResource(R.string.settings_theme_color_title),
+                    leadingIcon = SettingsLauncherIcons.ThemeColor,
+                    trailingContent = {
+                        InlineThemeColorSwatches(selectedThemeColor = uiState.themeColor)
+                    },
+                    showChevron = true,
+                    enabled = !uiState.busy,
+                    onClick = { showThemeColorDialog = true },
+                )
+            }
+            item {
+                SettingsGroupedChoiceRow(
+                    spec = SettingsChoiceSpec(
+                        title = stringResource(R.string.settings_app_icon_title),
+                        valueText = launcherIconModeDisplayName(uiState.launcherIconMode),
+                        enabled = !uiState.busy,
+                        selectedValue = uiState.launcherIconMode,
+                        options = LauncherIconMode.entries,
+                        optionLabel = { iconMode -> launcherIconModeDisplayName(iconMode) },
+                        onOptionSelected = actions.onLauncherIconModeChanged,
+                    ),
+                    leadingIcon = SettingsLauncherIcons.AppIcon,
+                )
+            }
+            item {
+                ModPageLayoutSettingRow(
+                    uiState = uiState,
+                    onModPageLayoutChanged = actions.onModPageLayoutChanged,
+                )
+            }
+        }
+
+        // 2. Interface effects group
+        SettingsGroup(
+            title = stringResource(R.string.settings_interface_effects_section_title),
+        ) {
+            item {
+                SettingsGroupedSwitchRow(
+                    spec = SettingsSwitchSpec(
+                        checked = uiState.launcherBlurDisabled,
+                        enabled = !uiState.busy,
+                        title = stringResource(R.string.settings_launcher_blur_disabled_title),
+                        description = stringResource(R.string.settings_launcher_blur_disabled_desc),
+                        onCheckedChange = actions.onLauncherBlurDisabledChanged,
+                    ),
+                    leadingIcon = SettingsLauncherIcons.Blur,
+                )
+            }
+            item {
+                SettingsGroupedSliderRow(
+                    title = stringResource(R.string.settings_chrome_background_opacity_title),
+                    valueText = "${(chromeBackgroundOpacitySliderValue * 100f).roundToInt()}%",
+                    value = chromeBackgroundOpacitySliderValue,
+                    onValueChange = { value ->
+                        val normalized = LauncherPreferences.normalizeChromeBackgroundOpacity(value)
+                        chromeBackgroundOpacitySliderValue = normalized
+                        val step = chromeBackgroundOpacityToStep(normalized)
+                        if (step != lastChromeBackgroundOpacityStep) {
+                            lastChromeBackgroundOpacityStep = step
+                            performHapticFeedback(view, HapticFeedbackConstants.CLOCK_TICK)
+                        }
+                    },
+                    onValueChangeFinished = {
+                        actions.onChromeBackgroundOpacityChanged(chromeBackgroundOpacitySliderValue)
+                    },
+                    valueRange = LauncherPreferences.MIN_CHROME_BACKGROUND_OPACITY..
+                        LauncherPreferences.MAX_CHROME_BACKGROUND_OPACITY,
+                    steps = (
+                        ((LauncherPreferences.MAX_CHROME_BACKGROUND_OPACITY -
+                            LauncherPreferences.MIN_CHROME_BACKGROUND_OPACITY) / 0.05f)
+                            .roundToInt() - 1
+                        ).coerceAtLeast(0),
+                    enabled = !uiState.busy,
+                    leadingIcon = SettingsLauncherIcons.Opacity,
+                )
+            }
+        }
+
+        // 3. Boot screen group
+        SettingsGroup(
+            title = stringResource(R.string.settings_boot_overlay_section_title),
+        ) {
+            item {
+                SettingsGroupedRow(
+                    title = stringResource(R.string.settings_boot_overlay_style_title),
+                    leadingIcon = SettingsLauncherIcons.BootOverlayStyle,
+                    trailingText = bootOverlayStyleDisplayName(uiState.bootOverlayStyle),
+                    showChevron = true,
+                    enabled = !uiState.busy && uiState.slingBreakDependencyProgress == null,
+                    onClick = { showBootOverlayStyleDialog = true },
+                )
+            }
+            if (uiState.bootOverlayStyle == BootOverlayStyle.MODERN) {
+                item {
+                    SettingsGroupedRow(
+                        title = stringResource(R.string.settings_boot_overlay_custom_image_title),
+                        leadingIcon = SettingsLauncherIcons.CustomImage,
+                        trailingText = bootOverlayCustomImageSummary(uiState.bootOverlayImageConfig),
+                        showChevron = true,
+                        enabled = !uiState.busy,
+                        onClick = { showBootOverlayCustomImageDialog = true },
+                    )
+                }
+            }
+            if (uiState.bootOverlayStyle.supportsLoadingAnimation) {
+                item {
+                    SettingsGroupedRow(
+                        title = stringResource(R.string.settings_loading_animation_title),
+                        leadingIcon = SettingsLauncherIcons.LoadingAnimation,
+                        trailingText = loadingAnimationDisplayName(uiState.bootOverlayAnimation),
+                        showChevron = true,
+                        enabled = !uiState.busy,
+                        onClick = { showBootOverlayAnimationDialog = true },
+                    )
+                }
+            }
+        }
+    }
+
+    AppearanceSettingsDialogs(
+        uiState = uiState,
+        actions = actions,
+        showGodotDownloadConfirmation = showGodotDownloadConfirmation,
+        onDismissGodotDownloadConfirmation = { showGodotDownloadConfirmation = false },
+        showBootOverlayStyleDialog = showBootOverlayStyleDialog,
+        onDismissBootOverlayStyleDialog = { showBootOverlayStyleDialog = false },
+        onRequestGodotDownloadConfirmation = { showGodotDownloadConfirmation = true },
+        showBootOverlayCustomImageDialog = showBootOverlayCustomImageDialog,
+        onDismissBootOverlayCustomImageDialog = { showBootOverlayCustomImageDialog = false },
+        showThemeColorDialog = showThemeColorDialog,
+        onDismissThemeColorDialog = { showThemeColorDialog = false },
+        showBootOverlayAnimationDialog = showBootOverlayAnimationDialog,
+        onDismissBootOverlayAnimationDialog = { showBootOverlayAnimationDialog = false },
+    )
+}
+
+@Composable
+private fun ModPageLayoutSettingRow(
+    uiState: SettingsScreenViewModel.UiState,
+    onModPageLayoutChanged: (ModPageLayout) -> Unit,
+) {
+    SettingsGroupedChoiceRow(
+        spec = SettingsChoiceSpec(
+            title = stringResource(R.string.settings_mod_page_layout_title),
+            valueText = modPageLayoutDisplayName(uiState.modPageLayout),
+            enabled = !uiState.busy,
+            selectedValue = uiState.modPageLayout,
+            options = ModPageLayout.entries,
+            optionLabel = { modPageLayoutDisplayName(it) },
+            onOptionSelected = onModPageLayoutChanged,
+        ),
+        leadingIcon = SettingsLauncherIcons.ModPageLayout,
+    )
+}
+
+@Composable
 internal fun SettingsAppearanceSection(
     uiState: SettingsScreenViewModel.UiState,
     actions: AppearanceSettingsActions,
@@ -122,21 +317,14 @@ internal fun SettingsAppearanceSection(
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (settingTitleResId == null || settingTitleResId == R.string.settings_mod_page_layout_title) {
-            SettingsChoiceDialogItem(
-                SettingsChoiceSpec(
-                    title = stringResource(R.string.settings_mod_page_layout_title),
-                    valueText = modPageLayoutDisplayName(uiState.modPageLayout),
-                    enabled = !uiState.busy,
-                    selectedValue = uiState.modPageLayout,
-                    options = ModPageLayout.entries,
-                    optionLabel = { modPageLayoutDisplayName(it) },
-                    onOptionSelected = actions.onModPageLayoutChanged,
-                )
+            ModPageLayoutSettingRow(
+                uiState = uiState,
+                onModPageLayoutChanged = actions.onModPageLayoutChanged,
             )
         }
         if (settingTitleResId == null || settingTitleResId == R.string.settings_theme_mode_title) {
-            SettingsChoiceDialogItem(
-                SettingsChoiceSpec(
+            SettingsGroupedChoiceRow(
+                spec = SettingsChoiceSpec(
                     title = stringResource(R.string.settings_theme_mode_title),
                     valueText = themeModeDisplayName(uiState.themeMode),
                     enabled = !uiState.busy,
@@ -144,13 +332,14 @@ internal fun SettingsAppearanceSection(
                     options = LauncherThemeMode.entries,
                     optionLabel = { themeMode -> themeModeDisplayName(themeMode) },
                     onOptionSelected = actions.onThemeModeChanged,
-                )
+                ),
+                leadingIcon = SettingsLauncherIcons.ThemeMode,
             )
         }
 
         if (settingTitleResId == null || settingTitleResId == R.string.settings_app_icon_title) {
-            SettingsChoiceDialogItem(
-                SettingsChoiceSpec(
+            SettingsGroupedChoiceRow(
+                spec = SettingsChoiceSpec(
                     title = stringResource(R.string.settings_app_icon_title),
                     valueText = launcherIconModeDisplayName(uiState.launcherIconMode),
                     enabled = !uiState.busy,
@@ -158,38 +347,41 @@ internal fun SettingsAppearanceSection(
                     options = LauncherIconMode.entries,
                     optionLabel = { iconMode -> launcherIconModeDisplayName(iconMode) },
                     onOptionSelected = actions.onLauncherIconModeChanged,
-                )
+                ),
+                leadingIcon = SettingsLauncherIcons.AppIcon,
             )
         }
 
         if (settingTitleResId == null || settingTitleResId == R.string.settings_theme_color_title) {
-            SettingsActionListItem(
+            SettingsGroupedRow(
                 title = stringResource(R.string.settings_theme_color_title),
-                trailingText = themeColorDisplayName(uiState.themeColor),
+                leadingIcon = SettingsLauncherIcons.ThemeColor,
+                trailingContent = {
+                    InlineThemeColorSwatches(selectedThemeColor = uiState.themeColor)
+                },
+                showChevron = true,
                 enabled = !uiState.busy,
-                onClick = { showThemeColorDialog = true }
+                onClick = { showThemeColorDialog = true },
             )
-            ThemeColorPreviewRow(selectedThemeColor = uiState.themeColor)
         }
 
         if (settingTitleResId == null || settingTitleResId == R.string.settings_launcher_blur_disabled_title) {
-            SettingsSwitchItem(
-                SettingsSwitchSpec(
+            SettingsGroupedSwitchRow(
+                spec = SettingsSwitchSpec(
                     checked = uiState.launcherBlurDisabled,
                     enabled = !uiState.busy,
                     title = stringResource(R.string.settings_launcher_blur_disabled_title),
                     description = stringResource(R.string.settings_launcher_blur_disabled_desc),
                     onCheckedChange = actions.onLauncherBlurDisabledChanged,
-                )
+                ),
+                leadingIcon = SettingsLauncherIcons.Blur,
             )
         }
 
         if (settingTitleResId == null || settingTitleResId == R.string.settings_chrome_background_opacity_title) {
-            Text(
-                text = stringResource(R.string.settings_chrome_background_opacity_title),
-                style = MaterialTheme.typography.bodyMedium
-            )
-            Slider(
+            SettingsGroupedSliderRow(
+                title = stringResource(R.string.settings_chrome_background_opacity_title),
+                valueText = "${(chromeBackgroundOpacitySliderValue * 100f).roundToInt()}%",
                 value = chromeBackgroundOpacitySliderValue,
                 onValueChange = { value ->
                     val normalized = LauncherPreferences.normalizeChromeBackgroundOpacity(value)
@@ -210,55 +402,95 @@ internal fun SettingsAppearanceSection(
                         LauncherPreferences.MIN_CHROME_BACKGROUND_OPACITY) / 0.05f)
                         .roundToInt() - 1
                     ).coerceAtLeast(0),
-                enabled = settingsControlEnabled(!uiState.busy),
-                modifier = Modifier.fillMaxWidth()
+                enabled = !uiState.busy,
+                leadingIcon = SettingsLauncherIcons.Opacity,
             )
         }
 
         if (settingTitleResId == null || settingTitleResId == R.string.settings_boot_overlay_style_title) {
-            SettingsActionListItem(
+            SettingsGroupedRow(
                 title = stringResource(R.string.settings_boot_overlay_style_title),
+                leadingIcon = SettingsLauncherIcons.BootOverlayStyle,
                 trailingText = bootOverlayStyleDisplayName(uiState.bootOverlayStyle),
+                showChevron = true,
                 enabled = !uiState.busy && uiState.slingBreakDependencyProgress == null,
-                onClick = { showBootOverlayStyleDialog = true }
+                onClick = { showBootOverlayStyleDialog = true },
             )
         }
 
-
         if ((settingTitleResId == null && uiState.bootOverlayStyle == BootOverlayStyle.MODERN) ||
             settingTitleResId == R.string.settings_boot_overlay_custom_image_title) {
-            SettingsActionListItem(
+            SettingsGroupedRow(
                 title = stringResource(R.string.settings_boot_overlay_custom_image_title),
+                leadingIcon = SettingsLauncherIcons.CustomImage,
                 trailingText = bootOverlayCustomImageSummary(uiState.bootOverlayImageConfig),
+                showChevron = true,
                 enabled = !uiState.busy && uiState.bootOverlayStyle == BootOverlayStyle.MODERN,
-                onClick = { showBootOverlayCustomImageDialog = true }
+                onClick = { showBootOverlayCustomImageDialog = true },
             )
         }
 
         if ((settingTitleResId == null && uiState.bootOverlayStyle.supportsLoadingAnimation) ||
             settingTitleResId == R.string.settings_loading_animation_title) {
-            SettingsActionListItem(
+            SettingsGroupedRow(
                 title = stringResource(R.string.settings_loading_animation_title),
+                leadingIcon = SettingsLauncherIcons.LoadingAnimation,
                 trailingText = loadingAnimationDisplayName(uiState.bootOverlayAnimation),
+                showChevron = true,
                 enabled = !uiState.busy && uiState.bootOverlayStyle.supportsLoadingAnimation,
-                onClick = { showBootOverlayAnimationDialog = true }
+                onClick = { showBootOverlayAnimationDialog = true },
             )
         }
     }
 
+    AppearanceSettingsDialogs(
+        uiState = uiState,
+        actions = actions,
+        showGodotDownloadConfirmation = showGodotDownloadConfirmation,
+        onDismissGodotDownloadConfirmation = { showGodotDownloadConfirmation = false },
+        showBootOverlayStyleDialog = showBootOverlayStyleDialog,
+        onDismissBootOverlayStyleDialog = { showBootOverlayStyleDialog = false },
+        onRequestGodotDownloadConfirmation = { showGodotDownloadConfirmation = true },
+        showBootOverlayCustomImageDialog = showBootOverlayCustomImageDialog,
+        onDismissBootOverlayCustomImageDialog = { showBootOverlayCustomImageDialog = false },
+        showThemeColorDialog = showThemeColorDialog,
+        onDismissThemeColorDialog = { showThemeColorDialog = false },
+        showBootOverlayAnimationDialog = showBootOverlayAnimationDialog,
+        onDismissBootOverlayAnimationDialog = { showBootOverlayAnimationDialog = false },
+    )
+}
+
+@Composable
+private fun AppearanceSettingsDialogs(
+    uiState: SettingsScreenViewModel.UiState,
+    actions: AppearanceSettingsActions,
+    showGodotDownloadConfirmation: Boolean,
+    onDismissGodotDownloadConfirmation: () -> Unit,
+    showBootOverlayStyleDialog: Boolean,
+    onDismissBootOverlayStyleDialog: () -> Unit,
+    onRequestGodotDownloadConfirmation: () -> Unit,
+    showBootOverlayCustomImageDialog: Boolean,
+    onDismissBootOverlayCustomImageDialog: () -> Unit,
+    showThemeColorDialog: Boolean,
+    onDismissThemeColorDialog: () -> Unit,
+    showBootOverlayAnimationDialog: Boolean,
+    onDismissBootOverlayAnimationDialog: () -> Unit,
+) {
+    val view = LocalView.current
+
     if (showGodotDownloadConfirmation) {
         SlingBreakDownloadConfirmation(
             onConfirm = {
-                showGodotDownloadConfirmation = false
+                onDismissGodotDownloadConfirmation()
                 actions.onPrepareSlingBreak()
             },
-            onDismiss = { showGodotDownloadConfirmation = false },
+            onDismiss = onDismissGodotDownloadConfirmation,
         )
     }
 
     if (showBootOverlayStyleDialog) {
         AlertDialog(
-            onDismissRequest = { showBootOverlayStyleDialog = false },
+            onDismissRequest = onDismissBootOverlayStyleDialog,
             title = { Text(stringResource(R.string.settings_boot_overlay_style_dialog_title)) },
             text = {
                 BootOverlayStylePreviewGrid(
@@ -269,14 +501,14 @@ internal fun SettingsAppearanceSection(
                     onSelect = { style ->
                         if (style == BootOverlayStyle.GODOT_SLING_BREAK &&
                             io.stamethyst.backend.minigame.SlingBreakInstallation.read(view.context) == null) {
-                            showGodotDownloadConfirmation = true
+                            onRequestGodotDownloadConfirmation()
                         } else actions.onBootOverlayStyleChanged(style)
-                        showBootOverlayStyleDialog = false
+                        onDismissBootOverlayStyleDialog()
                     }
                 )
             },
             confirmButton = {
-                HapticTextButton(onClick = { showBootOverlayStyleDialog = false }) {
+                HapticTextButton(onClick = onDismissBootOverlayStyleDialog) {
                     Text(stringResource(R.string.main_folder_dialog_confirm))
                 }
             }
@@ -302,7 +534,7 @@ internal fun SettingsAppearanceSection(
                 )
             },
             confirmButton = {
-                HapticTextButton(onClick = { showBootOverlayCustomImageDialog = false }) {
+                HapticTextButton(onClick = onDismissBootOverlayCustomImageDialog) {
                     Text(stringResource(R.string.common_action_close))
                 }
             }
@@ -311,7 +543,7 @@ internal fun SettingsAppearanceSection(
 
     if (showThemeColorDialog) {
         AlertDialog(
-            onDismissRequest = { showThemeColorDialog = false },
+            onDismissRequest = onDismissThemeColorDialog,
             title = { Text(stringResource(R.string.settings_theme_color_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -322,14 +554,14 @@ internal fun SettingsAppearanceSection(
                             enabled = !uiState.busy,
                             onSelect = {
                                 actions.onThemeColorChanged(themeColor)
-                                showThemeColorDialog = false
+                                onDismissThemeColorDialog()
                             }
                         )
                     }
                 }
             },
             confirmButton = {
-                HapticTextButton(onClick = { showThemeColorDialog = false }) {
+                HapticTextButton(onClick = onDismissThemeColorDialog) {
                     Text(stringResource(R.string.main_folder_dialog_confirm))
                 }
             }
@@ -342,7 +574,7 @@ internal fun SettingsAppearanceSection(
         }
         AlertDialog(
             scrollableText = false,
-            onDismissRequest = { showBootOverlayAnimationDialog = false },
+            onDismissRequest = onDismissBootOverlayAnimationDialog,
             title = { Text(stringResource(R.string.settings_loading_animation_dialog_title)) },
             text = {
                 BootAnimationPreviewGrid(
@@ -351,7 +583,7 @@ internal fun SettingsAppearanceSection(
                     enabled = !uiState.busy,
                     onSelect = { animation ->
                         actions.onBootOverlayAnimationChanged(animation)
-                        showBootOverlayAnimationDialog = false
+                        onDismissBootOverlayAnimationDialog()
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -359,7 +591,7 @@ internal fun SettingsAppearanceSection(
                 )
             },
             confirmButton = {
-                HapticTextButton(onClick = { showBootOverlayAnimationDialog = false }) {
+                HapticTextButton(onClick = onDismissBootOverlayAnimationDialog) {
                     Text(stringResource(R.string.common_action_close))
                 }
             }
@@ -958,6 +1190,46 @@ private fun chromeBackgroundOpacityToStep(value: Float): Int {
     return (
         (value - LauncherPreferences.MIN_CHROME_BACKGROUND_OPACITY) / 0.05f
         ).roundToInt()
+}
+
+
+@Composable
+private fun InlineThemeColorSwatches(selectedThemeColor: LauncherThemeColor) {
+    val ringGapColor = settingsGroupContainerColor()
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        LauncherThemeColor.entries.forEach { themeColor ->
+            val selected = themeColor == selectedThemeColor
+            if (selected) {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .border(width = 2.dp, color = themeColor.seedColor, shape = CircleShape)
+                        .padding(3.dp)
+                        .clip(CircleShape)
+                        .background(ringGapColor),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clip(CircleShape)
+                            .background(themeColor.seedColor)
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(themeColor.seedColor)
+                )
+            }
+        }
+    }
 }
 
 

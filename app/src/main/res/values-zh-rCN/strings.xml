@@ -28,7 +28,6 @@
     <string name="settings_basic_tutorial_action">查看启动器新手教程</string>
     <string name="settings_basic_tutorial_desc">打开 B 站视频，查看基础使用教程。</string>
     <string name="settings_market_section_title">市场</string>
-    <string name="settings_market_intro">控制市场中的 Steam 创意工坊模组下载。</string>
     <string name="settings_market_concurrent_downloads_title">同时下载模组数量</string>
     <string name="settings_market_concurrent_downloads_desc">允许同时下载多少个创意工坊模组。</string>
     <string name="settings_market_download_threads_title">单个模组下载线程数</string>
@@ -38,11 +37,8 @@
     <string name="settings_market_workshop_acceleration_desc">对 Steam 创意工坊、商店/CDN 和预览图请求使用优选路由。</string>
     <string name="settings_market_workshop_language_title">创意工坊语言</string>
     <string name="settings_market_workshop_default_sort_title">默认排序方式</string>
-    <string name="settings_market_workshop_default_sort_desc">市场创意工坊列表的默认排序方式</string>
-    <string name="settings_market_workshop_language_desc">Steam 创意工坊浏览/搜索语言</string>
     <string name="settings_market_workshop_auto_import_enabled_title">工坊自动导入</string>
     <string name="settings_market_workshop_auto_import_disabled_title">工坊自动导入：已关闭</string>
-    <string name="settings_market_workshop_auto_import_desc">下载到标准 jar 模组后自动导入。关闭后会保留在工坊卡片中，手动点击导入。</string>
     <string name="settings_market_workshop_auto_import_defaults_title">自动导入默认设置</string>
     <string name="settings_market_workshop_auto_import_defaults_summary_enabled">Atlas 离线降采样：已开启，最长边 %1$dpx</string>
     <string name="settings_market_workshop_auto_import_defaults_summary_disabled">Atlas 离线降采样：已关闭</string>
@@ -1165,6 +1161,12 @@
     <string name="settings_player_name_hint">玩家名字</string>
     <string name="settings_player_name_dialog_message">留空时会恢复为默认名字：player。</string>
     <string name="settings_appearance_section_title">外观</string>
+    <string name="settings_interface_effects_section_title">界面效果</string>
+    <string name="settings_boot_overlay_section_title">启动界面</string>
+    <string name="settings_help_section_title">帮助</string>
+    <string name="settings_home_group_general">常规</string>
+    <string name="settings_home_group_services">服务与扩展</string>
+    <string name="settings_home_group_system">系统与关于</string>
     <string name="settings_theme_mode_title">主题模式</string>
     <string name="settings_theme_mode_desc">设置启动器界面跟随系统，或始终使用亮色 / 暗色模式。</string>
     <string name="settings_theme_mode_follow_system">跟随系统</string>
@@ -1253,6 +1255,7 @@
     <string name="update_auto_check_disabled">启动时自动检查更新：禁用</string>
     <string name="update_auto_check_desc">启用后，启动器会在冷启动时检查最新发布版；如果没有更新则保持静默。</string>
     <string name="update_mirror_title">镜像源</string>
+    <string name="update_mirror_short_desc">GitHub 访问线路</string>
     <string name="update_mirror_desc">更新检查、反馈议题列表、模组建议和原生库市场等 GitHub 访问都会使用这里选择的镜像源或直连策略。</string>
     <string name="update_manual_check_title">手动检查更新</string>
     <string name="update_manual_check_running">正在检查更新…</string>
@@ -1632,7 +1635,7 @@
     <string name="settings_first_run_action_back">上一步</string>
     <string name="settings_first_run_action_next">下一步</string>
     <string name="settings_first_run_action_finish">完成</string>
-    <string name="settings_launcher_other_section_title">其他</string>
+    <string name="settings_developer_launcher_tools_title">启动器工具</string>
     <string name="settings_first_run_reopen_action">重新打开引导</string>
     <string name="settings_first_run_reopen_desc">重新进入首次启动时的基础设置引导，再走一遍推荐的启动器基础配置。</string>
     <string name="settings_mod_alias_apply_file_names_action">用文件名重命名模组</string>

@@ -37,7 +37,7 @@ class SettingsFeedbackPlacementInstrumentedTest {
     }
 
     @Test
-    fun homeFeedbackCardOpensAllThreeDestinationsDirectly() {
+    fun homeFeedbackCardShowsDescriptionAndOpensAllThreeDestinationsDirectly() {
         val navigations = mutableListOf<Route>()
         compose.setContent {
             MaterialTheme {
@@ -47,6 +47,10 @@ class SettingsFeedbackPlacementInstrumentedTest {
                 )
             }
         }
+
+        val description = context.getString(R.string.settings_feedback_entry_desc)
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(description))
+        compose.onNodeWithText(description).assertIsDisplayed()
 
         feedbackDestinations.forEach { (title, _) ->
             val text = context.getString(title)

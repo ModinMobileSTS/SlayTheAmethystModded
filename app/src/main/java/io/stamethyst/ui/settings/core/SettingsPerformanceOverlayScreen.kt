@@ -1,7 +1,9 @@
 package io.stamethyst.ui.settings.core
 
 import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,9 +12,12 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -29,11 +34,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.stamethyst.R
@@ -47,11 +54,14 @@ import io.stamethyst.performance.PerformanceOverlayView
 import io.stamethyst.ui.settings.common.SettingsChoiceDialogItem
 import io.stamethyst.ui.settings.common.SettingsChoiceSpec
 import io.stamethyst.ui.settings.common.SettingsDiscreteSlider
+import io.stamethyst.ui.settings.common.SettingsGroup
+import io.stamethyst.ui.settings.common.SettingsGroupHeader
+import io.stamethyst.ui.settings.common.SettingsLauncherIcons
 import io.stamethyst.ui.settings.common.SettingsRouteScaffold
 import io.stamethyst.ui.settings.common.SettingsRouteSpec
-import io.stamethyst.ui.settings.common.SettingsSectionCard
 import io.stamethyst.ui.settings.common.SettingsSwitchItem
 import io.stamethyst.ui.settings.common.SettingsSwitchSpec
+import io.stamethyst.ui.settings.common.settingsGroupBorderColor
 import kotlin.math.roundToInt
 
 @Composable
@@ -94,10 +104,17 @@ internal fun SettingsPerformanceOverlayScreenContent(
         onGoBack = onGoBack,
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.performance_overlay_preview), style = MaterialTheme.typography.labelMedium)
-                Box(Modifier.fillMaxWidth().height(140.dp).clipToBounds().background(Color(0xff151a1b))
-                    .testTag("performance_overlay_preview_screen")) {
+            Column {
+                SettingsGroupHeader(title = stringResource(R.string.performance_overlay_preview))
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Color(0xff151a1b))
+                        .border(BorderStroke(1.dp, settingsGroupBorderColor()), RoundedCornerShape(20.dp))
+                        .testTag("performance_overlay_preview_screen")
+                ) {
                     if (uiState.showGamePerformanceOverlay) {
                         AndroidView(
                             factory = { PerformanceOverlayView(it) },
@@ -106,94 +123,161 @@ internal fun SettingsPerformanceOverlayScreenContent(
                                 .testTag("performance_overlay_preview_hud"),
                         )
                     } else {
-                        Text(stringResource(R.string.settings_performance_overlay_disabled),
-                            Modifier.align(Alignment.Center), color = Color.LightGray)
+                        Text(
+                            stringResource(R.string.settings_performance_overlay_disabled),
+                            Modifier.align(Alignment.Center),
+                            color = Color.LightGray,
+                        )
                     }
                 }
             }
         }
         item {
-            SettingsSectionCard(title = stringResource(R.string.settings_performance_overlay_enabled), iconResId = R.drawable.ic_speed) {
-                SettingsSwitchItem(SettingsSwitchSpec(
-                    checked = uiState.showGamePerformanceOverlay, enabled = !uiState.busy,
-                    title = stringResource(R.string.performance_overlay_enable),
-                    onCheckedChange = onEnabledChanged,
-                ))
-                Text(stringResource(R.string.performance_overlay_information), style = MaterialTheme.typography.labelLarge)
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    PerformanceOverlayPreset.entries.forEachIndexed { index, preset ->
-                        SegmentedButton(
-                            selected = draft.preset == preset,
-                            onClick = { save(draft.copy(metrics = preset.metrics)) },
-                            enabled = enabled,
-                            shape = SegmentedButtonDefaults.itemShape(index, PerformanceOverlayPreset.entries.size),
-                            icon = {},
-                            label = { Text(stringResource(preset.titleResId), style = MaterialTheme.typography.labelSmall, maxLines = 1) },
-                            modifier = Modifier.testTag("performance_overlay_preset_${preset.name}"),
-                        )
-                    }
+            SettingsGroup(
+                title = stringResource(R.string.settings_performance_overlay_enabled),
+                dividerStartIndent = 50.dp,
+            ) {
+                item {
+                    SettingsSwitchItem(SettingsSwitchSpec(
+                        checked = uiState.showGamePerformanceOverlay, enabled = !uiState.busy,
+                        title = stringResource(R.string.performance_overlay_enable),
+                        leadingIcon = SettingsLauncherIcons.Gauge,
+                        onCheckedChange = onEnabledChanged,
+                    ))
                 }
-                var expanded by rememberSaveable { mutableStateOf(false) }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    TextButton(onClick = { expanded = !expanded }, enabled = enabled,
-                        modifier = Modifier.testTag("performance_overlay_custom")) {
-                        Text(stringResource(R.string.performance_overlay_custom, draft.metrics.size))
-                    }
-                }
-                if (expanded) {
-                    val groups = listOf(
-                        R.string.performance_overlay_group_fps to listOf(PerformanceMetric.FPS, PerformanceMetric.EXTREMA, PerformanceMetric.GRAPH),
-                        R.string.performance_overlay_group_device to listOf(PerformanceMetric.CPU, PerformanceMetric.FREQUENCY,
-                            PerformanceMetric.CORES, PerformanceMetric.GPU, PerformanceMetric.TEMPERATURE, PerformanceMetric.RAM),
-                        R.string.performance_overlay_group_extra to listOf(PerformanceMetric.JVM, PerformanceMetric.MEMORY,
-                            PerformanceMetric.GPU_MEMORY, PerformanceMetric.GC, PerformanceMetric.RENDERER),
-                    )
-                    groups.forEach { (title, metrics) ->
-                        Text(stringResource(title), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-                        metrics.chunked(2).forEach { pair ->
-                            Row(Modifier.fillMaxWidth()) {
-                                pair.forEach { metric ->
-                                    val selected = metric in draft.metrics
-                                    Row(
-                                        Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
-                                            .testTag("performance_overlay_metric_${metric.key}")
-                                            .toggleable(selected, enabled = enabled && (!selected || draft.metrics.size > 1),
-                                                role = Role.Checkbox, onValueChange = { save(draft.withMetric(metric, it)) }),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Text(stringResource(metric.titleResId), Modifier.weight(1f).padding(end = 6.dp),
-                                            style = MaterialTheme.typography.bodySmall)
-                                        Checkbox(checked = selected, onCheckedChange = null,
-                                            enabled = enabled && (!selected || draft.metrics.size > 1))
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Icon(
+                                imageVector = SettingsLauncherIcons.Activity,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f),
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(stringResource(R.string.performance_overlay_information), style = MaterialTheme.typography.bodyLarge)
+                        }
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                            PerformanceOverlayPreset.entries.forEachIndexed { index, preset ->
+                                SegmentedButton(
+                                    selected = draft.preset == preset,
+                                    onClick = { save(draft.copy(metrics = preset.metrics)) },
+                                    enabled = enabled,
+                                    shape = SegmentedButtonDefaults.itemShape(index, PerformanceOverlayPreset.entries.size),
+                                    icon = {},
+                                    label = { Text(stringResource(preset.titleResId), style = MaterialTheme.typography.labelSmall, maxLines = 1) },
+                                    modifier = Modifier.testTag("performance_overlay_preset_${preset.name}"),
+                                )
+                            }
+                        }
+                        var expanded by rememberSaveable { mutableStateOf(false) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            TextButton(
+                                onClick = { expanded = !expanded },
+                                enabled = enabled,
+                                modifier = Modifier.testTag("performance_overlay_custom"),
+                            ) {
+                                Text(stringResource(R.string.performance_overlay_custom, draft.metrics.size))
+                            }
+                        }
+                        if (expanded) {
+                            val groups = listOf(
+                                R.string.performance_overlay_group_fps to listOf(PerformanceMetric.FPS, PerformanceMetric.EXTREMA, PerformanceMetric.GRAPH),
+                                R.string.performance_overlay_group_device to listOf(
+                                    PerformanceMetric.CPU, PerformanceMetric.FREQUENCY,
+                                    PerformanceMetric.CORES, PerformanceMetric.GPU, PerformanceMetric.TEMPERATURE, PerformanceMetric.RAM,
+                                ),
+                                R.string.performance_overlay_group_extra to listOf(
+                                    PerformanceMetric.JVM, PerformanceMetric.MEMORY,
+                                    PerformanceMetric.GPU_MEMORY, PerformanceMetric.GC, PerformanceMetric.RENDERER,
+                                ),
+                            )
+                            groups.forEach { (title, metrics) ->
+                                Text(stringResource(title), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                metrics.chunked(2).forEach { pair ->
+                                    Row(Modifier.fillMaxWidth()) {
+                                        pair.forEach { metric ->
+                                            val selected = metric in draft.metrics
+                                            Row(
+                                                Modifier.weight(1f).defaultMinSize(minHeight = 48.dp)
+                                                    .testTag("performance_overlay_metric_${metric.key}")
+                                                    .toggleable(
+                                                        selected,
+                                                        enabled = enabled && (!selected || draft.metrics.size > 1),
+                                                        role = Role.Checkbox,
+                                                        onValueChange = { save(draft.withMetric(metric, it)) },
+                                                    ),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    stringResource(metric.titleResId),
+                                                    Modifier.weight(1f).padding(end = 6.dp),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                )
+                                                Checkbox(
+                                                    checked = selected,
+                                                    onCheckedChange = null,
+                                                    enabled = enabled && (!selected || draft.metrics.size > 1),
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-                SettingsChoiceDialogItem(SettingsChoiceSpec(
-                    title = stringResource(R.string.performance_overlay_position),
-                    valueText = stringResource(draft.position.titleResId), enabled = enabled,
-                    selectedValue = draft.position, options = PerformanceOverlayPosition.entries,
-                    optionLabel = { stringResource(it.titleResId) },
-                    onOptionSelected = { save(draft.copy(position = it)) },
-                ))
-                OverlaySlider(R.string.performance_overlay_text_size, draft.textSizeSp, 10..22, enabled, " sp",
-                    onChange = { draft = draft.copy(textSizeSp = it) }, onFinished = { save(draft) })
-                OverlaySlider(R.string.performance_overlay_opacity, draft.backgroundOpacity, 0..100, enabled, "%",
-                    onChange = { draft = draft.copy(backgroundOpacity = it) }, onFinished = { save(draft) })
-                OverlaySlider(R.string.performance_overlay_saturation, draft.saturation, 0..100, enabled, "%",
-                    onChange = { draft = draft.copy(saturation = it) }, onFinished = { save(draft) })
-                SettingsSwitchItem(SettingsSwitchSpec(
-                    checked = unavailable, enabled = enabled,
-                    title = stringResource(R.string.performance_overlay_unavailable_preview),
-                    onCheckedChange = { unavailable = it },
-                ))
-                Text(stringResource(R.string.performance_overlay_notice),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                item {
+                    SettingsChoiceDialogItem(SettingsChoiceSpec(
+                        title = stringResource(R.string.performance_overlay_position),
+                        valueText = stringResource(draft.position.titleResId), enabled = enabled,
+                        selectedValue = draft.position, options = PerformanceOverlayPosition.entries,
+                        optionLabel = { stringResource(it.titleResId) },
+                        leadingIcon = SettingsLauncherIcons.BootOverlayStyle,
+                        onOptionSelected = { save(draft.copy(position = it)) },
+                    ))
+                }
+                item {
+                    OverlaySlider(R.string.performance_overlay_text_size, draft.textSizeSp, 10..22, enabled, " sp",
+                        leadingIcon = SettingsLauncherIcons.Type,
+                        onChange = { draft = draft.copy(textSizeSp = it) }, onFinished = { save(draft) })
+                }
+                item {
+                    OverlaySlider(R.string.performance_overlay_opacity, draft.backgroundOpacity, 0..100, enabled, "%",
+                        leadingIcon = SettingsLauncherIcons.Opacity,
+                        onChange = { draft = draft.copy(backgroundOpacity = it) }, onFinished = { save(draft) })
+                }
+                item {
+                    OverlaySlider(R.string.performance_overlay_saturation, draft.saturation, 0..100, enabled, "%",
+                        leadingIcon = SettingsLauncherIcons.ThemeColor,
+                        onChange = { draft = draft.copy(saturation = it) }, onFinished = { save(draft) })
+                }
+                item {
+                    SettingsSwitchItem(SettingsSwitchSpec(
+                        checked = unavailable, enabled = enabled,
+                        title = stringResource(R.string.performance_overlay_unavailable_preview),
+                        leadingIcon = SettingsLauncherIcons.EyeOff,
+                        onCheckedChange = { unavailable = it },
+                    ))
+                }
+                item {
+                    Text(
+                        stringResource(R.string.performance_overlay_notice),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
             }
         }
     }
@@ -206,17 +290,52 @@ private fun OverlaySlider(
     range: IntRange,
     enabled: Boolean,
     valueSuffix: String = "",
+    leadingIcon: ImageVector,
     onChange: (Int) -> Unit,
     onFinished: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(stringResource(title), style = MaterialTheme.typography.bodyMedium)
-        Text("$value$valueSuffix", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val contentAlpha = if (enabled) 1f else 0.38f
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                stringResource(title),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "$value$valueSuffix",
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha),
+            )
+        }
+        Box(modifier = Modifier.fillMaxWidth().padding(start = 34.dp)) {
+            SettingsDiscreteSlider(
+                value = value.toFloat(),
+                onValueChange = { onChange(it.roundToInt()) },
+                onValueChangeFinished = onFinished,
+                valueRange = range.first.toFloat()..range.last.toFloat(),
+                steps = range.last - range.first - 1,
+                enabled = enabled,
+                modifier = Modifier.fillMaxWidth().testTag("performance_overlay_slider_$title"),
+            )
+        }
     }
-    SettingsDiscreteSlider(value = value.toFloat(), onValueChange = { onChange(it.roundToInt()) },
-        onValueChangeFinished = onFinished, valueRange = range.first.toFloat()..range.last.toFloat(),
-        steps = range.last - range.first - 1, enabled = enabled,
-        modifier = Modifier.fillMaxWidth().testTag("performance_overlay_slider_$title"))
 }
 
 private fun PerformanceOverlayPosition.previewAlignment(): Alignment = when (this) {

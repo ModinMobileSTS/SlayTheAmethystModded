@@ -6,18 +6,21 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import io.stamethyst.ui.LauncherSwitch as Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -29,7 +32,13 @@ import io.stamethyst.backend.mods.RuntimeTextureAtlasDownscaleQuality
 import io.stamethyst.navigation.currentNavigator
 import io.stamethyst.ui.settings.common.SettingsDropdownField
 import io.stamethyst.ui.settings.common.SettingsDetailLayout
+import io.stamethyst.ui.settings.common.SettingsGroupDivider
+import io.stamethyst.ui.settings.common.SettingsGroupHeader
+import io.stamethyst.ui.settings.common.SettingsGroupSurface
+import io.stamethyst.ui.settings.common.SettingsLauncherIcons
 import io.stamethyst.ui.settings.common.LocalSettingsActionGate
+import io.stamethyst.ui.settings.common.LocalSettingsRowContainer
+import io.stamethyst.ui.settings.common.SettingsRowContainer
 import io.stamethyst.ui.settings.common.hapticToggleable
 import io.stamethyst.ui.settings.common.settingsControlEnabled
 
@@ -233,6 +242,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_fragment_shader_precision_compat_desc),
                     checked = uiState.fragmentShaderPrecisionCompatEnabled,
                     enabled = !uiState.busy,
+                    leadingIcon = SettingsLauncherIcons.Sliders,
                     onCheckedChange = onFragmentShaderPrecisionCompatToggled
                 )
 
@@ -241,6 +251,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_runtime_texture_compat_desc),
                     checked = uiState.runtimeTextureCompatEnabled,
                     enabled = !uiState.busy,
+                    leadingIcon = SettingsLauncherIcons.CustomImage,
                     onCheckedChange = onRuntimeTextureCompatToggled
                 )
 
@@ -249,6 +260,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_main_menu_preview_reuse_desc),
                     checked = uiState.mainMenuPreviewReuseCompatEnabled,
                     enabled = !uiState.busy,
+                    leadingIcon = SettingsLauncherIcons.Refresh,
                     onCheckedChange = onMainMenuPreviewReuseCompatToggled
                 )
 
@@ -257,6 +269,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_large_texture_downscale_desc),
                     checked = uiState.largeTextureDownscaleCompatEnabled,
                     enabled = false,
+                    leadingIcon = SettingsLauncherIcons.Maximize,
                     onCheckedChange = onLargeTextureDownscaleCompatToggled
                 )
 
@@ -265,6 +278,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_texture_residency_manager_desc),
                     checked = uiState.textureResidencyManagerCompatEnabled,
                     enabled = false,
+                    leadingIcon = SettingsLauncherIcons.Memory,
                     onCheckedChange = onTextureResidencyManagerCompatToggled
                 )
 
@@ -285,6 +299,7 @@ private fun LauncherCompatibilityScreenContent(
                     optionDescription = { divisor ->
                         texturePressureDownscaleDivisorOptionDescription(context, divisor)
                     },
+                    leadingIcon = SettingsLauncherIcons.Maximize,
                     onOptionSelected = onTexturePressureDownscaleDivisorChanged
                 )
 
@@ -293,6 +308,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_force_linear_mipmap_filter_desc),
                     checked = uiState.forceLinearMipmapFilterEnabled,
                     enabled = !uiState.busy,
+                    leadingIcon = SettingsLauncherIcons.Blur,
                     onCheckedChange = onForceLinearMipmapFilterToggled
                 )
 
@@ -301,6 +317,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_hina_character_render_desc),
                     checked = uiState.hinaCharacterRenderCompatEnabled,
                     enabled = !uiState.busy,
+                    leadingIcon = SettingsLauncherIcons.Shield,
                     onCheckedChange = onHinaCharacterRenderCompatToggled
                 )
 
@@ -309,6 +326,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_non_renderable_fbo_format_compat_desc),
                     checked = uiState.nonRenderableFboFormatCompatEnabled,
                     enabled = !uiState.busy,
+                    leadingIcon = SettingsLauncherIcons.Shield,
                     onCheckedChange = onNonRenderableFboFormatCompatToggled
                 )
 
@@ -317,6 +335,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_fbo_manager_desc),
                     checked = uiState.fboManagerCompatEnabled,
                     enabled = false,
+                    leadingIcon = SettingsLauncherIcons.Memory,
                     onCheckedChange = onFboManagerCompatToggled
                 )
 
@@ -325,6 +344,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_fbo_idle_reclaim_desc),
                     checked = uiState.fboIdleReclaimCompatEnabled,
                     enabled = false,
+                    leadingIcon = SettingsLauncherIcons.Trash,
                     onCheckedChange = onFboIdleReclaimCompatToggled
                 )
 
@@ -333,6 +353,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_fbo_pressure_downscale_desc),
                     checked = uiState.fboPressureDownscaleCompatEnabled,
                     enabled = false,
+                    leadingIcon = SettingsLauncherIcons.Maximize,
                     onCheckedChange = onFboPressureDownscaleCompatToggled
                 )
             }
@@ -443,6 +464,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_runtime_downscale_ordinary_texture_desc),
                     checked = uiState.runtimeDownscaleOrdinaryTexturesEnabled,
                     enabled = !uiState.busy,
+                    leadingIcon = SettingsLauncherIcons.CustomImage,
                     onCheckedChange = onRuntimeDownscaleOrdinaryTexturesToggled
                 )
                 SettingsDropdownField(
@@ -460,6 +482,7 @@ private fun LauncherCompatibilityScreenContent(
                     optionDescription = { quality ->
                         runtimeTextureAtlasDownscaleQualityDescription(context, quality)
                     },
+                    leadingIcon = SettingsLauncherIcons.CustomImage,
                     onOptionSelected = onRuntimeDownscaleTextureAtlasPagesQualityChanged
                 )
                 CompatibilitySwitchRow(
@@ -467,6 +490,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_runtime_downscale_spine_desc),
                     checked = uiState.runtimeDownscaleSpineTexturesEnabled,
                     enabled = !uiState.busy,
+                    leadingIcon = SettingsLauncherIcons.Maximize,
                     onCheckedChange = onRuntimeDownscaleSpineTexturesToggled
                 )
                 CompatibilitySwitchRow(
@@ -474,10 +498,11 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_runtime_downscale_fbo_desc),
                     checked = uiState.runtimeDownscaleOffscreenFrameBuffersEnabled,
                     enabled = !uiState.busy,
+                    leadingIcon = SettingsLauncherIcons.Maximize,
                     onCheckedChange = onRuntimeDownscaleOffscreenFrameBuffersToggled
                 )
 
-                HorizontalDivider()
+                SettingsGroupDivider(startIndent = 0.dp)
                 Text(
                     text = stringResource(R.string.compat_downscale_material_import_group_title),
                     style = MaterialTheme.typography.titleSmall
@@ -487,6 +512,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_import_downscale_spine_atlas_desc),
                     checked = uiState.importDownscaleSpineAtlasPagesEnabled,
                     enabled = !uiState.busy,
+                    leadingIcon = SettingsLauncherIcons.Archive,
                     onCheckedChange = onImportDownscaleSpineAtlasPagesToggled
                 )
                 CompatibilitySwitchRow(
@@ -494,6 +520,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_import_downscale_ordinary_atlas_desc),
                     checked = uiState.importDownscaleOrdinaryAtlasPagesEnabled,
                     enabled = !uiState.busy,
+                    leadingIcon = SettingsLauncherIcons.Archive,
                     onCheckedChange = onImportDownscaleOrdinaryAtlasPagesToggled
                 )
             }
@@ -507,6 +534,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_global_atlas_filter_compat_desc),
                     checked = uiState.globalAtlasFilterCompatEnabled,
                     enabled = !uiState.busy,
+                    leadingIcon = SettingsLauncherIcons.Blur,
                     onCheckedChange = onGlobalAtlasFilterCompatToggled
                 )
 
@@ -515,6 +543,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_mod_manifest_root_compat_desc),
                     checked = uiState.modManifestRootCompatEnabled,
                     enabled = !uiState.busy,
+                    leadingIcon = SettingsLauncherIcons.Package,
                     onCheckedChange = onModManifestRootCompatToggled
                 )
 
@@ -523,6 +552,7 @@ private fun LauncherCompatibilityScreenContent(
                     description = stringResource(R.string.compat_downfall_import_compat_desc),
                     checked = uiState.downfallImportCompatEnabled,
                     enabled = !uiState.busy,
+                    leadingIcon = SettingsLauncherIcons.Package,
                     onCheckedChange = onDownfallImportCompatToggled
                 )
 
@@ -537,24 +567,30 @@ private fun CompatibilitySectionCard(
     description: String,
     content: @Composable () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(text = title, style = MaterialTheme.typography.titleMedium)
-            Text(text = description, style = MaterialTheme.typography.bodySmall)
-            HorizontalDivider()
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                content()
+        SettingsGroupHeader(title = title)
+        SettingsGroupSurface {
+            CompositionLocalProvider(LocalSettingsRowContainer provides SettingsRowContainer.IN_CARD) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    SettingsGroupDivider(startIndent = 0.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        content()
+                    }
+                }
             }
         }
     }
@@ -566,51 +602,55 @@ private fun CompatibilitySwitchRow(
     description: String,
     checked: Boolean,
     enabled: Boolean,
+    leadingIcon: ImageVector = SettingsLauncherIcons.Shield,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val actionGate = LocalSettingsActionGate.current
     val controlEnabled = settingsControlEnabled(enabled)
     val contentAlpha = if (controlEnabled) 1f else 0.38f
-    Card(
-        modifier = Modifier.fillMaxWidth()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .hapticToggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = { changed ->
+                    val action = { onCheckedChange(changed) }
+                    if (actionGate != null) actionGate(action) else action()
+                },
+            )
+            .padding(horizontal = 2.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .hapticToggleable(
-                    value = checked,
-                    enabled = enabled,
-                    role = Role.Switch,
-                    onValueChange = { changed ->
-                        val action = { onCheckedChange(changed) }
-                        if (actionGate != null) actionGate(action) else action()
-                    },
-                )
-                .padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        Icon(
+            imageVector = leadingIcon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
+            modifier = Modifier.size(20.dp),
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
-                )
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
-                )
-            }
-            Switch(
-                checked = checked,
-                enabled = controlEnabled,
-                onCheckedChange = null,
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
+            )
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
             )
         }
+        Switch(
+            checked = checked,
+            enabled = controlEnabled,
+            onCheckedChange = null,
+        )
     }
 }
 

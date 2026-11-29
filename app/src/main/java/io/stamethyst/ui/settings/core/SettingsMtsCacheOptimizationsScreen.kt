@@ -1,19 +1,34 @@
 package io.stamethyst.ui.settings.core
 
 import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import io.stamethyst.R
 import io.stamethyst.config.MtsCacheStartupOptimization
 import io.stamethyst.navigation.currentNavigator
+import io.stamethyst.ui.settings.common.SettingsGroup
+import io.stamethyst.ui.settings.common.SettingsGroupDivider
+import io.stamethyst.ui.settings.common.SettingsLauncherIcons
 import io.stamethyst.ui.settings.common.SettingsRouteScaffold
 import io.stamethyst.ui.settings.common.SettingsRouteSpec
-import io.stamethyst.ui.settings.common.SettingsSectionCard
 import io.stamethyst.ui.settings.common.SettingsSwitchItem
 import io.stamethyst.ui.settings.common.SettingsSwitchSpec
+
+private fun MtsCacheStartupOptimization.leadingIcon() = when (this) {
+    MtsCacheStartupOptimization.CLASS_FINDER_SCAN_CACHE -> SettingsLauncherIcons.Zap
+    MtsCacheStartupOptimization.LAZY_CUSTOM_CARD_IMAGES -> SettingsLauncherIcons.CustomImage
+    MtsCacheStartupOptimization.LAZY_STARTUP_CARD_DESCRIPTIONS -> SettingsLauncherIcons.FileText
+    MtsCacheStartupOptimization.LAZY_CARD_LIBRARY_SCREEN -> SettingsLauncherIcons.ModPageLayout
+    MtsCacheStartupOptimization.FAST_CACHE_SPLASH -> SettingsLauncherIcons.LoadingAnimation
+}
 
 internal val MtsCacheStartupOptimization.titleResId: Int
     get() = when (this) {
@@ -69,11 +84,35 @@ internal fun SettingsMtsCacheOptimizationsScreenContent(
         onGoBack = onGoBack,
     ) {
         item {
-            SettingsSectionCard(
+            SettingsGroup(
                 title = stringResource(R.string.settings_mts_cache_optimizations_title),
-                iconResId = R.drawable.ic_speed,
+                topSpacing = 0.dp,
+                dividerStartIndent = 50.dp,
             ) {
-                SettingsMtsCacheOptimizationControls(uiState, onOptimizationChanged)
+                if (!uiState.mtsPatchCacheEnabled) {
+                    item {
+                        Text(
+                            text = stringResource(R.string.settings_mts_cache_optimizations_inactive),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
+                }
+                MtsCacheStartupOptimization.entries.forEach { optimization ->
+                    item {
+                        SettingsSwitchItem(
+                            SettingsSwitchSpec(
+                                checked = uiState.mtsCacheStartupOptimizations[optimization] ?: false,
+                                enabled = !uiState.busy,
+                                title = stringResource(optimization.titleResId),
+                                description = stringResource(optimization.descriptionResId),
+                                leadingIcon = optimization.leadingIcon(),
+                                onCheckedChange = { onOptimizationChanged(optimization, it) },
+                            )
+                        )
+                    }
+                }
             }
         }
     }
@@ -84,18 +123,28 @@ internal fun SettingsMtsCacheOptimizationControls(
     uiState: SettingsScreenViewModel.UiState,
     onOptimizationChanged: (MtsCacheStartupOptimization, Boolean) -> Unit,
 ) {
-    if (!uiState.mtsPatchCacheEnabled) {
-        Text(stringResource(R.string.settings_mts_cache_optimizations_inactive))
-    }
-    MtsCacheStartupOptimization.entries.forEach { optimization ->
-        SettingsSwitchItem(
-            SettingsSwitchSpec(
-                checked = uiState.mtsCacheStartupOptimizations[optimization] ?: false,
-                enabled = !uiState.busy,
-                title = stringResource(optimization.titleResId),
-                description = stringResource(optimization.descriptionResId),
-                onCheckedChange = { onOptimizationChanged(optimization, it) },
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (!uiState.mtsPatchCacheEnabled) {
+            Text(
+                text = stringResource(R.string.settings_mts_cache_optimizations_inactive),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
             )
-        )
+            SettingsGroupDivider(startIndent = 50.dp)
+        }
+        MtsCacheStartupOptimization.entries.forEachIndexed { index, optimization ->
+            if (index > 0) SettingsGroupDivider(startIndent = 50.dp)
+            SettingsSwitchItem(
+                SettingsSwitchSpec(
+                    checked = uiState.mtsCacheStartupOptimizations[optimization] ?: false,
+                    enabled = !uiState.busy,
+                    title = stringResource(optimization.titleResId),
+                    description = stringResource(optimization.descriptionResId),
+                    leadingIcon = optimization.leadingIcon(),
+                    onCheckedChange = { onOptimizationChanged(optimization, it) },
+                )
+            )
+        }
     }
 }

@@ -183,6 +183,7 @@ class SettingsSearchInstrumentedTest {
 
     @Test
     fun destructiveResultStillRequiresConfirmation() {
+        LauncherPreferences.setDeveloperSettingsWarningDismissed(context, true)
         var applied = 0
         showSettings { actions -> actions.copy(onApplyModFileNameAliases = { applied++ }) }
         search(R.string.settings_mod_alias_apply_file_names_action)
@@ -406,7 +407,23 @@ class SettingsSearchInstrumentedTest {
     }
 
     @Test
+    fun movedSettingsAreIndexedUnderDeveloperOptions() {
+        val movedSettings = mapOf(
+            R.string.settings_first_run_reopen_action to Route.DeveloperSettings,
+            R.string.settings_mod_alias_apply_file_names_action to Route.DeveloperSettings,
+            R.string.settings_market_workshop_auto_import_defaults_title to Route.SettingsWorkshopAutoImportDefaults,
+            R.string.settings_market_clear_preview_cache_title to Route.DeveloperSettings,
+        )
+        movedSettings.forEach { (title, route) ->
+            val entry = SettingsSearchEntries.single { it.titleResId == title }
+            assertEquals(R.string.settings_developer_title, entry.categoryTitleResId)
+            assertEquals(route, entry.route)
+        }
+    }
+
+    @Test
     fun workshopImportDefaultsCanBeChangedInSearch() {
+        LauncherPreferences.setDeveloperSettingsWarningDismissed(context, true)
         var enabled: Boolean? = null
         showSettings { actions -> actions.copy(onWorkshopAutoImportAtlasDownscaleChanged = { enabled = it }) }
         search(R.string.settings_market_workshop_auto_import_defaults_title)

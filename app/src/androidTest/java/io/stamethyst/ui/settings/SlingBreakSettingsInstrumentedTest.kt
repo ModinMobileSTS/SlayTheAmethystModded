@@ -59,15 +59,18 @@ class SlingBreakSettingsInstrumentedTest {
                             slingBreakUpdateRelease = release,
                         ),
                         actions = UpdateSettingsActions({}, {}, {}, {}, {},
-                            onCheckSlingBreakUpdates = { checks++ }, onInstallSlingBreakUpdate = { installs++ }),
+                            onCheckSlingBreakUpdates = { checks++ }, onInstallSlingBreakUpdate = { installs++ },
+                            onDismissReleaseHistoryDialog = {},
+                        ),
                     )
                 }
             }
         }
-        compose.onNodeWithText(context.getString(R.string.update_current_version, "v0.0.1")).performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.godot_check_updates)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.godot_settings_title)).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.update_current_version, "v0.0.1")).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.godot_check_updates)).performClick()
         compose.runOnIdle { assertEquals(1, checks); assertEquals(0, installs) }
-        compose.onNodeWithText(context.getString(R.string.godot_install_version, "v0.0.2")).performScrollTo().performClick()
+        compose.onNodeWithText(context.getString(R.string.godot_install_version, "v0.0.2")).performClick()
         compose.onNodeWithText(context.getString(R.string.godot_update_confirmation)).assertIsDisplayed()
         compose.runOnIdle { assertEquals(0, installs) }
         compose.onNodeWithText(context.getString(R.string.settings_sling_break_download_yes)).performClick()

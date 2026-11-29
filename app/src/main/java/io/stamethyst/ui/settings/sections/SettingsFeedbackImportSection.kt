@@ -58,67 +58,33 @@ internal fun SettingsFeedbackEntryCard(
     onOpenFeedbackSubscriptions: () -> Unit,
     onOpenFeedbackIssueBrowser: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+    SettingsGroup(
+        title = stringResource(R.string.settings_feedback_entry_title),
+        dividerStartIndent = 50.dp,
+        description = stringResource(R.string.settings_feedback_entry_desc),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Surface(
-                    modifier = Modifier.size(50.dp),
-                    shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_settings_feedback),
-                            contentDescription = null,
-                            modifier = Modifier.size(28.dp),
-                        )
-                    }
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_feedback_entry_title),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = stringResource(R.string.settings_feedback_entry_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+        item {
             SettingsActionListItem(
                 title = stringResource(R.string.settings_feedback_entry_new),
+                leadingIcon = SettingsLauncherIcons.MessageSquare,
                 enabled = !busy,
-                onClick = onOpenFeedback
+                onClick = onOpenFeedback,
             )
+        }
+        item {
             SettingsActionListItem(
                 title = stringResource(R.string.settings_feedback_entry_subscriptions),
+                leadingIcon = SettingsLauncherIcons.Bookmark,
                 enabled = !busy,
-                onClick = onOpenFeedbackSubscriptions
+                onClick = onOpenFeedbackSubscriptions,
             )
+        }
+        item {
             SettingsActionListItem(
                 title = stringResource(R.string.settings_feedback_entry_issue_browser),
+                leadingIcon = SettingsLauncherIcons.Compass,
                 enabled = !busy,
-                onClick = onOpenFeedbackIssueBrowser
+                onClick = onOpenFeedbackIssueBrowser,
             )
         }
     }
@@ -135,8 +101,8 @@ internal enum class SettingsResourceOperationGroup {
 @Composable
 internal fun SettingsImportSection(
     busy: Boolean,
-     onImportJar: () -> Unit,
-     onReinstallResourcePack: () -> Unit,
+    onImportJar: () -> Unit,
+    onReinstallResourcePack: () -> Unit,
     onImportMods: () -> Unit,
     onExportMods: () -> Unit,
     onImportSaves: () -> Unit,
@@ -144,6 +110,7 @@ internal fun SettingsImportSection(
     onExportLogs: () -> Unit,
     onExportLogsToFile: () -> Unit,
     settingTitleResId: Int? = null,
+    groupTitle: String? = null,
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -180,43 +147,80 @@ internal fun SettingsImportSection(
         onExportLogsToFile = onExportLogsToFile,
     )
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (settingTitleResId == null || settingTitleResId == R.string.settings_mod_operations) {
-            SettingsActionListItem(
+    if (settingTitleResId == null) {
+        SettingsGroup(
+            title = groupTitle,
+            topSpacing = 0.dp,
+            dividerStartIndent = 50.dp,
+        ) {
+            item {
+                SettingsActionListItem(
+                    title = stringResource(R.string.settings_mod_operations),
+                    supportingText = stringResource(R.string.settings_mod_operations_desc),
+                    leadingIcon = SettingsLauncherIcons.Package,
+                    enabled = !busy,
+                    onClick = { visibleOperationGroup = SettingsResourceOperationGroup.MODS }
+                )
+            }
+            item {
+                SettingsActionListItem(
+                    title = stringResource(R.string.settings_save_operations),
+                    supportingText = stringResource(R.string.settings_save_operations_desc),
+                    leadingIcon = SettingsLauncherIcons.Archive,
+                    enabled = !busy,
+                    onClick = { visibleOperationGroup = SettingsResourceOperationGroup.SAVES }
+                )
+            }
+            item {
+                SettingsActionListItem(
+                    title = stringResource(R.string.settings_log_operations),
+                    supportingText = stringResource(R.string.settings_log_operations_desc),
+                    leadingIcon = SettingsLauncherIcons.FileText,
+                    enabled = !busy,
+                    onClick = { visibleOperationGroup = SettingsResourceOperationGroup.LOGS }
+                )
+            }
+            item {
+                SettingsActionListItem(
+                    title = stringResource(R.string.settings_reinstall_resource_pack_title),
+                    supportingText = stringResource(R.string.settings_reinstall_resource_pack_desc),
+                    leadingIcon = SettingsLauncherIcons.Refresh,
+                    enabled = !busy,
+                    onClick = onReinstallResourcePack
+                )
+            }
+            item {
+                SettingsActionListItem(
+                    title = stringResource(R.string.settings_reimport_sts_jar_title),
+                    supportingText = stringResource(R.string.settings_reimport_sts_jar_desc),
+                    leadingIcon = SettingsLauncherIcons.Download,
+                    enabled = !busy,
+                    onClick = onImportJar
+                )
+            }
+        }
+    } else {
+        when (settingTitleResId) {
+            R.string.settings_mod_operations -> SettingsActionListItem(
                 title = stringResource(R.string.settings_mod_operations),
                 supportingText = stringResource(R.string.settings_mod_operations_desc),
+                leadingIcon = SettingsLauncherIcons.Package,
                 enabled = !busy,
                 onClick = { visibleOperationGroup = SettingsResourceOperationGroup.MODS }
             )
-        }
-        if (settingTitleResId == null || settingTitleResId == R.string.settings_save_operations) {
-            SettingsActionListItem(
+            R.string.settings_save_operations -> SettingsActionListItem(
                 title = stringResource(R.string.settings_save_operations),
                 supportingText = stringResource(R.string.settings_save_operations_desc),
+                leadingIcon = SettingsLauncherIcons.Archive,
                 enabled = !busy,
                 onClick = { visibleOperationGroup = SettingsResourceOperationGroup.SAVES }
             )
-        }
-        if (settingTitleResId == null || settingTitleResId == R.string.settings_log_operations) {
-            SettingsActionListItem(
+            R.string.settings_log_operations -> SettingsActionListItem(
                 title = stringResource(R.string.settings_log_operations),
                 supportingText = stringResource(R.string.settings_log_operations_desc),
+                leadingIcon = SettingsLauncherIcons.FileText,
                 enabled = !busy,
                 onClick = { visibleOperationGroup = SettingsResourceOperationGroup.LOGS }
-            )
-        }
-        if (settingTitleResId == null) {
-            SettingsActionListItem(
-                title = stringResource(R.string.settings_reinstall_resource_pack_title),
-                supportingText = stringResource(R.string.settings_reinstall_resource_pack_desc),
-                enabled = !busy,
-                onClick = onReinstallResourcePack
-            )
-            SettingsActionListItem(
-                title = stringResource(R.string.settings_reimport_sts_jar_title),
-                supportingText = stringResource(R.string.settings_reimport_sts_jar_desc),
-                enabled = !busy,
-                onClick = onImportJar
             )
         }
     }

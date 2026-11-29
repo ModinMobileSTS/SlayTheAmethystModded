@@ -133,8 +133,6 @@ fun LauncherSettingsLauncherScreen(
         onInstallSlingBreakUpdate = { viewModel.installSlingBreakUpdate(activity) },
         onOpenReleaseHistory = { viewModel.onOpenReleaseHistory(activity) },
         onDismissReleaseHistoryDialog = viewModel::dismissReleaseHistoryDialog,
-        onOpenFirstRunSetup = { navigator.push(Route.FirstRunSetup) },
-        onApplyModFileNameAliases = { viewModel.onApplyModFileNameAliases(activity) },
     )
 }
 
@@ -304,10 +302,6 @@ fun LauncherSettingsMarketCloudScreen(
         onWorkshopAutoImportChanged = { enabled ->
             viewModel.onWorkshopAutoImportChanged(activity, enabled)
         },
-        onOpenWorkshopAutoImportDefaults = {
-            navigator.push(Route.SettingsWorkshopAutoImportDefaults)
-        },
-        onClearWorkshopPreviewCache = { viewModel.onClearWorkshopPreviewCache(activity) },
         onOpenBaiduTranslationCredentials = { navigator.push(Route.BaiduTranslationCredentials()) },
     )
 }
@@ -515,6 +509,10 @@ fun LauncherDeveloperSettingsScreen(
         },
         onExportAgentWorkspace = viewModel::onExportAgentWorkspaceToFile,
         onRollbackLegacyModMigration = { viewModel.rollbackLegacyModMigration(activity) },
+        onOpenFirstRunSetup = { navigator.push(Route.FirstRunSetup) },
+        onApplyModFileNameAliases = { viewModel.onApplyModFileNameAliases(activity) },
+        onOpenWorkshopAutoImportDefaults = { navigator.push(Route.SettingsWorkshopAutoImportDefaults) },
+        onClearWorkshopPreviewCache = { viewModel.onClearWorkshopPreviewCache(activity) },
         onResetLauncherSettingsToDefaults = {
             viewModel.onResetLauncherSettingsToDefaults(activity)
         },

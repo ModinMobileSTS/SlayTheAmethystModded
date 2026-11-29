@@ -97,7 +97,7 @@ internal fun SettingsAuthorInfoSection() {
             text = stringResource(R.string.settings_author_special_thanks_footer),
             style = MaterialTheme.typography.bodySmall
         )
-        HorizontalDivider()
+        SettingsGroupDivider(startIndent = 0.dp)
         Text(
             text = stringResource(R.string.settings_author_release_notice),
             style = MaterialTheme.typography.bodySmall

@@ -82,6 +82,7 @@ import io.stamethyst.backend.render.GameResolutionPreset
 import io.stamethyst.backend.render.VirtualResolutionPolicy
 import io.stamethyst.ui.LauncherAlertDialog
 import io.stamethyst.ui.settings.common.SettingsActionListItem
+import io.stamethyst.ui.settings.common.SettingsLauncherIcons
 import io.stamethyst.ui.settings.common.settingsControlEnabled
 import io.stamethyst.ui.settings.core.SettingsScreenViewModel
 import kotlin.math.roundToInt
@@ -111,6 +112,7 @@ internal fun GameResolutionSetting(
         trailingText = area?.let {
             stringResource(R.string.settings_game_resolution_dimensions, it.width, it.height)
         },
+        leadingIcon = SettingsLauncherIcons.Maximize,
         enabled = !uiState.busy && initial != null,
         onClick = { showEditor = true },
     )

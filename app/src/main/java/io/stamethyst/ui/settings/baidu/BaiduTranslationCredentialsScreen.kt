@@ -287,11 +287,7 @@ internal fun LauncherBaiduTranslationCredentialsScreen(
 private fun SettingsPanelCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
-        shape = RoundedCornerShape(24.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-    ) {
+    SettingsGroupSurface {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

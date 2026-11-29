@@ -69,6 +69,8 @@ import io.stamethyst.navigation.currentNavigator
 import io.stamethyst.ui.settings.common.SettingsDetailRouteLayout
 import io.stamethyst.ui.settings.common.settingsControlEnabled
 import io.stamethyst.ui.settings.common.SettingsLlmRouteSpec
+import io.stamethyst.ui.settings.common.SettingsGroup
+import io.stamethyst.ui.settings.common.SettingsLauncherIcons
 import io.stamethyst.ui.settings.common.SettingsSectionCard
 import io.stamethyst.ui.settings.common.SettingsActionListItem
 import io.stamethyst.ui.settings.common.SettingsDropdownField
@@ -325,36 +327,43 @@ internal fun LlmSettingsContent(
         spec = SettingsLlmRouteSpec,
         onGoBack = onGoBack,
     ) {
-        Column {
-            SettingsActionListItem(
-                title = stringResource(R.string.llm_tutorial_title),
-                supportingText = stringResource(R.string.llm_tutorial_entry_hint),
-                enabled = true,
-                onClick = onOpenTutorial,
-            )
-        }
-        Column {
-            // Doze suspends network access and ignores wake locks; the allowlist is the only
-            // documented way to keep a background run reachable, so make it discoverable here.
-            SettingsActionListItem(
-                title = stringResource(R.string.llm_battery_exemption_title),
-                supportingText = stringResource(
-                    if (batteryExempt) R.string.llm_battery_exemption_granted
-                    else R.string.llm_battery_exemption_summary,
-                ),
-                enabled = true,
-                onClick = {
-                    val intent = if (BatteryOptimization.isExempt(context)) {
-                        // Android requires the user to remove the exemption in system settings.
-                        BatteryOptimization.fallbackIntent(context)
-                    } else {
-                        BatteryOptimization.requestIntent(context)
-                    }
-                    intent?.let {
-                        runCatching { context.startActivity(it) }
-                    }
-                },
-            )
+        SettingsGroup(
+            topSpacing = 0.dp,
+            dividerStartIndent = 50.dp,
+        ) {
+            item {
+                SettingsActionListItem(
+                    title = stringResource(R.string.llm_tutorial_title),
+                    supportingText = stringResource(R.string.llm_tutorial_entry_hint),
+                    leadingIcon = SettingsLauncherIcons.Tutorial,
+                    enabled = true,
+                    onClick = onOpenTutorial,
+                )
+            }
+            item {
+                // Doze suspends network access and ignores wake locks; the allowlist is the only
+                // documented way to keep a background run reachable, so make it discoverable here.
+                SettingsActionListItem(
+                    title = stringResource(R.string.llm_battery_exemption_title),
+                    supportingText = stringResource(
+                        if (batteryExempt) R.string.llm_battery_exemption_granted
+                        else R.string.llm_battery_exemption_summary,
+                    ),
+                    leadingIcon = SettingsLauncherIcons.Battery,
+                    enabled = true,
+                    onClick = {
+                        val intent = if (BatteryOptimization.isExempt(context)) {
+                            // Android requires the user to remove the exemption in system settings.
+                            BatteryOptimization.fallbackIntent(context)
+                        } else {
+                            BatteryOptimization.requestIntent(context)
+                        }
+                        intent?.let {
+                            runCatching { context.startActivity(it) }
+                        }
+                    },
+                )
+            }
         }
         if (viewModel.saveError) {
             Row(
@@ -412,6 +421,7 @@ internal fun LlmSettingsContent(
                     title = stringResource(R.string.llm_manage_models, models.size),
                     supportingText = if (modelName.isBlank()) stringResource(R.string.llm_models_empty)
                         else stringResource(R.string.llm_active_model, modelName),
+                    leadingIcon = SettingsLauncherIcons.Memory,
                     enabled = true,
                     onClick = { showModels = true },
                 )
@@ -447,6 +457,7 @@ internal fun LlmSettingsContent(
                     enabled = true,
                     options = LlmEndpoint.entries,
                     optionLabel = { stringResource(if (it == LlmEndpoint.CHAT_COMPLETIONS) R.string.settings_llm_chat_completions else R.string.settings_llm_responses) },
+                    leadingIcon = SettingsLauncherIcons.Link,
                     onOptionSelected = { viewModel.edit(LlmSettingsPatch(endpoint = it)) },
                 )
                 SettingsDropdownField(
@@ -455,6 +466,7 @@ internal fun LlmSettingsContent(
                     enabled = true,
                     options = listOf(60, 180, DEFAULT_LLM_REQUEST_TIMEOUT_SECONDS, 600, MAX_LLM_REQUEST_TIMEOUT_SECONDS),
                     optionLabel = { stringResource(R.string.settings_llm_timeout_value, it / 60) },
+                    leadingIcon = SettingsLauncherIcons.Clock,
                     onOptionSelected = { viewModel.edit(LlmSettingsPatch(requestTimeoutSeconds = it)) },
                 )
                 LlmReasoningOptions(current.availableReasoningEfforts) {
@@ -465,6 +477,7 @@ internal fun LlmSettingsContent(
                     enabled = true,
                     title = stringResource(R.string.settings_llm_image_input),
                     description = stringResource(R.string.settings_llm_image_input_hint),
+                    leadingIcon = SettingsLauncherIcons.CustomImage,
                     onCheckedChange = { viewModel.edit(LlmSettingsPatch(supportsImageInput = it)) },
                 )
             }

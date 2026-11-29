@@ -157,6 +157,10 @@ internal fun LauncherDeveloperSettingsScreenContent(
     onClearJunkFiles: () -> Unit = {},
     onExportAgentWorkspace: () -> Unit = {},
     onRollbackLegacyModMigration: () -> Unit = {},
+    onOpenFirstRunSetup: () -> Unit = {},
+    onApplyModFileNameAliases: () -> Unit = {},
+    onOpenWorkshopAutoImportDefaults: () -> Unit = {},
+    onClearWorkshopPreviewCache: () -> Unit = {},
     onResetLauncherSettingsToDefaults: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -411,50 +415,117 @@ internal fun LauncherDeveloperSettingsScreenContent(
         }
 
         item {
-            SettingsSectionCard(title = stringResource(R.string.settings_steam_achievement_debug_mode_title)) {
-                SettingsSwitchItem(
-                    SettingsSwitchSpec(
-                        checked = uiState.steamAchievementDebugModeEnabled,
-                        enabled = !uiState.busy,
-                        title = stringResource(R.string.settings_steam_achievement_debug_mode_enabled),
-                        description = stringResource(R.string.settings_steam_achievement_debug_mode_desc),
-                        onCheckedChange = onSteamAchievementDebugModeEnabledChanged,
+            SettingsGroup(
+                title = stringResource(R.string.settings_steam_achievement_debug_mode_title),
+                dividerStartIndent = 50.dp,
+            ) {
+                item {
+                    SettingsSwitchItem(
+                        SettingsSwitchSpec(
+                            checked = uiState.steamAchievementDebugModeEnabled,
+                            enabled = !uiState.busy,
+                            title = stringResource(R.string.settings_steam_achievement_debug_mode_enabled),
+                            description = stringResource(R.string.settings_steam_achievement_debug_mode_desc),
+                            leadingIcon = SettingsLauncherIcons.Trophy,
+                            onCheckedChange = onSteamAchievementDebugModeEnabledChanged,
+                        )
                     )
-                )
+                }
             }
         }
 
         item {
-            SettingsSectionCard(title = stringResource(R.string.settings_developer_experiments_title)) {
-
-                SettingsActionListItem(
-                    title = stringResource(R.string.mod_config_developer_title),
-                    supportingText = stringResource(R.string.mod_config_developer_description),
-                    enabled = !uiState.busy,
-                    onClick = { showModConfigDialog = true },
-                )
-                SettingsActionListItem(
-                    title = stringResource(R.string.settings_mod_migration_rollback_title),
-                    supportingText = stringResource(R.string.settings_mod_migration_rollback_description),
-                    enabled = !uiState.busy,
-                    onClick = { showModMigrationRollback = true },
-                )
-
-                SettingsActionListItem(
-                    title = stringResource(R.string.settings_developer_slingbreak_title),
-                    supportingText = stringResource(R.string.godot_standalone_summary),
-                    enabled = !uiState.busy,
-                    onClick = onOpenSlingBreak,
-                )
+            SettingsGroup(
+                title = stringResource(R.string.settings_developer_experiments_title),
+                dividerStartIndent = 50.dp,
+            ) {
+                item {
+                    SettingsActionListItem(
+                        title = stringResource(R.string.mod_config_developer_title),
+                        supportingText = stringResource(R.string.mod_config_developer_description),
+                        leadingIcon = SettingsLauncherIcons.Sliders,
+                        enabled = !uiState.busy,
+                        onClick = { showModConfigDialog = true },
+                    )
+                }
+                item {
+                    SettingsActionListItem(
+                        title = stringResource(R.string.settings_mod_migration_rollback_title),
+                        supportingText = stringResource(R.string.settings_mod_migration_rollback_description),
+                        leadingIcon = SettingsLauncherIcons.Back,
+                        enabled = !uiState.busy,
+                        onClick = { showModMigrationRollback = true },
+                    )
+                }
+                item {
+                    SettingsActionListItem(
+                        title = stringResource(R.string.settings_developer_slingbreak_title),
+                        supportingText = stringResource(R.string.godot_standalone_summary),
+                        leadingIcon = SettingsLauncherIcons.Gamepad,
+                        enabled = !uiState.busy,
+                        onClick = onOpenSlingBreak,
+                    )
+                }
             }
         }
 
         item {
-            SettingsSectionCard(title = stringResource(R.string.settings_reset_defaults_section_title)) {
-                SettingsResetDefaultsSection(
-                    busy = uiState.busy,
-                    onResetLauncherSettingsToDefaults = onResetLauncherSettingsToDefaults
-                )
+            SettingsGroup(
+                title = stringResource(R.string.settings_developer_launcher_tools_title),
+                dividerStartIndent = 50.dp,
+            ) {
+                item {
+                    SettingsActionListItem(
+                        title = stringResource(R.string.settings_first_run_reopen_action),
+                        leadingIcon = SettingsLauncherIcons.Compass,
+                        enabled = !uiState.busy,
+                        onClick = onOpenFirstRunSetup,
+                    )
+                }
+                item {
+                    SettingsApplyModFileNameAliasesAction(uiState.busy, onApplyModFileNameAliases)
+                }
+            }
+        }
+
+        item {
+            SettingsGroup(
+                title = stringResource(R.string.settings_market_section_title),
+                dividerStartIndent = 50.dp,
+            ) {
+                item {
+                    SettingsActionListItem(
+                        title = stringResource(R.string.settings_market_workshop_auto_import_defaults_title),
+                        supportingText = if (uiState.workshopAutoImportAtlasDownscaleEnabled) {
+                            stringResource(
+                                R.string.settings_market_workshop_auto_import_defaults_summary_enabled,
+                                uiState.workshopAutoImportAtlasDownscaleMaxEdgePx,
+                            )
+                        } else {
+                            stringResource(R.string.settings_market_workshop_auto_import_defaults_summary_disabled)
+                        },
+                        leadingIcon = SettingsLauncherIcons.Sliders,
+                        enabled = !uiState.busy,
+                        onClick = onOpenWorkshopAutoImportDefaults,
+                    )
+                }
+                item {
+                    SettingsClearWorkshopPreviewCacheAction(uiState.busy, onClearWorkshopPreviewCache)
+                }
+            }
+        }
+
+        item {
+            SettingsGroup(
+                title = stringResource(R.string.settings_reset_defaults_section_title),
+                dividerStartIndent = 50.dp,
+            ) {
+                item {
+                    SettingsResetDefaultsSection(
+                        busy = uiState.busy,
+                        onResetLauncherSettingsToDefaults = onResetLauncherSettingsToDefaults
+                    )
+                }
             }
         }
     }
@@ -474,6 +545,63 @@ internal fun LauncherDeveloperSettingsScreenContent(
 }
 
 @Composable
+internal fun SettingsApplyModFileNameAliasesAction(
+    busy: Boolean,
+    onApplyModFileNameAliases: () -> Unit,
+) {
+    var showApplyModFileNameAliasesDialog by rememberSaveable { mutableStateOf(false) }
+
+    SettingsDangerActionListItem(
+        title = stringResource(R.string.settings_mod_alias_apply_file_names_action),
+        supportingText = stringResource(R.string.settings_mod_alias_apply_file_names_desc),
+        leadingIcon = SettingsLauncherIcons.Package,
+        enabled = !busy,
+        onClick = { showApplyModFileNameAliasesDialog = true },
+    )
+
+    if (showApplyModFileNameAliasesDialog) {
+        AlertDialog(
+            onDismissRequest = { showApplyModFileNameAliasesDialog = false },
+            title = { Text(stringResource(R.string.settings_mod_alias_apply_file_names_confirm_title)) },
+            text = { Text(stringResource(R.string.settings_mod_alias_apply_file_names_confirm_message)) },
+            confirmButton = {
+                TextButton(
+                    enabled = settingsControlEnabled(!busy),
+                    onClick = {
+                        showApplyModFileNameAliasesDialog = false
+                        onApplyModFileNameAliases()
+                    }
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_mod_alias_apply_file_names_confirm_action),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showApplyModFileNameAliasesDialog = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+internal fun SettingsClearWorkshopPreviewCacheAction(
+    busy: Boolean,
+    onClearWorkshopPreviewCache: () -> Unit,
+) {
+    SettingsActionListItem(
+        title = stringResource(R.string.settings_market_clear_preview_cache_title),
+        supportingText = stringResource(R.string.settings_market_clear_preview_cache_desc),
+        leadingIcon = SettingsLauncherIcons.Trash,
+        enabled = !busy,
+        onClick = onClearWorkshopPreviewCache,
+    )
+}
+
+@Composable
 internal fun SettingsRamSaverOptimizationSetting(
     uiState: SettingsScreenViewModel.UiState,
     optimization: RamSaverOptimization,
@@ -485,12 +613,19 @@ internal fun SettingsRamSaverOptimizationSetting(
         RamSaverOptimization.VISUAL_RELEASE_DEBUG -> R.string.settings_ram_saver_visual_debug to R.string.settings_ram_saver_visual_debug_desc
         RamSaverOptimization.ASYNC_CARD_ART -> R.string.settings_ram_saver_async_card_art to R.string.settings_ram_saver_async_card_art_desc
     }
+    val icon = when (optimization) {
+        RamSaverOptimization.SHARED_RELEASE_BUDGET -> SettingsLauncherIcons.Memory
+        RamSaverOptimization.BACKGROUND_DECODE -> SettingsLauncherIcons.Zap
+        RamSaverOptimization.VISUAL_RELEASE_DEBUG -> SettingsLauncherIcons.Bug
+        RamSaverOptimization.ASYNC_CARD_ART -> SettingsLauncherIcons.CustomImage
+    }
     SettingsSwitchItem(
         SettingsSwitchSpec(
             checked = uiState.ramSaverOptimizations[optimization] ?: optimization.defaultEnabled,
             enabled = !uiState.busy,
             title = stringResource(title),
             description = stringResource(description),
+            leadingIcon = icon,
             onCheckedChange = { onChanged(optimization, it) },
         )
     )
@@ -516,10 +651,16 @@ internal fun SettingsCardArtStyle(
         selectedValue = uiState.cardArtPlaceholder,
         options = CardArtPlaceholder.entries,
         optionLabel = { stringResource(label(it)) },
+        leadingIcon = SettingsLauncherIcons.CustomImage,
         onOptionSelected = onStyle,
     ))
-    SettingsActionListItem(title = stringResource(R.string.card_art_import),
-        supportingText = stringResource(R.string.card_art_import_desc), enabled = enabled, onClick = onPick)
+    SettingsActionListItem(
+        title = stringResource(R.string.card_art_import),
+        supportingText = stringResource(R.string.card_art_import_desc),
+        leadingIcon = SettingsLauncherIcons.Download,
+        enabled = enabled,
+        onClick = onPick,
+    )
 }
 
 @Composable
@@ -533,6 +674,7 @@ internal fun SettingsLocalTestCloudControlSetting(
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_cloud_control_test_enabled),
             description = stringResource(R.string.settings_cloud_control_test_desc),
+            leadingIcon = SettingsLauncherIcons.Cloud,
             onCheckedChange = onChanged,
         )
     )
@@ -549,6 +691,7 @@ internal fun SettingsTogetherInSpireSection(
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_together_in_spire_route_lock_enabled),
             description = stringResource(R.string.settings_together_in_spire_route_lock_desc),
+            leadingIcon = SettingsLauncherIcons.Shield,
             onCheckedChange = actions.onRouteLockEnabledChanged,
         )
     )
@@ -559,6 +702,7 @@ internal fun SettingsTogetherInSpireSection(
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_together_in_spire_autofill_enabled),
             description = stringResource(R.string.settings_together_in_spire_autofill_desc),
+            leadingIcon = SettingsLauncherIcons.Link,
             onCheckedChange = actions.onEasyTierAutofillEnabledChanged,
         )
     )
@@ -582,6 +726,7 @@ internal fun SettingsAccelerationSection(
             onOptionSelected = actions.onAccelerationStrategyChanged,
             description = stringResource(R.string.settings_developer_acceleration_strategy_desc),
             dialogDescription = null,
+            leadingIcon = SettingsLauncherIcons.Zap,
         )
     )
 }
@@ -655,6 +800,7 @@ internal fun SettingsResetDefaultsSection(
     SettingsActionListItem(
         title = stringResource(R.string.settings_reset_defaults_title),
         supportingText = stringResource(R.string.settings_reset_defaults_summary),
+        leadingIcon = SettingsLauncherIcons.Refresh,
         enabled = !busy,
         onClick = { showConfirmDialog = true }
     )
@@ -701,6 +847,7 @@ internal fun SettingsDeveloperEntrySection(
     SettingsActionListItem(
         title = stringResource(R.string.settings_developer_open),
         supportingText = stringResource(R.string.settings_developer_summary),
+        leadingIcon = SettingsLauncherIcons.Wrench,
         enabled = !busy,
         onClick = onOpenDeveloperSettings
     )
@@ -730,6 +877,7 @@ internal fun SettingsDeveloperRuntimeSection(
                     uiState.resourcePackIssues.ifBlank { "unknown" }
                 )
             },
+            leadingIcon = SettingsLauncherIcons.Package,
             enabled = !uiState.busy,
             onClick = actions.onRepairResourcePack
         )
@@ -742,6 +890,7 @@ internal fun SettingsDeveloperRuntimeSection(
                 enabled = !uiState.busy,
                 title = stringResource(R.string.settings_gpu_resource_diag_enabled),
                 description = stringResource(R.string.settings_gpu_resource_diag_desc),
+                leadingIcon = SettingsLauncherIcons.Activity,
                 onCheckedChange = actions.onGpuResourceDiagChanged
             )
         )
@@ -750,6 +899,7 @@ internal fun SettingsDeveloperRuntimeSection(
                 SettingsActionListItem(
                     title = stringResource(R.string.settings_arthas_resource_title),
                     supportingText = stringResource(R.string.settings_arthas_resource_install_summary),
+                    leadingIcon = SettingsLauncherIcons.Download,
                     enabled = !uiState.busy,
                     onClick = actions.onInstallArthasResource
                 )
@@ -760,6 +910,7 @@ internal fun SettingsDeveloperRuntimeSection(
                         enabled = !uiState.busy,
                         title = stringResource(R.string.settings_arthas_analysis_enabled),
                         description = stringResource(R.string.settings_arthas_analysis_desc),
+                        leadingIcon = SettingsLauncherIcons.Bug,
                         onCheckedChange = actions.onArthasAnalysisChanged
                     )
                 )
@@ -770,6 +921,7 @@ internal fun SettingsDeveloperRuntimeSection(
         SettingsActionListItem(
             title = stringResource(R.string.settings_performance_logs_title),
             supportingText = stringResource(R.string.settings_performance_logs_desc),
+            leadingIcon = SettingsLauncherIcons.FileText,
             enabled = !uiState.busy,
             onClick = { showPerformanceLogsDialog = true }
         )
@@ -781,6 +933,7 @@ internal fun SettingsDeveloperRuntimeSection(
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_sustained_performance_enabled),
             description = stringResource(R.string.settings_sustained_performance_desc),
+            leadingIcon = SettingsLauncherIcons.Zap,
             onCheckedChange = actions.onSustainedPerformanceModeChanged
         )
     )
@@ -795,6 +948,7 @@ internal fun SettingsDeveloperRuntimeSection(
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_boot_overlay_manual_enabled),
             description = stringResource(R.string.settings_boot_overlay_manual_desc),
+            leadingIcon = SettingsLauncherIcons.BootOverlayStyle,
             onCheckedChange = actions.onManualDismissBootOverlayChanged
         )
     )
@@ -805,6 +959,7 @@ internal fun SettingsDeveloperRuntimeSection(
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_compendium_upgrade_touch_fix_enabled),
             description = stringResource(R.string.settings_compendium_upgrade_touch_fix_desc),
+            leadingIcon = SettingsLauncherIcons.Touch,
             onCheckedChange = actions.onCompendiumUpgradeTouchFixEnabledChanged
         )
     )
@@ -893,6 +1048,7 @@ internal fun SettingsAdvancedRenderSection(
                             uiState.manualRendererBackend.briefProsCons(context)
                         )
                     },
+                    leadingIcon = SettingsLauncherIcons.Memory,
                     onCheckedChange = { checked ->
                         actions.onRendererSelectionModeChanged(
                             if (checked) RendererSelectionMode.AUTO else RendererSelectionMode.MANUAL
@@ -920,6 +1076,7 @@ internal fun SettingsAdvancedRenderSection(
                         uiState.mobileGluesMultidrawMode.displayName(context),
                         uiState.mobileGluesCustomGlVersion.displayName(context)
                     ),
+                    leadingIcon = SettingsLauncherIcons.Sliders,
                     enabled = !uiState.busy,
                     onClick = actions.onOpenMobileGluesSettings
                 )
@@ -951,6 +1108,7 @@ internal fun SettingsAdvancedRenderSection(
             description = stringResource(
                 R.string.settings_gpu_resource_guardian_pressure_downscale_desc
             ),
+            leadingIcon = SettingsLauncherIcons.Maximize,
             onCheckedChange = actions.onGpuResourceGuardianPressureDownscaleChanged
         )
     )
@@ -1001,6 +1159,7 @@ internal fun SettingsAdvancedRenderSection(
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_jvm_compressed_pointers_enabled),
             description = stringResource(R.string.settings_jvm_compressed_pointers_desc),
+            leadingIcon = SettingsLauncherIcons.Memory,
             onCheckedChange = actions.onJvmCompressedPointersChanged
         )
     )
@@ -1011,6 +1170,7 @@ internal fun SettingsAdvancedRenderSection(
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_jvm_string_dedup_enabled),
             description = stringResource(R.string.settings_jvm_string_dedup_desc),
+            leadingIcon = SettingsLauncherIcons.FileText,
             onCheckedChange = actions.onJvmStringDeduplicationChanged
         )
     )
@@ -1041,6 +1201,7 @@ internal fun SettingsManualRendererSetting(
                 option.reasonText?.let(::add)
             }.joinToString("  ")
         },
+        leadingIcon = SettingsLauncherIcons.Memory,
         onOptionSelected = { option -> actions.onManualRendererBackendChanged(option.backend) }
     )
 }
@@ -1070,6 +1231,7 @@ internal fun SettingsRenderSurfaceBackendSetting(
         },
         options = RenderSurfaceBackend.entries,
         optionLabel = { backend -> backend.displayName(context) },
+        leadingIcon = SettingsLauncherIcons.Blur,
         onOptionSelected = actions.onRenderSurfaceBackendChanged
     )
 }
@@ -1091,6 +1253,7 @@ internal fun SettingsGpuResourceGuardianSetting(
             onOptionSelected = actions.onGpuResourceGuardianModeChanged,
             description = stringResource(R.string.settings_gpu_resource_guardian_desc),
             dialogDescription = null,
+            leadingIcon = SettingsLauncherIcons.Shield,
         )
     )
 }
@@ -1121,6 +1284,7 @@ internal fun SettingsJvmTieredStopAtLevelSetting(
             onOptionSelected = actions.onJvmTieredStopAtLevelChanged,
             description = stringResource(R.string.settings_jvm_tiered_stop_at_level_desc),
             dialogDescription = null,
+            leadingIcon = SettingsLauncherIcons.Zap,
         )
     )
 }
@@ -1132,6 +1296,7 @@ internal fun SettingsSystemGameModeSetting(uiState: SettingsScreenViewModel.UiSt
         title = stringResource(R.string.settings_system_game_mode_title),
         supportingText = uiState.systemGameModeDescription,
         trailingText = uiState.systemGameModeDisplayName,
+        leadingIcon = SettingsLauncherIcons.Gamepad,
         enabled = !uiState.busy,
         onClick = { showDialog = true },
     )
@@ -1172,6 +1337,7 @@ internal fun SettingsCompatibilitySection(
 ) {
     SettingsActionListItem(
         title = stringResource(R.string.compat_settings_open),
+        leadingIcon = SettingsLauncherIcons.Shield,
         enabled = !busy,
         onClick = onOpenCompatibility
     )
@@ -1207,6 +1373,7 @@ internal fun SettingsStatusSection(
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_lwjgl_debug_enabled),
             description = stringResource(R.string.settings_lwjgl_debug_desc),
+            leadingIcon = SettingsLauncherIcons.Bug,
             onCheckedChange = actions.onLwjglDebugChanged
         )
     )
@@ -1216,6 +1383,7 @@ internal fun SettingsStatusSection(
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_preload_all_jre_enabled),
             description = stringResource(R.string.settings_preload_all_jre_desc),
+            leadingIcon = SettingsLauncherIcons.Memory,
             onCheckedChange = actions.onPreloadAllJreLibrariesChanged
         )
     )
@@ -1225,6 +1393,7 @@ internal fun SettingsStatusSection(
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_logcat_capture_enabled),
             description = stringResource(R.string.settings_logcat_capture_desc),
+            leadingIcon = SettingsLauncherIcons.FileText,
             onCheckedChange = actions.onLogcatCaptureChanged
         )
     )
@@ -1234,6 +1403,7 @@ internal fun SettingsStatusSection(
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_launcher_logcat_capture_enabled),
             description = stringResource(R.string.settings_launcher_logcat_capture_desc),
+            leadingIcon = SettingsLauncherIcons.FileText,
             onCheckedChange = actions.onLauncherLogcatCaptureChanged
         )
     )
@@ -1243,6 +1413,7 @@ internal fun SettingsStatusSection(
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_jvm_logcat_mirror_enabled),
             description = stringResource(R.string.settings_jvm_logcat_mirror_desc),
+            leadingIcon = SettingsLauncherIcons.FileText,
             onCheckedChange = actions.onJvmLogcatMirrorChanged
         )
     )
@@ -1252,6 +1423,7 @@ internal fun SettingsStatusSection(
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_gdx_pad_cursor_debug_enabled),
             description = stringResource(R.string.settings_gdx_pad_cursor_debug_desc),
+            leadingIcon = SettingsLauncherIcons.Mouse,
             onCheckedChange = actions.onGdxPadCursorDebugChanged
         )
     )
@@ -1261,11 +1433,12 @@ internal fun SettingsStatusSection(
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_glbridge_swap_heartbeat_enabled),
             description = stringResource(R.string.settings_glbridge_swap_heartbeat_desc),
+            leadingIcon = SettingsLauncherIcons.Activity,
             onCheckedChange = actions.onGlBridgeSwapHeartbeatDebugChanged
         )
     )
 
-    if (settingTitleResId == null) HorizontalDivider()
+    if (settingTitleResId == null) SettingsGroupDivider(startIndent = 0.dp)
 
     SettingsStatusDialogActions(uiState, settingTitleResId)
 
@@ -1277,12 +1450,14 @@ internal fun SettingsStatusSection(
     if (settingTitleResId == null || settingTitleResId == R.string.settings_agent_workspace_export_title) SettingsActionListItem(
         title = stringResource(R.string.settings_agent_workspace_export_title),
         supportingText = stringResource(R.string.settings_agent_workspace_export_desc),
+        leadingIcon = SettingsLauncherIcons.Archive,
         enabled = !uiState.busy,
         onClick = actions.onExportAgentWorkspace,
     )
     if (settingTitleResId == null || settingTitleResId == R.string.settings_developer_clear_junk_files_title) SettingsActionListItem(
         title = stringResource(R.string.settings_developer_clear_junk_files_title),
         supportingText = stringResource(R.string.settings_developer_clear_junk_files_desc),
+        leadingIcon = SettingsLauncherIcons.Trash,
         enabled = !uiState.busy,
         onClick = actions.onClearJunkFiles,
     )
@@ -1302,6 +1477,7 @@ internal fun SettingsStatusDialogActions(
             SettingsLoadDomain.RENDERER, SettingsLoadDomain.GAME_MODE) {
             SettingsActionListItem(
                 title = stringResource(R.string.settings_view_full_status),
+                leadingIcon = SettingsLauncherIcons.FileText,
                 enabled = uiState.statusText.isNotBlank(),
                 onClick = { showStatusDialog = true }
             )
@@ -1311,6 +1487,7 @@ internal fun SettingsStatusDialogActions(
         SettingsDependencyContent(uiState, SettingsLoadDomain.DIAGNOSTICS) {
             SettingsActionListItem(
                 title = stringResource(R.string.settings_view_log_paths),
+                leadingIcon = SettingsLauncherIcons.Archive,
                 enabled = uiState.logPathText.isNotBlank(),
                 onClick = { showLogDialog = true }
             )
@@ -1319,6 +1496,7 @@ internal fun SettingsStatusDialogActions(
     if (settingTitleResId == null || settingTitleResId == R.string.settings_unplayable_mods_entry_title) {
         SettingsActionListItem(
             title = stringResource(R.string.settings_unplayable_mods_entry_title),
+            leadingIcon = SettingsLauncherIcons.Bug,
             enabled = true,
             onClick = { showUnplayableModsDialog = true }
         )

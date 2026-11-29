@@ -10,6 +10,7 @@ import io.stamethyst.ui.settings.native_library.*
 import io.stamethyst.ui.settings.services.*
 import io.stamethyst.ui.settings.steamcloud.*
 
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -21,7 +22,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -250,7 +250,7 @@ internal fun LauncherSettingsScreenContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 0.dp, vertical = 2.dp),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(16.dp),
             )
         }
         if (searchActive) {
@@ -269,23 +269,31 @@ internal fun LauncherSettingsScreenContent(
             searchSections.forEach { section ->
                 item(key = "search_section_${section.destination.route}") {
                     val sectionContent: @Composable () -> Unit = {
-                        SettingsSectionCard(title = section.categoryTitle) {
+                        SettingsGroup(
+                            title = section.categoryTitle,
+                            dividerStartIndent = 16.dp,
+                        ) {
                             if (section.categoryMatched && section.entries.isEmpty()) {
-                                SettingsActionListItem(
-                                    title = section.categoryTitle,
-                                    supportingText = stringResource(section.destination.spec.subtitleResId),
-                                    enabled = !blockingInteractionLocked,
-                                    onClick = { onOpenSettingsRoute(section.destination.route) },
-                                )
+                                item {
+                                    SettingsCategoryRow(
+                                        iconResId = section.destination.spec.iconResId,
+                                        title = section.categoryTitle,
+                                        subtitle = stringResource(section.destination.spec.subtitleResId),
+                                        enabled = !blockingInteractionLocked,
+                                        onClick = { onOpenSettingsRoute(section.destination.route) },
+                                    )
+                                }
                             }
                             section.entries.forEach { item ->
-                                key(item.entry.titleResId) {
-                                    SettingsSearchResultItem(
-                                        entry = item.entry,
-                                        uiState = uiState,
-                                        actions = searchActions,
-                                        onOpenSettingsRoute = onOpenSettingsRoute,
-                                    )
+                                item {
+                                    key(item.entry.titleResId) {
+                                        SettingsSearchResultItem(
+                                            entry = item.entry,
+                                            uiState = uiState,
+                                            actions = searchActions,
+                                            onOpenSettingsRoute = onOpenSettingsRoute,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -298,25 +306,57 @@ internal fun LauncherSettingsScreenContent(
                 }
             }
         } else {
-            SettingsHomeDestinations.forEach { destination ->
-                item(key = destination.route.toString()) {
-                    val spec = destination.spec
-                    if (destination.route == Route.Feedback) {
-                        SettingsFeedbackEntryCard(
-                            busy = blockingInteractionLocked,
-                            onOpenFeedback = { onOpenSettingsRoute(Route.Feedback) },
-                            onOpenFeedbackSubscriptions = { onOpenSettingsRoute(Route.FeedbackSubscriptions) },
-                            onOpenFeedbackIssueBrowser = { onOpenSettingsRoute(Route.FeedbackIssueBrowser) },
-                        )
-                    } else {
-                        SettingsCategoryCard(
-                            iconResId = spec.iconResId,
-                            title = stringResource(spec.titleResId),
-                            subtitle = stringResource(spec.subtitleResId),
-                            enabled = !blockingInteractionLocked,
-                            onClick = { onOpenSettingsRoute(destination.route) },
-                        )
+            val destinationsByRoute = SettingsHomeDestinations.associateBy { it.route }
+            val homeGroups = listOf(
+                R.string.settings_home_group_general to listOf(
+                    Route.SettingsLauncher,
+                    Route.SettingsGame,
+                    Route.SettingsPerformance,
+                ),
+                R.string.settings_home_group_services to listOf(
+                    Route.SettingsMarketCloud,
+                    Route.SettingsLlm,
+                    Route.SettingsFeedback,
+                    Route.NativeLibraryMarket,
+                ),
+                R.string.settings_home_group_system to listOf(
+                    Route.DeveloperSettings,
+                    Route.SettingsAbout,
+                ),
+            )
+            homeGroups.forEachIndexed { groupIndex, (groupTitleResId, routes) ->
+                val groupDestinations = routes.mapNotNull { destinationsByRoute[it] }
+                if (groupDestinations.isNotEmpty()) {
+                    item(key = "settings_home_group_$groupTitleResId") {
+                        SettingsGroup(
+                            title = stringResource(groupTitleResId),
+                            topSpacing = if (groupIndex == 0) 2.dp else 8.dp,
+                            dividerStartIndent = 66.dp,
+                        ) {
+                            groupDestinations.forEach { destination ->
+                                item {
+                                    val spec = destination.spec
+                                    SettingsCategoryRow(
+                                        iconResId = spec.iconResId,
+                                        title = stringResource(spec.titleResId),
+                                        subtitle = stringResource(spec.subtitleResId),
+                                        enabled = !blockingInteractionLocked,
+                                        onClick = { onOpenSettingsRoute(destination.route) },
+                                    )
+                                }
+                            }
+                        }
                     }
+                }
+            }
+            if (destinationsByRoute.containsKey(Route.Feedback)) {
+                item(key = Route.Feedback.toString()) {
+                    SettingsFeedbackEntryCard(
+                        busy = blockingInteractionLocked,
+                        onOpenFeedback = { onOpenSettingsRoute(Route.Feedback) },
+                        onOpenFeedbackSubscriptions = { onOpenSettingsRoute(Route.FeedbackSubscriptions) },
+                        onOpenFeedbackIssueBrowser = { onOpenSettingsRoute(Route.FeedbackIssueBrowser) },
+                    )
                 }
             }
         }
@@ -372,8 +412,6 @@ internal fun LauncherSettingsLauncherScreenContent(
     onInstallSlingBreakUpdate: () -> Unit = {},
     onOpenReleaseHistory: () -> Unit = {},
     onDismissReleaseHistoryDialog: () -> Unit = {},
-    onOpenFirstRunSetup: () -> Unit = {},
-    onApplyModFileNameAliases: () -> Unit = {},
 ) {
     SettingsRouteScaffold(
         modifier = modifier,
@@ -381,70 +419,68 @@ internal fun LauncherSettingsLauncherScreenContent(
         spec = SettingsLauncherRouteSpec,
         onGoBack = onGoBack,
     ) {
-        item {
-            SettingsSectionCard(title = stringResource(R.string.settings_basic_tutorial_title), iconResId = R.drawable.ic_settings_tutorial) {
-                SettingsActionListItem(
-                    title = stringResource(R.string.settings_basic_tutorial_action),
-                    supportingText = stringResource(R.string.settings_basic_tutorial_desc),
-                    enabled = !uiState.busy,
-                    onClick = onOpenBasicTutorial,
-                )
-            }
+        item(key = "launcher_appearance_groups") {
+            LauncherAppearanceGroups(
+                uiState = uiState,
+                actions = AppearanceSettingsActions(
+                    onThemeModeChanged = onThemeModeChanged,
+                    onThemeColorChanged = onThemeColorChanged,
+                    onLauncherIconModeChanged = onLauncherIconModeChanged,
+                    onChromeBackgroundOpacityChanged = onChromeBackgroundOpacityChanged,
+                    onLauncherBlurDisabledChanged = onLauncherBlurDisabledChanged,
+                    onModPageLayoutChanged = onModPageLayoutChanged,
+                    onBootOverlayStyleChanged = onBootOverlayStyleChanged,
+                    onPrepareSlingBreak = onPrepareSlingBreak,
+                    onDismissSlingBreakDependencyFailure = onDismissSlingBreakDependencyFailure,
+                    onSwitchSlingBreakDownloadMirror = onSwitchSlingBreakDownloadMirror,
+                    onBootOverlayAnimationChanged = onBootOverlayAnimationChanged,
+                    onBootOverlayImageModeChanged = onBootOverlayImageModeChanged,
+                    onBootOverlayArtworkChanged = onBootOverlayArtworkChanged,
+                    onPickBootOverlayImage = onPickBootOverlayImage,
+                    onResetBootOverlayImages = onResetBootOverlayImages,
+                    onShowModFileNameChanged = onShowModFileNameChanged,
+                ),
+            )
         }
-        item {
-            SettingsSectionCard(title = stringResource(R.string.settings_appearance_section_title), iconResId = R.drawable.ic_settings_appearance) {
-                SettingsAppearanceSection(
-                    uiState = uiState,
-                    actions = AppearanceSettingsActions(
-                        onThemeModeChanged = onThemeModeChanged,
-                        onThemeColorChanged = onThemeColorChanged,
-                        onLauncherIconModeChanged = onLauncherIconModeChanged,
-                        onChromeBackgroundOpacityChanged = onChromeBackgroundOpacityChanged,
-                        onLauncherBlurDisabledChanged = onLauncherBlurDisabledChanged,
-                        onModPageLayoutChanged = onModPageLayoutChanged,
-                        onBootOverlayStyleChanged = onBootOverlayStyleChanged,
-                        onPrepareSlingBreak = onPrepareSlingBreak,
-                        onDismissSlingBreakDependencyFailure = onDismissSlingBreakDependencyFailure,
-                        onSwitchSlingBreakDownloadMirror = onSwitchSlingBreakDownloadMirror,
-                        onBootOverlayAnimationChanged = onBootOverlayAnimationChanged,
-                        onBootOverlayImageModeChanged = onBootOverlayImageModeChanged,
-                        onBootOverlayArtworkChanged = onBootOverlayArtworkChanged,
-                        onPickBootOverlayImage = onPickBootOverlayImage,
-                        onResetBootOverlayImages = onResetBootOverlayImages,
-                        onShowModFileNameChanged = onShowModFileNameChanged,
-                    ),
-                )
-            }
+        item(key = "launcher_update_group") {
+            LauncherUpdateGroup(
+                uiState = uiState,
+                actions = UpdateSettingsActions(
+                    onAutoCheckUpdatesChanged = onAutoCheckUpdatesChanged,
+                    onPreferredUpdateMirrorChanged = onPreferredUpdateMirrorChanged,
+                    onManualCheckUpdates = onManualCheckUpdates,
+                    onShowUpdatePrompt = onShowUpdatePrompt,
+                    onCheckSlingBreakUpdates = onCheckSlingBreakUpdates,
+                    onInstallSlingBreakUpdate = onInstallSlingBreakUpdate,
+                    onOpenReleaseHistory = onOpenReleaseHistory,
+                    onDismissReleaseHistoryDialog = onDismissReleaseHistoryDialog,
+                ),
+            )
         }
-        item {
-            SettingsSectionCard(
-                title = stringResource(R.string.update_section_title),
-                iconResId = R.drawable.ic_settings_update,
-                trailingAction = { UpdateSectionHeaderBadge(uiState) },
+        item(key = "launcher_help_group") {
+            SettingsGroup(
+                title = stringResource(R.string.settings_help_section_title),
             ) {
-                SettingsUpdateSection(
-                    uiState = uiState,
-                    actions = UpdateSettingsActions(
-                        onAutoCheckUpdatesChanged = onAutoCheckUpdatesChanged,
-                        onPreferredUpdateMirrorChanged = onPreferredUpdateMirrorChanged,
-                        onManualCheckUpdates = onManualCheckUpdates,
-                        onShowUpdatePrompt = onShowUpdatePrompt,
-                        onCheckSlingBreakUpdates = onCheckSlingBreakUpdates,
-                        onInstallSlingBreakUpdate = onInstallSlingBreakUpdate,
-                        onOpenReleaseHistory = onOpenReleaseHistory,
-                        onDismissReleaseHistoryDialog = onDismissReleaseHistoryDialog,
-                    ),
-                )
-            }
-        }
-        item {
-            SettingsSectionCard(title = stringResource(R.string.settings_launcher_other_section_title), iconResId = R.drawable.ic_settings_other) {
-                SettingsActionListItem(
-                    title = stringResource(R.string.settings_first_run_reopen_action),
-                    enabled = !uiState.busy,
-                    onClick = onOpenFirstRunSetup,
-                )
-                SettingsApplyModFileNameAliasesAction(uiState.busy, onApplyModFileNameAliases)
+                item {
+                    val tutorialEnabled = settingsControlEnabled(!uiState.busy)
+                    SettingsGroupedRow(
+                        title = stringResource(R.string.settings_basic_tutorial_title),
+                        subtitle = stringResource(R.string.settings_basic_tutorial_desc),
+                        leadingIcon = SettingsLauncherIcons.Tutorial,
+                        trailingContent = {
+                            Icon(
+                                imageVector = SettingsLauncherIcons.ExternalLink,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(
+                                    alpha = if (tutorialEnabled) 0.8f else 0.38f,
+                                ),
+                                modifier = Modifier.size(18.dp),
+                            )
+                        },
+                        enabled = !uiState.busy,
+                        onClick = onOpenBasicTutorial,
+                    )
+                }
             }
         }
     }
@@ -459,50 +495,6 @@ internal fun LauncherSettingsLauncherScreenContent(
         onDismissFailure = onDismissSlingBreakDependencyFailure,
     )
 }
-
-@Composable
-internal fun SettingsApplyModFileNameAliasesAction(
-    busy: Boolean,
-    onApplyModFileNameAliases: () -> Unit,
-) {
-    var showApplyModFileNameAliasesDialog by rememberSaveable { mutableStateOf(false) }
-
-    SettingsDangerActionListItem(
-        title = stringResource(R.string.settings_mod_alias_apply_file_names_action),
-        supportingText = stringResource(R.string.settings_mod_alias_apply_file_names_desc),
-        enabled = !busy,
-        onClick = { showApplyModFileNameAliasesDialog = true },
-    )
-
-    if (showApplyModFileNameAliasesDialog) {
-        AlertDialog(
-            onDismissRequest = { showApplyModFileNameAliasesDialog = false },
-            title = { Text(stringResource(R.string.settings_mod_alias_apply_file_names_confirm_title)) },
-            text = { Text(stringResource(R.string.settings_mod_alias_apply_file_names_confirm_message)) },
-            confirmButton = {
-                TextButton(
-                    enabled = settingsControlEnabled(!busy),
-                    onClick = {
-                        showApplyModFileNameAliasesDialog = false
-                        onApplyModFileNameAliases()
-                    }
-                ) {
-                    Text(
-                        text = stringResource(R.string.settings_mod_alias_apply_file_names_confirm_action),
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showApplyModFileNameAliasesDialog = false }) {
-                    Text(stringResource(android.R.string.cancel))
-                }
-            }
-        )
-    }
-}
-
-
 
 @Composable
 internal fun LauncherSettingsGameScreenContent(
@@ -534,49 +526,53 @@ internal fun LauncherSettingsGameScreenContent(
         spec = SettingsGameRouteSpec,
         onGoBack = onGoBack,
     ) {
-        item {
-            SettingsSectionCard(title = stringResource(R.string.settings_player_name_title), iconResId = R.drawable.ic_settings_player) {
-                SettingsPlayerNameAction(
-                    uiState = uiState,
-                    onPlayerNameChanged = onPlayerNameChanged,
-                )
+        item(key = "game_player_name_group") {
+            SettingsGroup(
+                title = stringResource(R.string.settings_player_name_title),
+                topSpacing = 0.dp,
+                dividerStartIndent = 50.dp,
+            ) {
+                item {
+                    SettingsPlayerNameAction(
+                        uiState = uiState,
+                        onPlayerNameChanged = onPlayerNameChanged,
+                    )
+                }
             }
         }
-        item {
-            SettingsSectionCard(title = stringResource(R.string.settings_section_input), iconResId = R.drawable.ic_settings_input) {
-                SettingsInputSection(
-                    uiState = uiState,
-                    actions = InputSettingsActions(
-                        onBackBehaviorChanged = onBackBehaviorChanged,
-                        onTouchscreenInputModeChanged = onTouchscreenInputModeChanged,
-                        onCardPlayOptimizationModeChanged = onCardPlayOptimizationModeChanged,
-                        onTouchIndicatorEnabledChanged = onTouchIndicatorEnabledChanged,
-                        onSpecialKeyInputModeChanged = onSpecialKeyInputModeChanged,
-                        onTouchMouseInteractionModeChanged = onTouchMouseInteractionModeChanged,
-                        onTouchDoubleClickAsRightClickChanged = onTouchDoubleClickAsRightClickChanged,
-                        onIgnoreLongPressRightClickWhilePlayingCardChanged =
-                            onIgnoreLongPressRightClickWhilePlayingCardChanged,
-                        onBuiltInSoftKeyboardChanged = onBuiltInSoftKeyboardChanged,
-                        onAutoPopupKeyboardChanged = onAutoPopupKeyboardChanged,
-                        onFloatingToolButtonChanged = onFloatingToolButtonChanged,
-                        onHapticFeedbackChanged = onHapticFeedbackChanged,
-                        onAutoSwitchLeftAfterRightClickChanged = onAutoSwitchLeftAfterRightClickChanged,
-                    ),
-                )
-            }
+        item(key = "game_input_group") {
+            SettingsInputSection(
+                uiState = uiState,
+                actions = InputSettingsActions(
+                    onBackBehaviorChanged = onBackBehaviorChanged,
+                    onTouchscreenInputModeChanged = onTouchscreenInputModeChanged,
+                    onCardPlayOptimizationModeChanged = onCardPlayOptimizationModeChanged,
+                    onTouchIndicatorEnabledChanged = onTouchIndicatorEnabledChanged,
+                    onSpecialKeyInputModeChanged = onSpecialKeyInputModeChanged,
+                    onTouchMouseInteractionModeChanged = onTouchMouseInteractionModeChanged,
+                    onTouchDoubleClickAsRightClickChanged = onTouchDoubleClickAsRightClickChanged,
+                    onIgnoreLongPressRightClickWhilePlayingCardChanged =
+                        onIgnoreLongPressRightClickWhilePlayingCardChanged,
+                    onBuiltInSoftKeyboardChanged = onBuiltInSoftKeyboardChanged,
+                    onAutoPopupKeyboardChanged = onAutoPopupKeyboardChanged,
+                    onFloatingToolButtonChanged = onFloatingToolButtonChanged,
+                    onHapticFeedbackChanged = onHapticFeedbackChanged,
+                    onAutoSwitchLeftAfterRightClickChanged = onAutoSwitchLeftAfterRightClickChanged,
+                ),
+                groupTitle = stringResource(R.string.settings_section_input),
+            )
         }
-        item {
-            SettingsSectionCard(title = stringResource(R.string.settings_section_game_display), iconResId = R.drawable.ic_settings_game_display) {
-                SettingsGameplayDisplaySection(
-                    uiState = uiState,
-                    actions = GameplayDisplaySettingsActions(
-                        onGameplayFontScaleChanged = onGameplayFontScaleChanged,
-                        onGameplayLargerUiChanged = onGameplayLargerUiChanged,
-                        onHideEnemyPanelWhileTargetingChanged = onHideEnemyPanelWhileTargetingChanged,
-                        onKeepScreenOnTimeoutSelected = onKeepScreenOnTimeoutSelected,
-                    ),
-                )
-            }
+        item(key = "game_display_group") {
+            SettingsGameplayDisplaySection(
+                uiState = uiState,
+                actions = GameplayDisplaySettingsActions(
+                    onGameplayFontScaleChanged = onGameplayFontScaleChanged,
+                    onGameplayLargerUiChanged = onGameplayLargerUiChanged,
+                    onHideEnemyPanelWhileTargetingChanged = onHideEnemyPanelWhileTargetingChanged,
+                    onKeepScreenOnTimeoutSelected = onKeepScreenOnTimeoutSelected,
+                ),
+                groupTitle = stringResource(R.string.settings_section_game_display),
+            )
         }
     }
 }
@@ -601,21 +597,20 @@ internal fun LauncherSettingsPerformanceScreenContent(
         spec = SettingsPerformanceRouteSpec,
         onGoBack = onGoBack,
     ) {
-        item {
-            SettingsSectionCard(title = stringResource(R.string.settings_section_render), iconResId = R.drawable.ic_settings_render) {
-                SettingsPerformanceSection(
-                    uiState = uiState,
-                    actions = PerformanceSettingsActions(
-                        onGameResolutionSaved = onGameResolutionSaved,
-                        onTargetFpsSelected = onTargetFpsSelected,
-                        onFramePacingModeChanged = onFramePacingModeChanged,
-                        onRamSaverEnabledChanged = onRamSaverEnabledChanged,
-                        onMtsPatchCacheEnabledChanged = onMtsPatchCacheEnabledChanged,
-                        onOpenMtsCacheOptimizations = onOpenMtsCacheOptimizations,
-                        onOpenPerformanceOverlay = onOpenPerformanceOverlay,
-                    ),
-                )
-            }
+        item(key = "performance_render_group") {
+            SettingsPerformanceSection(
+                uiState = uiState,
+                actions = PerformanceSettingsActions(
+                    onGameResolutionSaved = onGameResolutionSaved,
+                    onTargetFpsSelected = onTargetFpsSelected,
+                    onFramePacingModeChanged = onFramePacingModeChanged,
+                    onRamSaverEnabledChanged = onRamSaverEnabledChanged,
+                    onMtsPatchCacheEnabledChanged = onMtsPatchCacheEnabledChanged,
+                    onOpenMtsCacheOptimizations = onOpenMtsCacheOptimizations,
+                    onOpenPerformanceOverlay = onOpenPerformanceOverlay,
+                ),
+                groupTitle = stringResource(R.string.settings_section_render),
+            )
         }
     }
 }
@@ -644,8 +639,6 @@ internal fun LauncherSettingsMarketCloudScreenContent(
     onWorkshopSteamLanguageChanged: (SteamLanguagePreference) -> Unit = {},
     onWorkshopDefaultSortChanged: (WorkshopBrowseSort) -> Unit = {},
     onWorkshopAutoImportChanged: (Boolean) -> Unit = {},
-    onOpenWorkshopAutoImportDefaults: () -> Unit = {},
-    onClearWorkshopPreviewCache: () -> Unit = {},
     onOpenBaiduTranslationCredentials: () -> Unit = {},
 ) {
     val steamActions = SteamCloudSettingsActions(
@@ -694,61 +687,54 @@ internal fun LauncherSettingsMarketCloudScreenContent(
         spec = SettingsMarketCloudRouteSpec,
         onGoBack = onGoBack,
     ) {
-        item {
+        item(key = "steam_account_group") {
             SteamAccountSection(uiState = uiState, actions = steamActions)
         }
-        item {
-            SettingsSectionCard(
-                title = stringResource(R.string.settings_steam_services_presence_section_title),
-                iconResId = R.drawable.ic_settings_presence,
-                trailingAction = requiresPurchaseAction,
-            ) {
-                SteamGamePresenceSection(uiState = uiState, actions = steamActions)
-            }
+        item(key = "steam_presence_group") {
+            SteamGamePresenceSection(
+                uiState = uiState,
+                actions = steamActions,
+                groupTitle = stringResource(R.string.settings_steam_services_presence_section_title),
+                trailingHeader = requiresPurchaseAction,
+            )
         }
-        item {
-            SettingsSectionCard(
-                title = stringResource(R.string.settings_steam_services_achievement_section_title),
-                iconResId = R.drawable.ic_settings_achievement,
-                trailingAction = requiresPurchaseAction,
-            ) {
-                SteamAchievementSection(uiState = uiState, actions = steamActions)
-            }
+        item(key = "steam_achievement_group") {
+            SteamAchievementSection(
+                uiState = uiState,
+                actions = steamActions,
+                groupTitle = stringResource(R.string.settings_steam_services_achievement_section_title),
+                trailingHeader = requiresPurchaseAction,
+            )
         }
-        item {
-            SettingsSectionCard(
-                title = stringResource(R.string.settings_steam_cloud_title),
-                iconResId = R.drawable.ic_settings_cloud,
-                trailingAction = requiresPurchaseAction,
-            ) {
-                SettingsSteamCloudSection(
-                    uiState = uiState,
-                    actions = steamActions,
-                )
-            }
+        item(key = "steam_cloud_group") {
+            SettingsSteamCloudSection(
+                uiState = uiState,
+                actions = steamActions,
+                groupTitle = stringResource(R.string.settings_steam_cloud_title),
+                trailingHeader = requiresPurchaseAction,
+            )
         }
-        item {
-            SettingsSectionCard(title = stringResource(R.string.settings_steam_services_network_section_title), iconResId = R.drawable.ic_settings_network) {
-                SteamNetworkSection(uiState = uiState, actions = steamActions)
-            }
+        item(key = "steam_network_group") {
+            SteamNetworkSection(
+                uiState = uiState,
+                actions = steamActions,
+                groupTitle = stringResource(R.string.settings_steam_services_network_section_title),
+            )
         }
-        item {
-            SettingsSectionCard(title = stringResource(R.string.settings_market_section_title), iconResId = R.drawable.ic_settings_market) {
-                SettingsMarketSection(
-                    uiState = uiState,
-                    actions = MarketSettingsActions(
-                        onWorkshopMaxConcurrentDownloadsChanged = onWorkshopMaxConcurrentDownloadsChanged,
-                        onWorkshopDownloadThreadsChanged = onWorkshopDownloadThreadsChanged,
-                        onWorkshopWattAccelerationChanged = onWorkshopWattAccelerationChanged,
-                        onWorkshopSteamLanguageChanged = onWorkshopSteamLanguageChanged,
-                        onWorkshopDefaultSortChanged = onWorkshopDefaultSortChanged,
-                        onWorkshopAutoImportChanged = onWorkshopAutoImportChanged,
-                        onOpenWorkshopAutoImportDefaults = onOpenWorkshopAutoImportDefaults,
-                        onClearWorkshopPreviewCache = onClearWorkshopPreviewCache,
-                        onOpenBaiduTranslationCredentials = onOpenBaiduTranslationCredentials,
-                    ),
-                )
-            }
+        item(key = "market_settings_group") {
+            SettingsMarketSection(
+                uiState = uiState,
+                actions = MarketSettingsActions(
+                    onWorkshopMaxConcurrentDownloadsChanged = onWorkshopMaxConcurrentDownloadsChanged,
+                    onWorkshopDownloadThreadsChanged = onWorkshopDownloadThreadsChanged,
+                    onWorkshopWattAccelerationChanged = onWorkshopWattAccelerationChanged,
+                    onWorkshopSteamLanguageChanged = onWorkshopSteamLanguageChanged,
+                    onWorkshopDefaultSortChanged = onWorkshopDefaultSortChanged,
+                    onWorkshopAutoImportChanged = onWorkshopAutoImportChanged,
+                    onOpenBaiduTranslationCredentials = onOpenBaiduTranslationCredentials,
+                ),
+                groupTitle = stringResource(R.string.settings_market_section_title),
+            )
         }
     }
 }
@@ -770,12 +756,50 @@ internal fun LauncherSettingsWorkshopAutoImportDefaultsScreenContent(
         onGoBack = onGoBack,
     ) {
         item {
-            SettingsSectionCard(
-                title = stringResource(R.string.settings_workshop_auto_import_defaults_atlas_section_title)
+            SettingsGroup(
+                title = stringResource(R.string.settings_workshop_auto_import_defaults_atlas_section_title),
+                topSpacing = 0.dp,
+                dividerStartIndent = 50.dp,
             ) {
-                SettingsWorkshopAutoImportDefaultsSection(
-                    uiState, onAtlasDownscaleChanged, onAtlasDownscaleMaxEdgeChanged,
-                )
+                item {
+                    Text(
+                        text = stringResource(R.string.settings_workshop_auto_import_defaults_atlas_intro),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
+                item {
+                    SettingsSwitchItem(
+                        SettingsSwitchSpec(
+                            checked = uiState.workshopAutoImportAtlasDownscaleEnabled,
+                            enabled = !uiState.busy,
+                            title = stringResource(R.string.settings_workshop_auto_import_defaults_atlas_enabled_title),
+                            description = stringResource(R.string.settings_workshop_auto_import_defaults_atlas_desc),
+                            leadingIcon = SettingsLauncherIcons.Maximize,
+                            onCheckedChange = onAtlasDownscaleChanged,
+                        )
+                    )
+                }
+                item {
+                    SettingsDropdownField(
+                        label = stringResource(R.string.settings_workshop_auto_import_defaults_atlas_level_title),
+                        valueText = stringResource(
+                            R.string.mod_import_atlas_downscale_level_max_edge_label,
+                            uiState.workshopAutoImportAtlasDownscaleMaxEdgePx,
+                        ),
+                        enabled = !uiState.busy && uiState.workshopAutoImportAtlasDownscaleEnabled,
+                        supportingText = stringResource(
+                            R.string.mod_import_atlas_downscale_level_max_edge_desc,
+                            uiState.workshopAutoImportAtlasDownscaleMaxEdgePx,
+                        ),
+                        options = LauncherPreferences.WORKSHOP_AUTO_IMPORT_ATLAS_DOWNSCALE_MAX_EDGE_OPTIONS.toList(),
+                        optionLabel = { stringResource(R.string.mod_import_atlas_downscale_level_max_edge_label, it) },
+                        optionDescription = { stringResource(R.string.mod_import_atlas_downscale_level_max_edge_desc, it) },
+                        leadingIcon = SettingsLauncherIcons.Sliders,
+                        onOptionSelected = onAtlasDownscaleMaxEdgeChanged,
+                    )
+                }
             }
         }
     }
@@ -787,38 +811,43 @@ internal fun SettingsWorkshopAutoImportDefaultsSection(
     onAtlasDownscaleChanged: (Boolean) -> Unit,
     onAtlasDownscaleMaxEdgeChanged: (Int) -> Unit,
 ) {
-    Text(
-        text = stringResource(R.string.settings_workshop_auto_import_defaults_atlas_intro),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Spacer(modifier = Modifier.size(8.dp))
-    SettingsSwitchItem(
-        SettingsSwitchSpec(
-            checked = uiState.workshopAutoImportAtlasDownscaleEnabled,
-            enabled = !uiState.busy,
-            title = stringResource(R.string.settings_workshop_auto_import_defaults_atlas_enabled_title),
-            description = stringResource(R.string.settings_workshop_auto_import_defaults_atlas_desc),
-            onCheckedChange = onAtlasDownscaleChanged,
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = stringResource(R.string.settings_workshop_auto_import_defaults_atlas_intro),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
         )
-    )
-    Spacer(modifier = Modifier.size(8.dp))
-    SettingsDropdownField(
-        label = stringResource(R.string.settings_workshop_auto_import_defaults_atlas_level_title),
-        valueText = stringResource(
-            R.string.mod_import_atlas_downscale_level_max_edge_label,
-            uiState.workshopAutoImportAtlasDownscaleMaxEdgePx,
-        ),
-        enabled = !uiState.busy && uiState.workshopAutoImportAtlasDownscaleEnabled,
-        supportingText = stringResource(
-            R.string.mod_import_atlas_downscale_level_max_edge_desc,
-            uiState.workshopAutoImportAtlasDownscaleMaxEdgePx,
-        ),
-        options = LauncherPreferences.WORKSHOP_AUTO_IMPORT_ATLAS_DOWNSCALE_MAX_EDGE_OPTIONS.toList(),
-        optionLabel = { stringResource(R.string.mod_import_atlas_downscale_level_max_edge_label, it) },
-        optionDescription = { stringResource(R.string.mod_import_atlas_downscale_level_max_edge_desc, it) },
-        onOptionSelected = onAtlasDownscaleMaxEdgeChanged,
-    )
+        SettingsGroupDivider(startIndent = 50.dp)
+        SettingsSwitchItem(
+            SettingsSwitchSpec(
+                checked = uiState.workshopAutoImportAtlasDownscaleEnabled,
+                enabled = !uiState.busy,
+                title = stringResource(R.string.settings_workshop_auto_import_defaults_atlas_enabled_title),
+                description = stringResource(R.string.settings_workshop_auto_import_defaults_atlas_desc),
+                leadingIcon = SettingsLauncherIcons.Maximize,
+                onCheckedChange = onAtlasDownscaleChanged,
+            )
+        )
+        SettingsGroupDivider(startIndent = 50.dp)
+        SettingsDropdownField(
+            label = stringResource(R.string.settings_workshop_auto_import_defaults_atlas_level_title),
+            valueText = stringResource(
+                R.string.mod_import_atlas_downscale_level_max_edge_label,
+                uiState.workshopAutoImportAtlasDownscaleMaxEdgePx,
+            ),
+            enabled = !uiState.busy && uiState.workshopAutoImportAtlasDownscaleEnabled,
+            supportingText = stringResource(
+                R.string.mod_import_atlas_downscale_level_max_edge_desc,
+                uiState.workshopAutoImportAtlasDownscaleMaxEdgePx,
+            ),
+            options = LauncherPreferences.WORKSHOP_AUTO_IMPORT_ATLAS_DOWNSCALE_MAX_EDGE_OPTIONS.toList(),
+            optionLabel = { stringResource(R.string.mod_import_atlas_downscale_level_max_edge_label, it) },
+            optionDescription = { stringResource(R.string.mod_import_atlas_downscale_level_max_edge_desc, it) },
+            leadingIcon = SettingsLauncherIcons.Sliders,
+            onOptionSelected = onAtlasDownscaleMaxEdgeChanged,
+        )
+    }
 }
 
 
@@ -846,19 +875,18 @@ internal fun LauncherSettingsFeedbackScreenContent(
         onGoBack = onGoBack,
     ) {
         item {
-            SettingsSectionCard(title = stringResource(R.string.settings_section_resources_files), iconResId = R.drawable.ic_settings_resources) {
-                SettingsImportSection(
-                    busy = uiState.busy,
-                     onImportJar = onImportJar,
-                     onReinstallResourcePack = onReinstallResourcePack,
-                    onImportMods = onImportMods,
-                    onExportMods = onExportMods,
-                    onImportSaves = onImportSaves,
-                    onExportSaves = onExportSaves,
-                    onExportLogs = onExportLogs,
-                    onExportLogsToFile = onExportLogsToFile,
-                )
-            }
+            SettingsImportSection(
+                busy = uiState.busy,
+                onImportJar = onImportJar,
+                onReinstallResourcePack = onReinstallResourcePack,
+                onImportMods = onImportMods,
+                onExportMods = onExportMods,
+                onImportSaves = onImportSaves,
+                onExportSaves = onExportSaves,
+                onExportLogs = onExportLogs,
+                onExportLogsToFile = onExportLogsToFile,
+                groupTitle = stringResource(R.string.settings_section_resources_files),
+            )
         }
     }
 

@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
@@ -228,6 +230,7 @@ internal fun SteamCloudSaveSettingsContent(
         enabled = !uiState.busy,
         title = stringResource(R.string.settings_steam_cloud_save_mode_independent_title),
         description = stringResource(R.string.settings_steam_cloud_save_mode_independent_desc),
+        leadingIcon = SettingsLauncherIcons.Archive,
         onSelect = { onSteamCloudSaveModeChanged(SteamCloudSaveMode.INDEPENDENT) },
     )
     SteamCloudSaveModeOptionRow(
@@ -239,6 +242,7 @@ internal fun SteamCloudSaveSettingsContent(
         } else {
             stringResource(R.string.settings_steam_cloud_save_mode_cloud_disabled_desc)
         },
+        leadingIcon = SettingsLauncherIcons.Cloud,
         onSelect = { onSteamCloudSaveModeChanged(SteamCloudSaveMode.STEAM_CLOUD) },
     )
     if (uiState.steamCloudSaveMode == SteamCloudSaveMode.STEAM_CLOUD) {
@@ -248,6 +252,7 @@ internal fun SteamCloudSaveSettingsContent(
                 R.string.settings_steam_cloud_sync_blacklist_summary,
                 uiState.steamCloudSyncBlacklistPaths.size,
             ),
+            leadingIcon = SettingsLauncherIcons.EyeOff,
             enabled = !uiState.busy,
             onClick = onOpenSteamCloudSyncBlacklistSettings,
         )
@@ -260,6 +265,7 @@ private fun SteamCloudSaveModeOptionRow(
     enabled: Boolean,
     title: String,
     description: String,
+    leadingIcon: ImageVector,
     onSelect: () -> Unit,
 ) {
     val controlEnabled = settingsControlEnabled(enabled)
@@ -271,8 +277,18 @@ private fun SteamCloudSaveModeOptionRow(
             .clickable(enabled = controlEnabled, onClick = onSelect)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        Icon(
+            imageVector = leadingIcon,
+            contentDescription = null,
+            tint = if (controlEnabled) {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+            },
+            modifier = Modifier.size(20.dp),
+        )
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -308,7 +324,7 @@ private fun SteamCloudSaveModeOptionRow(
 private fun SteamCloudHistorySyncNoticeCard() {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
     ) {

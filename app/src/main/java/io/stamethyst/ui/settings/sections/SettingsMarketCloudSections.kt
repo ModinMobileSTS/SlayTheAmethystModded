@@ -11,6 +11,7 @@ import io.stamethyst.ui.settings.services.*
 import io.stamethyst.ui.settings.steamcloud.*
 
 import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -29,11 +31,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import io.stamethyst.ui.LauncherAlertDialog as AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -98,8 +100,6 @@ internal data class MarketSettingsActions(
     val onWorkshopSteamLanguageChanged: (SteamLanguagePreference) -> Unit,
     val onWorkshopDefaultSortChanged: (WorkshopBrowseSort) -> Unit,
     val onWorkshopAutoImportChanged: (Boolean) -> Unit,
-    val onOpenWorkshopAutoImportDefaults: () -> Unit,
-    val onClearWorkshopPreviewCache: () -> Unit,
     val onOpenBaiduTranslationCredentials: () -> Unit,
 )
 
@@ -171,12 +171,13 @@ private fun EasyTierSettingsInfoCard(
     title: String,
     value: String,
 ) {
-    Card(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, settingsGroupBorderColor()),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -213,53 +214,89 @@ internal fun SettingsSteamCloudSection(
     uiState: SettingsScreenViewModel.UiState,
     actions: SteamCloudSettingsActions,
     settingTitleResId: Int? = null,
+    groupTitle: String? = null,
+    trailingHeader: (@Composable () -> Unit)? = null,
 ) {
     val currentSaveModeText = steamCloudSaveModeDisplayName(uiState.steamCloudSaveMode)
 
     if (settingTitleResId == null) {
-        Text(
-            text = stringResource(R.string.settings_steam_cloud_intro),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-
-        Spacer(modifier = Modifier.size(8.dp))
-        SettingsDependencyContent(uiState, SettingsLoadDomain.STEAM_SAVES) {
-            SettingsActionListItem(
-                title = stringResource(R.string.settings_steam_cloud_save_settings_title),
-                trailingText = currentSaveModeText,
-                enabled = !uiState.busy,
-                onClick = actions.onOpenSteamCloudSaveSettings,
-            )
+        SettingsGroup(
+            title = groupTitle,
+            dividerStartIndent = 50.dp,
+            trailingAction = trailingHeader,
+        ) {
+            item {
+                Text(
+                    text = stringResource(R.string.settings_steam_cloud_intro),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+            item {
+                SettingsDependencyContent(uiState, SettingsLoadDomain.STEAM_SAVES) {
+                    SettingsActionListItem(
+                        title = stringResource(R.string.settings_steam_cloud_save_settings_title),
+                        trailingText = currentSaveModeText,
+                        leadingIcon = SettingsLauncherIcons.Cloud,
+                        enabled = !uiState.busy,
+                        onClick = actions.onOpenSteamCloudSaveSettings,
+                    )
+                }
+            }
+            item {
+                SettingsSwitchItem(
+                    SettingsSwitchSpec(
+                        checked = uiState.steamCloudSyncDisabled,
+                        enabled = !uiState.busy,
+                        title = stringResource(R.string.settings_steam_cloud_sync_disabled_title),
+                        description = stringResource(R.string.settings_steam_cloud_sync_disabled_desc),
+                        leadingIcon = SettingsLauncherIcons.CloudOff,
+                        onCheckedChange = actions.onSteamCloudSyncDisabledChanged,
+                    )
+                )
+            }
+            item {
+                SettingsSwitchItem(
+                    SettingsSwitchSpec(
+                        checked = uiState.steamCloudAutoLaunchAfterSyncEnabled,
+                        enabled = !uiState.busy && !uiState.steamCloudSyncDisabled,
+                        title = stringResource(R.string.settings_steam_cloud_auto_launch_after_sync_title),
+                        description = stringResource(R.string.settings_steam_cloud_auto_launch_after_sync_desc),
+                        leadingIcon = SettingsLauncherIcons.Tutorial,
+                        onCheckedChange = actions.onSteamCloudAutoLaunchAfterSyncChanged,
+                    )
+                )
+            }
         }
+        return
     }
 
-    if (settingTitleResId == null || settingTitleResId == R.string.settings_steam_cloud_sync_disabled_title) {
-        Spacer(modifier = Modifier.size(8.dp))
+    if (settingTitleResId == R.string.settings_steam_cloud_sync_disabled_title) {
         SettingsSwitchItem(
             SettingsSwitchSpec(
                 checked = uiState.steamCloudSyncDisabled,
                 enabled = !uiState.busy,
                 title = stringResource(R.string.settings_steam_cloud_sync_disabled_title),
                 description = stringResource(R.string.settings_steam_cloud_sync_disabled_desc),
+                leadingIcon = SettingsLauncherIcons.CloudOff,
                 onCheckedChange = actions.onSteamCloudSyncDisabledChanged,
             )
         )
     }
 
-    if (settingTitleResId == null || settingTitleResId == R.string.settings_steam_cloud_auto_launch_after_sync_title) {
-        Spacer(modifier = Modifier.size(8.dp))
+    if (settingTitleResId == R.string.settings_steam_cloud_auto_launch_after_sync_title) {
         SettingsSwitchItem(
             SettingsSwitchSpec(
                 checked = uiState.steamCloudAutoLaunchAfterSyncEnabled,
                 enabled = !uiState.busy && !uiState.steamCloudSyncDisabled,
                 title = stringResource(R.string.settings_steam_cloud_auto_launch_after_sync_title),
                 description = stringResource(R.string.settings_steam_cloud_auto_launch_after_sync_desc),
+                leadingIcon = SettingsLauncherIcons.Tutorial,
                 onCheckedChange = actions.onSteamCloudAutoLaunchAfterSyncChanged,
             )
         )
     }
-
 }
 
 
@@ -269,22 +306,54 @@ internal fun SteamNetworkSection(
     uiState: SettingsScreenViewModel.UiState,
     actions: SteamCloudSettingsActions,
     settingTitleResId: Int? = null,
+    groupTitle: String? = null,
 ) {
-    if (settingTitleResId == null || settingTitleResId == R.string.settings_steam_cloud_watt_acceleration_enabled_title) SettingsSwitchItem(
+    if (settingTitleResId == null) {
+        SettingsGroup(
+            title = groupTitle,
+            dividerStartIndent = 50.dp,
+        ) {
+            item {
+                SettingsSwitchItem(
+                    SettingsSwitchSpec(
+                        checked = uiState.steamCloudWattAccelerationEnabled,
+                        enabled = !uiState.busy,
+                        title = stringResource(R.string.settings_steam_cloud_watt_acceleration_enabled_title),
+                        description = stringResource(R.string.settings_steam_cloud_watt_acceleration_desc),
+                        leadingIcon = SettingsLauncherIcons.Zap,
+                        onCheckedChange = actions.onSteamCloudWattAccelerationChanged,
+                    )
+                )
+            }
+            item {
+                SettingsActionListItem(
+                    title = stringResource(R.string.settings_steam_cloud_clear_network_cache_title),
+                    supportingText = stringResource(R.string.settings_steam_cloud_clear_network_cache_desc),
+                    leadingIcon = SettingsLauncherIcons.Trash,
+                    enabled = !uiState.busy,
+                    onClick = actions.onClearSteamCloudNetworkCache,
+                )
+            }
+        }
+        return
+    }
+
+    if (settingTitleResId == R.string.settings_steam_cloud_watt_acceleration_enabled_title) SettingsSwitchItem(
         SettingsSwitchSpec(
             checked = uiState.steamCloudWattAccelerationEnabled,
             enabled = !uiState.busy,
             title = stringResource(R.string.settings_steam_cloud_watt_acceleration_enabled_title),
             description = stringResource(R.string.settings_steam_cloud_watt_acceleration_desc),
+            leadingIcon = SettingsLauncherIcons.Zap,
             onCheckedChange = actions.onSteamCloudWattAccelerationChanged,
         )
     )
 
-    if (settingTitleResId == null || settingTitleResId == R.string.settings_steam_cloud_clear_network_cache_title) {
-        Spacer(modifier = Modifier.size(8.dp))
+    if (settingTitleResId == R.string.settings_steam_cloud_clear_network_cache_title) {
         SettingsActionListItem(
             title = stringResource(R.string.settings_steam_cloud_clear_network_cache_title),
             supportingText = stringResource(R.string.settings_steam_cloud_clear_network_cache_desc),
+            leadingIcon = SettingsLauncherIcons.Trash,
             enabled = !uiState.busy,
             onClick = actions.onClearSteamCloudNetworkCache,
         )
@@ -304,25 +373,13 @@ internal fun SteamAccountSection(
     }
     val accountDisplayName = uiState.steamCloudPersonaName.ifBlank { accountName }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer,
-        ),
-        shape = RoundedCornerShape(16.dp),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.settings_steam_services_account_section_title),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
-            )
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsGroupHeader(title = stringResource(R.string.settings_steam_services_account_section_title))
+        SettingsGroupSurface {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -339,7 +396,7 @@ internal fun SteamAccountSection(
                                else if (uiState.steamCloudRefreshTokenConfigured) accountDisplayName
                                else stringResource(R.string.settings_steam_cloud_account_not_signed_in),
                         style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -349,7 +406,7 @@ internal fun SteamAccountSection(
                                    stringResource(R.string.settings_steam_cloud_account_signed_in)
                                else stringResource(R.string.settings_steam_cloud_account_login_hint),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -361,7 +418,7 @@ internal fun SteamAccountSection(
                     ) {
                         Text(
                             text = stringResource(R.string.settings_steam_cloud_logout_action),
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            color = MaterialTheme.colorScheme.error,
                         )
                     }
                 } else {
@@ -414,32 +471,44 @@ internal fun SteamAccountSection(
 internal fun SteamGamePresenceSection(
     uiState: SettingsScreenViewModel.UiState,
     actions: SteamCloudSettingsActions,
+    groupTitle: String? = null,
+    trailingHeader: (@Composable () -> Unit)? = null,
 ) {
     var showRiskWarning by rememberSaveable { mutableStateOf(false) }
     var showRichPresenceEditor by rememberSaveable { mutableStateOf(false) }
 
-    SettingsDependencyContent(uiState, SettingsLoadDomain.STEAM_ACCOUNT) {
-        SettingsSwitchItem(
-            SettingsSwitchSpec(
-                checked = uiState.steamGamePresenceEnabled,
-                enabled = !uiState.busy && uiState.steamCloudRefreshTokenConfigured,
-                title = stringResource(R.string.settings_steam_services_presence_enabled_title),
-                description = stringResource(R.string.settings_steam_services_presence_desc),
-                onCheckedChange = { enabled ->
-                    if (enabled) showRiskWarning = true
-                    else actions.onSteamGamePresenceChanged(false)
-                },
+    SettingsGroup(
+        title = groupTitle,
+        dividerStartIndent = 50.dp,
+        trailingAction = trailingHeader,
+    ) {
+        item {
+            SettingsDependencyContent(uiState, SettingsLoadDomain.STEAM_ACCOUNT) {
+                SettingsSwitchItem(
+                    SettingsSwitchSpec(
+                        checked = uiState.steamGamePresenceEnabled,
+                        enabled = !uiState.busy && uiState.steamCloudRefreshTokenConfigured,
+                        title = stringResource(R.string.settings_steam_services_presence_enabled_title),
+                        description = stringResource(R.string.settings_steam_services_presence_desc),
+                        leadingIcon = SettingsLauncherIcons.Radio,
+                        onCheckedChange = { enabled ->
+                            if (enabled) showRiskWarning = true
+                            else actions.onSteamGamePresenceChanged(false)
+                        },
+                    )
+                )
+            }
+        }
+        item {
+            SettingsActionListItem(
+                title = stringResource(R.string.settings_steam_services_rich_presence_display_title),
+                supportingText = richPresenceDisplaySummary(uiState.richPresenceDisplayPreferences),
+                leadingIcon = SettingsLauncherIcons.Sliders,
+                enabled = !uiState.busy && uiState.steamGamePresenceEnabled,
+                onClick = { showRichPresenceEditor = true },
             )
-        )
+        }
     }
-
-    Spacer(modifier = Modifier.size(8.dp))
-    SettingsActionListItem(
-        title = stringResource(R.string.settings_steam_services_rich_presence_display_title),
-        supportingText = richPresenceDisplaySummary(uiState.richPresenceDisplayPreferences),
-        enabled = !uiState.busy && uiState.steamGamePresenceEnabled,
-        onClick = { showRichPresenceEditor = true },
-    )
 
     if (showRichPresenceEditor) {
         RichPresenceDisplayEditorDialog(
@@ -587,33 +656,46 @@ private fun richPresencePrefixLabel(prefix: RichPresencePrefix): String = when (
 internal fun SteamAchievementSection(
     uiState: SettingsScreenViewModel.UiState,
     actions: SteamCloudSettingsActions,
+    groupTitle: String? = null,
+    trailingHeader: (@Composable () -> Unit)? = null,
 ) {
     var showRiskWarning by rememberSaveable { mutableStateOf(false) }
 
-    SettingsDependencyContent(uiState, SettingsLoadDomain.STEAM_ACCOUNT) {
-        SettingsSwitchItem(
-            SettingsSwitchSpec(
-                checked = uiState.steamAchievementSyncEnabled,
-                enabled = !uiState.busy && uiState.steamCloudRefreshTokenConfigured,
-                title = stringResource(R.string.settings_steam_services_achievement_enabled_title),
-                description = stringResource(R.string.settings_steam_services_achievement_desc),
-                onCheckedChange = { enabled ->
-                    if (enabled) showRiskWarning = true
-                    else actions.onSteamAchievementSyncChanged(false)
-                },
+    SettingsGroup(
+        title = groupTitle,
+        dividerStartIndent = 50.dp,
+        trailingAction = trailingHeader,
+    ) {
+        item {
+            SettingsDependencyContent(uiState, SettingsLoadDomain.STEAM_ACCOUNT) {
+                SettingsSwitchItem(
+                    SettingsSwitchSpec(
+                        checked = uiState.steamAchievementSyncEnabled,
+                        enabled = !uiState.busy && uiState.steamCloudRefreshTokenConfigured,
+                        title = stringResource(R.string.settings_steam_services_achievement_enabled_title),
+                        description = stringResource(R.string.settings_steam_services_achievement_desc),
+                        leadingIcon = SettingsLauncherIcons.Trophy,
+                        onCheckedChange = { enabled ->
+                            if (enabled) showRiskWarning = true
+                            else actions.onSteamAchievementSyncChanged(false)
+                        },
+                    )
+                )
+            }
+        }
+        item {
+            SettingsSwitchItem(
+                SettingsSwitchSpec(
+                    checked = uiState.achievementUnlockNotificationEnabled,
+                    enabled = !uiState.busy,
+                    title = stringResource(R.string.settings_steam_services_achievement_notification_enabled_title),
+                    description = stringResource(R.string.settings_steam_services_achievement_notification_desc),
+                    leadingIcon = SettingsLauncherIcons.AutoCheckUpdates,
+                    onCheckedChange = actions.onAchievementUnlockNotificationChanged,
+                )
             )
-        )
+        }
     }
-
-    SettingsSwitchItem(
-        SettingsSwitchSpec(
-            checked = uiState.achievementUnlockNotificationEnabled,
-            enabled = !uiState.busy,
-            title = stringResource(R.string.settings_steam_services_achievement_notification_enabled_title),
-            description = stringResource(R.string.settings_steam_services_achievement_notification_desc),
-            onCheckedChange = actions.onAchievementUnlockNotificationChanged,
-        )
-    )
 
     if (showRiskWarning && uiState.loadState(SettingsLoadDomain.STEAM_ACCOUNT) == SettingsLoadState.READY) {
         AlertDialog(
@@ -649,116 +731,133 @@ internal fun SettingsMarketSection(
     uiState: SettingsScreenViewModel.UiState,
     actions: MarketSettingsActions,
     settingTitleResId: Int? = null,
+    groupTitle: String? = null,
 ) {
     if (settingTitleResId == null) {
-        Text(
-            text = stringResource(R.string.settings_market_intro),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.size(8.dp))
+        SettingsGroup(
+            title = groupTitle,
+            dividerStartIndent = 50.dp,
+        ) {
+            item {
+                NumberStepperSettingRow(
+                    title = stringResource(R.string.settings_market_concurrent_downloads_title),
+                    value = uiState.workshopMaxConcurrentDownloads,
+                    minValue = LauncherPreferences.MIN_WORKSHOP_MAX_CONCURRENT_DOWNLOADS,
+                    maxValue = LauncherPreferences.MAX_WORKSHOP_MAX_CONCURRENT_DOWNLOADS,
+                    description = stringResource(R.string.settings_market_concurrent_downloads_desc),
+                    leadingIcon = SettingsLauncherIcons.Download,
+                    enabled = !uiState.busy,
+                    onValueChange = actions.onWorkshopMaxConcurrentDownloadsChanged,
+                )
+            }
+            item {
+                NumberStepperSettingRow(
+                    title = stringResource(R.string.settings_market_download_threads_title),
+                    value = uiState.workshopDownloadThreads,
+                    minValue = LauncherPreferences.MIN_WORKSHOP_DOWNLOAD_THREADS,
+                    maxValue = LauncherPreferences.MAX_WORKSHOP_DOWNLOAD_THREADS,
+                    description = stringResource(R.string.settings_market_download_threads_desc),
+                    leadingIcon = SettingsLauncherIcons.Zap,
+                    enabled = !uiState.busy,
+                    onValueChange = actions.onWorkshopDownloadThreadsChanged,
+                )
+            }
+            item { SettingsWorkshopLanguageSetting(uiState, actions) }
+            item {
+                SettingsDropdownField(
+                    label = stringResource(R.string.settings_market_workshop_default_sort_title),
+                    valueText = workshopBrowseSortDisplayName(uiState.workshopDefaultSort),
+                    enabled = !uiState.busy,
+                    options = WorkshopBrowseSort.entries,
+                    optionLabel = { workshopBrowseSortDisplayName(it) },
+                    leadingIcon = SettingsLauncherIcons.Sort,
+                    onOptionSelected = actions.onWorkshopDefaultSortChanged,
+                )
+            }
+            item {
+                SettingsSwitchItem(
+                    SettingsSwitchSpec(
+                        checked = uiState.workshopAutoImportEnabled,
+                        enabled = !uiState.busy,
+                        title = stringResource(R.string.settings_market_workshop_auto_import_enabled_title),
+                        leadingIcon = SettingsLauncherIcons.Package,
+                        onCheckedChange = actions.onWorkshopAutoImportChanged,
+                    )
+                )
+            }
+            item {
+                SettingsDependencyContent(uiState, SettingsLoadDomain.TRANSLATION) {
+                    SettingsActionListItem(
+                        title = stringResource(R.string.settings_baidu_translation_credentials_title),
+                        supportingText = stringResource(
+                            if (uiState.baiduTranslationCredentialsConfigured) {
+                                R.string.settings_baidu_translation_credentials_configured
+                            } else {
+                                R.string.settings_baidu_translation_credentials_not_configured
+                            }
+                        ),
+                        leadingIcon = SettingsLauncherIcons.Languages,
+                        enabled = !uiState.busy,
+                        onClick = actions.onOpenBaiduTranslationCredentials,
+                    )
+                }
+            }
+        }
+        return
     }
-    if (settingTitleResId == null || settingTitleResId == R.string.settings_market_concurrent_downloads_title) {
-        NumberStepperSettingRow(
+
+    when (settingTitleResId) {
+        R.string.settings_market_concurrent_downloads_title -> NumberStepperSettingRow(
             title = stringResource(R.string.settings_market_concurrent_downloads_title),
             value = uiState.workshopMaxConcurrentDownloads,
             minValue = LauncherPreferences.MIN_WORKSHOP_MAX_CONCURRENT_DOWNLOADS,
             maxValue = LauncherPreferences.MAX_WORKSHOP_MAX_CONCURRENT_DOWNLOADS,
             description = stringResource(R.string.settings_market_concurrent_downloads_desc),
+            leadingIcon = SettingsLauncherIcons.Download,
             enabled = !uiState.busy,
             onValueChange = actions.onWorkshopMaxConcurrentDownloadsChanged,
         )
-        Spacer(modifier = Modifier.size(8.dp))
-    }
-    if (settingTitleResId == null || settingTitleResId == R.string.settings_market_download_threads_title) {
-        NumberStepperSettingRow(
+        R.string.settings_market_download_threads_title -> NumberStepperSettingRow(
             title = stringResource(R.string.settings_market_download_threads_title),
             value = uiState.workshopDownloadThreads,
             minValue = LauncherPreferences.MIN_WORKSHOP_DOWNLOAD_THREADS,
             maxValue = LauncherPreferences.MAX_WORKSHOP_DOWNLOAD_THREADS,
             description = stringResource(R.string.settings_market_download_threads_desc),
+            leadingIcon = SettingsLauncherIcons.Zap,
             enabled = !uiState.busy,
             onValueChange = actions.onWorkshopDownloadThreadsChanged,
         )
-        Spacer(modifier = Modifier.size(8.dp))
-    }
-    if (settingTitleResId == null || settingTitleResId == R.string.settings_market_workshop_language_title) {
-        SettingsWorkshopLanguageSetting(uiState, actions)
-        Spacer(modifier = Modifier.size(8.dp))
-    }
-    if (settingTitleResId == null || settingTitleResId == R.string.settings_market_workshop_default_sort_title) {
-        SettingsDropdownField(
+        R.string.settings_market_workshop_language_title ->
+            SettingsWorkshopLanguageSetting(uiState, actions)
+        R.string.settings_market_workshop_default_sort_title -> SettingsDropdownField(
             label = stringResource(R.string.settings_market_workshop_default_sort_title),
             valueText = workshopBrowseSortDisplayName(uiState.workshopDefaultSort),
             enabled = !uiState.busy,
-            supportingText = stringResource(R.string.settings_market_workshop_default_sort_desc),
             options = WorkshopBrowseSort.entries,
             optionLabel = { workshopBrowseSortDisplayName(it) },
+            leadingIcon = SettingsLauncherIcons.Sort,
             onOptionSelected = actions.onWorkshopDefaultSortChanged,
         )
-        Spacer(modifier = Modifier.size(8.dp))
-    }
-    if (settingTitleResId == R.string.settings_market_workshop_acceleration_enabled_title) SettingsSwitchItem(
-        SettingsSwitchSpec(
-            checked = uiState.workshopWattAccelerationEnabled,
-            enabled = !uiState.busy,
-            title = stringResource(R.string.settings_market_workshop_acceleration_enabled_title),
-            description = stringResource(R.string.settings_market_workshop_acceleration_desc),
-            onCheckedChange = actions.onWorkshopWattAccelerationChanged,
+        R.string.settings_market_workshop_acceleration_enabled_title -> SettingsSwitchItem(
+            SettingsSwitchSpec(
+                checked = uiState.workshopWattAccelerationEnabled,
+                enabled = !uiState.busy,
+                title = stringResource(R.string.settings_market_workshop_acceleration_enabled_title),
+                description = stringResource(R.string.settings_market_workshop_acceleration_desc),
+                leadingIcon = SettingsLauncherIcons.Zap,
+                onCheckedChange = actions.onWorkshopWattAccelerationChanged,
+            )
         )
-    )
-    if (settingTitleResId == null || settingTitleResId == R.string.settings_market_workshop_auto_import_enabled_title) {
-        SettingsSwitchItem(
+        R.string.settings_market_workshop_auto_import_enabled_title -> SettingsSwitchItem(
             SettingsSwitchSpec(
                 checked = uiState.workshopAutoImportEnabled,
                 enabled = !uiState.busy,
                 title = stringResource(R.string.settings_market_workshop_auto_import_enabled_title),
-                description = stringResource(R.string.settings_market_workshop_auto_import_desc),
+                leadingIcon = SettingsLauncherIcons.Package,
                 onCheckedChange = actions.onWorkshopAutoImportChanged,
             )
         )
-        Spacer(modifier = Modifier.size(8.dp))
     }
-    if (settingTitleResId == null) {
-        SettingsActionListItem(
-            title = stringResource(R.string.settings_market_workshop_auto_import_defaults_title),
-            supportingText = if (uiState.workshopAutoImportAtlasDownscaleEnabled) {
-                stringResource(
-                    R.string.settings_market_workshop_auto_import_defaults_summary_enabled,
-                    uiState.workshopAutoImportAtlasDownscaleMaxEdgePx,
-                )
-            } else {
-                stringResource(R.string.settings_market_workshop_auto_import_defaults_summary_disabled)
-            },
-            enabled = !uiState.busy,
-            onClick = actions.onOpenWorkshopAutoImportDefaults,
-        )
-        Spacer(modifier = Modifier.size(8.dp))
-        SettingsDependencyContent(uiState, SettingsLoadDomain.TRANSLATION) {
-            SettingsActionListItem(
-                title = stringResource(R.string.settings_baidu_translation_credentials_title),
-                supportingText = stringResource(
-                    if (uiState.baiduTranslationCredentialsConfigured) {
-                        R.string.settings_baidu_translation_credentials_configured
-                    } else {
-                        R.string.settings_baidu_translation_credentials_not_configured
-                    }
-                ),
-                enabled = !uiState.busy,
-                onClick = actions.onOpenBaiduTranslationCredentials,
-            )
-        }
-        Spacer(modifier = Modifier.size(8.dp))
-    }
-    if (settingTitleResId == null || settingTitleResId == R.string.settings_market_clear_preview_cache_title) {
-        SettingsActionListItem(
-            title = stringResource(R.string.settings_market_clear_preview_cache_title),
-            supportingText = stringResource(R.string.settings_market_clear_preview_cache_desc),
-            enabled = !uiState.busy,
-            onClick = actions.onClearWorkshopPreviewCache,
-        )
-    }
-
 }
 
 
@@ -772,9 +871,9 @@ internal fun SettingsWorkshopLanguageSetting(
         label = stringResource(R.string.settings_market_workshop_language_title),
         valueText = uiState.workshopSteamLanguage.displayName,
         enabled = !uiState.busy,
-        supportingText = stringResource(R.string.settings_market_workshop_language_desc),
         options = SteamLanguagePreference.entries,
         optionLabel = { it.displayName },
+        leadingIcon = SettingsLauncherIcons.Languages,
         onOptionSelected = actions.onWorkshopSteamLanguageChanged,
     )
 }
@@ -797,15 +896,44 @@ internal fun NumberStepperSettingRow(
     description: String,
     enabled: Boolean,
     onValueChange: (Int) -> Unit,
+    leadingIcon: ImageVector? = null,
 ) {
     val view = LocalView.current
+    val inGroup = LocalSettingsRowContainer.current == SettingsRowContainer.IN_GROUP
+    val contentAlpha = if (settingsControlEnabled(enabled)) 1f else 0.38f
+    val rowModifier = if (inGroup) {
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    } else {
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(vertical = 6.dp)
+    }
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = rowModifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = title)
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.size(4.dp))
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+            )
             Text(
                 text = description,
                 style = MaterialTheme.typography.bodySmall,
@@ -1015,11 +1143,13 @@ internal fun SteamCloudPlanRowCard(
     title: String,
     subtitle: String,
 ) {
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, settingsGroupBorderColor()),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -1033,7 +1163,8 @@ internal fun SteamCloudPlanRowCard(
             }
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
@@ -1046,11 +1177,13 @@ internal fun SteamCloudManifestEntryCard(entry: SteamCloudManifestEntry) {
     val timestampText = remember(entry.timestamp) {
         SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(entry.timestamp))
     }
-    Card(
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, settingsGroupBorderColor()),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier.padding(12.dp),
@@ -1073,7 +1206,8 @@ internal fun SteamCloudManifestEntryCard(entry: SteamCloudManifestEntry) {
                     timestampText,
                     entry.persistState
                 ),
-                style = MaterialTheme.typography.bodySmall
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }

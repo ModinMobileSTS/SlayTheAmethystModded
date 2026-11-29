@@ -26,7 +26,6 @@
     <string name="settings_basic_tutorial_action">View launcher beginner tutorial</string>
     <string name="settings_basic_tutorial_desc">Open the Bilibili tutorial video for first-time setup and usage guidance.</string>
     <string name="settings_market_section_title">Market</string>
-    <string name="settings_market_intro">Controls Steam Workshop mod downloads in the market.</string>
     <string name="settings_market_concurrent_downloads_title">Concurrent mod downloads</string>
     <string name="settings_market_concurrent_downloads_desc">How many Workshop mods may download at the same time.</string>
     <string name="settings_market_download_threads_title">Download threads per mod</string>
@@ -35,12 +34,9 @@
     <string name="settings_market_workshop_acceleration_disabled_title">Workshop acceleration: Disabled</string>
     <string name="settings_market_workshop_acceleration_desc">Uses preferred routes for Steam Workshop, Store/CDN, and preview image requests.</string>
     <string name="settings_market_workshop_language_title">Workshop language</string>
-    <string name="settings_market_workshop_language_desc">Steam Workshop browse/search language</string>
     <string name="settings_market_workshop_default_sort_title">Default sort</string>
-    <string name="settings_market_workshop_default_sort_desc">Default ordering for the Workshop list in the market</string>
     <string name="settings_market_workshop_auto_import_enabled_title">Workshop auto import</string>
     <string name="settings_market_workshop_auto_import_disabled_title">Workshop auto import: Disabled</string>
-    <string name="settings_market_workshop_auto_import_desc">Automatically imports downloaded Workshop jar mods. If disabled, downloaded jars stay in the Workshop card until you import them manually.</string>
     <string name="settings_market_workshop_auto_import_defaults_title">Auto import defaults</string>
     <string name="settings_market_workshop_auto_import_defaults_summary_enabled">Atlas offline downscale: enabled, max edge %1$dpx</string>
     <string name="settings_market_workshop_auto_import_defaults_summary_disabled">Atlas offline downscale: disabled</string>
@@ -1167,6 +1163,12 @@ Patch rule: keep Ori full-resolution glow/bloom rendering, but replace the blur 
     <string name="settings_player_name_hint">Player name</string>
     <string name="settings_player_name_dialog_message">Leave it blank to restore the default name: player.</string>
     <string name="settings_appearance_section_title">Appearance</string>
+    <string name="settings_interface_effects_section_title">Interface effects</string>
+    <string name="settings_boot_overlay_section_title">Boot screen</string>
+    <string name="settings_help_section_title">Help</string>
+    <string name="settings_home_group_general">General</string>
+    <string name="settings_home_group_services">Services &amp; extensions</string>
+    <string name="settings_home_group_system">System &amp; about</string>
     <string name="settings_theme_mode_title">Theme</string>
     <string name="settings_theme_mode_desc">Choose whether the launcher follows the system appearance or always uses light or dark mode.</string>
     <string name="settings_theme_mode_follow_system">Follow system</string>
@@ -1255,6 +1257,7 @@ Patch rule: keep Ori full-resolution glow/bloom rendering, but replace the blur 
     <string name="update_auto_check_disabled">Auto-check updates: Disabled</string>
     <string name="update_auto_check_desc">When enabled, the launcher checks for the latest release on startup. If no update is found, it stays silent.</string>
     <string name="update_mirror_title">Mirror source</string>
+    <string name="update_mirror_short_desc">GitHub access route</string>
     <string name="update_mirror_desc">Update checks, feedback issue browsing, mod suggestions, and other GitHub-backed downloads all use this selected source or direct-access strategy.</string>
     <string name="update_manual_check_title">Check for updates now</string>
     <string name="update_manual_check_running">Checking for updates...</string>
@@ -1637,7 +1640,7 @@ Patch rule: keep Ori full-resolution glow/bloom rendering, but replace the blur 
     <string name="settings_first_run_action_back">Back</string>
     <string name="settings_first_run_action_next">Next</string>
     <string name="settings_first_run_action_finish">Finish</string>
-    <string name="settings_launcher_other_section_title">Other</string>
+    <string name="settings_developer_launcher_tools_title">Launcher tools</string>
     <string name="settings_first_run_reopen_action">Open setup guide again</string>
     <string name="settings_first_run_reopen_desc">Re-enter the first-run setup flow and review the recommended basic launcher settings.</string>
     <string name="settings_mod_alias_apply_file_names_action">Rename mods to file names</string>

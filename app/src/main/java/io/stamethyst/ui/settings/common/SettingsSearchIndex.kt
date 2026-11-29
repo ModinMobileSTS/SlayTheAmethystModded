@@ -87,17 +87,6 @@ internal val SettingsSearchEntries: List<SettingsSearchEntry> = listOf(
         categoryTitleResId = R.string.settings_category_launcher_title,
         route = Route.SettingsLauncher,
     ),
-    entry(
-        titleResId = R.string.settings_first_run_reopen_action,
-        categoryTitleResId = R.string.settings_category_launcher_title,
-        route = Route.SettingsLauncher,
-    ),
-    entry(
-        titleResId = R.string.settings_mod_alias_apply_file_names_action,
-        subtitleResId = R.string.settings_mod_alias_apply_file_names_desc,
-        categoryTitleResId = R.string.settings_category_launcher_title,
-        route = Route.SettingsLauncher,
-    ),
 
     // Game
     entry(
@@ -296,31 +285,17 @@ internal val SettingsSearchEntries: List<SettingsSearchEntry> = listOf(
     ),
     entry(
         titleResId = R.string.settings_market_workshop_language_title,
-        subtitleResId = R.string.settings_market_workshop_language_desc,
         categoryTitleResId = R.string.settings_category_market_cloud_title,
         route = Route.SettingsMarketCloud,
     ),
     entry(
         titleResId = R.string.settings_market_workshop_auto_import_enabled_title,
-        subtitleResId = R.string.settings_market_workshop_auto_import_desc,
         categoryTitleResId = R.string.settings_category_market_cloud_title,
         route = Route.SettingsMarketCloud,
-    ),
-    entry(
-        titleResId = R.string.settings_market_workshop_auto_import_defaults_title,
-        subtitleResId = R.string.settings_workshop_auto_import_defaults_subtitle,
-        categoryTitleResId = R.string.settings_category_market_cloud_title,
-        route = Route.SettingsWorkshopAutoImportDefaults,
     ),
     entry(
         titleResId = R.string.settings_baidu_translation_credentials_title,
         subtitleResId = R.string.settings_baidu_translation_credentials_desc,
-        categoryTitleResId = R.string.settings_category_market_cloud_title,
-        route = Route.SettingsMarketCloud,
-    ),
-    entry(
-        titleResId = R.string.settings_market_clear_preview_cache_title,
-        subtitleResId = R.string.settings_market_clear_preview_cache_desc,
         categoryTitleResId = R.string.settings_category_market_cloud_title,
         route = Route.SettingsMarketCloud,
     ),
@@ -392,6 +367,29 @@ internal val SettingsSearchEntries: List<SettingsSearchEntry> = listOf(
     ),
 
     // Developer
+    entry(
+        titleResId = R.string.settings_first_run_reopen_action,
+        categoryTitleResId = R.string.settings_developer_title,
+        route = Route.DeveloperSettings,
+    ),
+    entry(
+        titleResId = R.string.settings_mod_alias_apply_file_names_action,
+        subtitleResId = R.string.settings_mod_alias_apply_file_names_desc,
+        categoryTitleResId = R.string.settings_developer_title,
+        route = Route.DeveloperSettings,
+    ),
+    entry(
+        titleResId = R.string.settings_market_workshop_auto_import_defaults_title,
+        subtitleResId = R.string.settings_workshop_auto_import_defaults_subtitle,
+        categoryTitleResId = R.string.settings_developer_title,
+        route = Route.SettingsWorkshopAutoImportDefaults,
+    ),
+    entry(
+        titleResId = R.string.settings_market_clear_preview_cache_title,
+        subtitleResId = R.string.settings_market_clear_preview_cache_desc,
+        categoryTitleResId = R.string.settings_developer_title,
+        route = Route.DeveloperSettings,
+    ),
     entry(
         titleResId = R.string.settings_together_in_spire_title,
         categoryTitleResId = R.string.settings_developer_title,

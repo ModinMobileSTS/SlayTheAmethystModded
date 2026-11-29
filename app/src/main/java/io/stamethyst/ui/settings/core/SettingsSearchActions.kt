@@ -109,8 +109,6 @@ internal fun settingsSearchActions(
         onWorkshopSteamLanguageChanged = { viewModel.onWorkshopSteamLanguageChanged(activity, it) },
         onWorkshopDefaultSortChanged = { viewModel.onWorkshopDefaultSortChanged(activity, it) },
         onWorkshopAutoImportChanged = { viewModel.onWorkshopAutoImportChanged(activity, it) },
-        onOpenWorkshopAutoImportDefaults = { onOpenSettingsRoute(Route.SettingsWorkshopAutoImportDefaults) },
-        onClearWorkshopPreviewCache = { viewModel.onClearWorkshopPreviewCache(activity) },
         onOpenBaiduTranslationCredentials = { onOpenSettingsRoute(Route.BaiduTranslationCredentials()) },
     ),
     acceleration = AccelerationSettingsActions(
@@ -176,6 +174,7 @@ internal fun settingsSearchActions(
     onOpenBasicTutorial = { openBasicTutorial(activity) },
     onPlayerNameChanged = { viewModel.onPlayerNameChanged(activity, it) },
     onApplyModFileNameAliases = { viewModel.onApplyModFileNameAliases(activity) },
+    onClearWorkshopPreviewCache = { viewModel.onClearWorkshopPreviewCache(activity) },
     onResetLauncherSettingsToDefaults = { viewModel.onResetLauncherSettingsToDefaults(activity) },
     onImportMods = viewModel::onImportMods,
     onExportMods = viewModel::onExportMods,

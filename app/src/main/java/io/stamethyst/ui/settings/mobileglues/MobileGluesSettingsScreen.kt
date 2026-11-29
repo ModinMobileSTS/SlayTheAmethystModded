@@ -193,6 +193,7 @@ fun LauncherMobileGluesSettingsScreen(
                             enabled = !uiState.busy,
                             title = stringResource(R.string.mobileglues_custom_settings_enabled),
                             description = stringResource(R.string.mobileglues_custom_settings_desc),
+                            leadingIcon = SettingsLauncherIcons.Sliders,
                             onCheckedChange = { showCustomSettings = it }
                         )
                     )
@@ -210,136 +211,175 @@ fun LauncherMobileGluesSettingsScreen(
                 }
 
                 if (showCustomSettings) {
-                    SettingsSectionCard(title = stringResource(R.string.mobileglues_section_driver_title)) {
-                        SettingsDropdownField(
-                            label = stringResource(R.string.mobileglues_field_angle_policy_label),
-                            valueText = uiState.mobileGluesAnglePolicy.displayName(activity),
-                            enabled = !uiState.busy,
-                            supportingText = stringResource(
-                                R.string.mobileglues_field_angle_policy_supporting
-                            ),
-                            options = MobileGluesAnglePolicy.entries,
-                            optionLabel = { it.displayName(activity) },
-                            optionDescription = { it.description(activity) },
-                            onOptionSelected = { viewModel.onMobileGluesAnglePolicyChanged(activity, it) }
-                        )
-                        SettingsDropdownField(
-                            label = stringResource(R.string.mobileglues_field_multidraw_label),
-                            valueText = uiState.mobileGluesMultidrawMode.displayName(activity),
-                            enabled = !uiState.busy,
-                            supportingText = stringResource(
-                                R.string.mobileglues_field_multidraw_supporting
-                            ),
-                            options = MobileGluesMultidrawMode.entries,
-                            optionLabel = { it.displayName(activity) },
-                            optionDescription = { it.description(activity) },
-                            onOptionSelected = { viewModel.onMobileGluesMultidrawModeChanged(activity, it) }
-                        )
-                        SettingsDropdownField(
-                            label = stringResource(R.string.mobileglues_field_no_error_label),
-                            valueText = uiState.mobileGluesNoErrorPolicy.displayName(activity),
-                            enabled = !uiState.busy,
-                            supportingText = stringResource(
-                                R.string.mobileglues_field_no_error_supporting
-                            ),
-                            options = MobileGluesNoErrorPolicy.entries,
-                            optionLabel = { it.displayName(activity) },
-                            optionDescription = { it.description(activity) },
-                            onOptionSelected = { viewModel.onMobileGluesNoErrorPolicyChanged(activity, it) }
-                        )
-                        SettingsDropdownField(
-                            label = stringResource(R.string.mobileglues_field_custom_gl_label),
-                            valueText = uiState.mobileGluesCustomGlVersion.displayName(activity),
-                            enabled = !uiState.busy,
-                            supportingText = stringResource(
-                                R.string.mobileglues_field_custom_gl_supporting
-                            ),
-                            options = MobileGluesCustomGlVersion.entries,
-                            optionLabel = { it.displayName(activity) },
-                            optionDescription = { it.description(activity) },
-                            onOptionSelected = { viewModel.onMobileGluesCustomGlVersionChanged(activity, it) }
-                        )
-                    }
-
-                    SettingsSectionCard(title = stringResource(R.string.mobileglues_section_extension_title)) {
-                        SettingsSwitchItem(
-                            SettingsSwitchSpec(
-                                checked = uiState.mobileGluesExtComputeShaderEnabled,
+                    SettingsGroup(
+                        title = stringResource(R.string.mobileglues_section_driver_title),
+                        dividerStartIndent = 50.dp,
+                    ) {
+                        item {
+                            SettingsDropdownField(
+                                label = stringResource(R.string.mobileglues_field_angle_policy_label),
+                                valueText = uiState.mobileGluesAnglePolicy.displayName(activity),
                                 enabled = !uiState.busy,
-                                title = stringResource(R.string.mobileglues_compute_shader_enabled),
-                                description = stringResource(R.string.mobileglues_compute_shader_desc),
-                                onCheckedChange = {
-                                    viewModel.onMobileGluesExtComputeShaderChanged(activity, it)
-                                }
-                            )
-                        )
-                        SettingsSwitchItem(
-                            SettingsSwitchSpec(
-                                checked = uiState.mobileGluesExtTimerQueryEnabled,
-                                enabled = !uiState.busy,
-                                title = stringResource(R.string.mobileglues_timer_query_enabled),
-                                description = stringResource(R.string.mobileglues_timer_query_desc),
-                                onCheckedChange = {
-                                    viewModel.onMobileGluesExtTimerQueryChanged(activity, it)
-                                }
-                            )
-                        )
-                        SettingsSwitchItem(
-                            SettingsSwitchSpec(
-                                checked = uiState.mobileGluesExtDirectStateAccessEnabled,
-                                enabled = !uiState.busy,
-                                title = stringResource(
-                                    R.string.mobileglues_direct_state_access_enabled
+                                supportingText = stringResource(
+                                    R.string.mobileglues_field_angle_policy_supporting
                                 ),
-                                description = stringResource(R.string.mobileglues_direct_state_access_desc),
-                                onCheckedChange = {
-                                    viewModel.onMobileGluesExtDirectStateAccessChanged(activity, it)
-                                }
+                                options = MobileGluesAnglePolicy.entries,
+                                optionLabel = { it.displayName(activity) },
+                                optionDescription = { it.description(activity) },
+                                leadingIcon = SettingsLauncherIcons.Sliders,
+                                onOptionSelected = { viewModel.onMobileGluesAnglePolicyChanged(activity, it) }
                             )
-                        )
-                        SettingsDropdownField(
-                            label = stringResource(R.string.mobileglues_field_angle_depth_clear_label),
-                            valueText = uiState.mobileGluesAngleDepthClearFixMode.displayName(activity),
-                            enabled = !uiState.busy,
-                            supportingText = stringResource(
-                                R.string.mobileglues_field_angle_depth_clear_supporting
-                            ),
-                            options = MobileGluesAngleDepthClearFixMode.entries,
-                            optionLabel = { it.displayName(activity) },
-                            optionDescription = { it.description(activity) },
-                            onOptionSelected = {
-                                viewModel.onMobileGluesAngleDepthClearFixModeChanged(activity, it)
-                            }
-                        )
+                        }
+                        item {
+                            SettingsDropdownField(
+                                label = stringResource(R.string.mobileglues_field_multidraw_label),
+                                valueText = uiState.mobileGluesMultidrawMode.displayName(activity),
+                                enabled = !uiState.busy,
+                                supportingText = stringResource(
+                                    R.string.mobileglues_field_multidraw_supporting
+                                ),
+                                options = MobileGluesMultidrawMode.entries,
+                                optionLabel = { it.displayName(activity) },
+                                optionDescription = { it.description(activity) },
+                                leadingIcon = SettingsLauncherIcons.Blur,
+                                onOptionSelected = { viewModel.onMobileGluesMultidrawModeChanged(activity, it) }
+                            )
+                        }
+                        item {
+                            SettingsDropdownField(
+                                label = stringResource(R.string.mobileglues_field_no_error_label),
+                                valueText = uiState.mobileGluesNoErrorPolicy.displayName(activity),
+                                enabled = !uiState.busy,
+                                supportingText = stringResource(
+                                    R.string.mobileglues_field_no_error_supporting
+                                ),
+                                options = MobileGluesNoErrorPolicy.entries,
+                                optionLabel = { it.displayName(activity) },
+                                optionDescription = { it.description(activity) },
+                                leadingIcon = SettingsLauncherIcons.Shield,
+                                onOptionSelected = { viewModel.onMobileGluesNoErrorPolicyChanged(activity, it) }
+                            )
+                        }
+                        item {
+                            SettingsDropdownField(
+                                label = stringResource(R.string.mobileglues_field_custom_gl_label),
+                                valueText = uiState.mobileGluesCustomGlVersion.displayName(activity),
+                                enabled = !uiState.busy,
+                                supportingText = stringResource(
+                                    R.string.mobileglues_field_custom_gl_supporting
+                                ),
+                                options = MobileGluesCustomGlVersion.entries,
+                                optionLabel = { it.displayName(activity) },
+                                optionDescription = { it.description(activity) },
+                                leadingIcon = SettingsLauncherIcons.Memory,
+                                onOptionSelected = { viewModel.onMobileGluesCustomGlVersionChanged(activity, it) }
+                            )
+                        }
                     }
 
-                    SettingsSectionCard(title = stringResource(R.string.mobileglues_section_cache_image_title)) {
-                        SettingsDropdownField(
-                            label = stringResource(R.string.mobileglues_field_glsl_cache_label),
-                            valueText = uiState.mobileGluesGlslCacheSizePreset.displayName(activity),
-                            enabled = !uiState.busy,
-                            supportingText = stringResource(
-                                R.string.mobileglues_field_glsl_cache_supporting
-                            ),
-                            options = MobileGluesGlslCacheSizePreset.entries,
-                            optionLabel = { it.displayName(activity) },
-                            optionDescription = { it.description(activity) },
-                            onOptionSelected = {
-                                viewModel.onMobileGluesGlslCacheSizePresetChanged(activity, it)
-                            }
-                        )
-                        SettingsDropdownField(
-                            label = stringResource(R.string.mobileglues_field_fsr1_label),
-                            valueText = uiState.mobileGluesFsr1QualityPreset.displayName(activity),
-                            enabled = !uiState.busy,
-                            supportingText = stringResource(R.string.mobileglues_field_fsr1_supporting),
-                            options = MobileGluesFsr1QualityPreset.entries,
-                            optionLabel = { it.displayName(activity) },
-                            optionDescription = { it.description(activity) },
-                            onOptionSelected = {
-                                viewModel.onMobileGluesFsr1QualityPresetChanged(activity, it)
-                            }
-                        )
+                    SettingsGroup(
+                        title = stringResource(R.string.mobileglues_section_extension_title),
+                        dividerStartIndent = 50.dp,
+                    ) {
+                        item {
+                            SettingsSwitchItem(
+                                SettingsSwitchSpec(
+                                    checked = uiState.mobileGluesExtComputeShaderEnabled,
+                                    enabled = !uiState.busy,
+                                    title = stringResource(R.string.mobileglues_compute_shader_enabled),
+                                    description = stringResource(R.string.mobileglues_compute_shader_desc),
+                                    leadingIcon = SettingsLauncherIcons.Memory,
+                                    onCheckedChange = {
+                                        viewModel.onMobileGluesExtComputeShaderChanged(activity, it)
+                                    }
+                                )
+                            )
+                        }
+                        item {
+                            SettingsSwitchItem(
+                                SettingsSwitchSpec(
+                                    checked = uiState.mobileGluesExtTimerQueryEnabled,
+                                    enabled = !uiState.busy,
+                                    title = stringResource(R.string.mobileglues_timer_query_enabled),
+                                    description = stringResource(R.string.mobileglues_timer_query_desc),
+                                    leadingIcon = SettingsLauncherIcons.Clock,
+                                    onCheckedChange = {
+                                        viewModel.onMobileGluesExtTimerQueryChanged(activity, it)
+                                    }
+                                )
+                            )
+                        }
+                        item {
+                            SettingsSwitchItem(
+                                SettingsSwitchSpec(
+                                    checked = uiState.mobileGluesExtDirectStateAccessEnabled,
+                                    enabled = !uiState.busy,
+                                    title = stringResource(
+                                        R.string.mobileglues_direct_state_access_enabled
+                                    ),
+                                    description = stringResource(R.string.mobileglues_direct_state_access_desc),
+                                    leadingIcon = SettingsLauncherIcons.Zap,
+                                    onCheckedChange = {
+                                        viewModel.onMobileGluesExtDirectStateAccessChanged(activity, it)
+                                    }
+                                )
+                            )
+                        }
+                        item {
+                            SettingsDropdownField(
+                                label = stringResource(R.string.mobileglues_field_angle_depth_clear_label),
+                                valueText = uiState.mobileGluesAngleDepthClearFixMode.displayName(activity),
+                                enabled = !uiState.busy,
+                                supportingText = stringResource(
+                                    R.string.mobileglues_field_angle_depth_clear_supporting
+                                ),
+                                options = MobileGluesAngleDepthClearFixMode.entries,
+                                optionLabel = { it.displayName(activity) },
+                                optionDescription = { it.description(activity) },
+                                leadingIcon = SettingsLauncherIcons.Wrench,
+                                onOptionSelected = {
+                                    viewModel.onMobileGluesAngleDepthClearFixModeChanged(activity, it)
+                                }
+                            )
+                        }
+                    }
+
+                    SettingsGroup(
+                        title = stringResource(R.string.mobileglues_section_cache_image_title),
+                        dividerStartIndent = 50.dp,
+                    ) {
+                        item {
+                            SettingsDropdownField(
+                                label = stringResource(R.string.mobileglues_field_glsl_cache_label),
+                                valueText = uiState.mobileGluesGlslCacheSizePreset.displayName(activity),
+                                enabled = !uiState.busy,
+                                supportingText = stringResource(
+                                    R.string.mobileglues_field_glsl_cache_supporting
+                                ),
+                                options = MobileGluesGlslCacheSizePreset.entries,
+                                optionLabel = { it.displayName(activity) },
+                                optionDescription = { it.description(activity) },
+                                leadingIcon = SettingsLauncherIcons.Archive,
+                                onOptionSelected = {
+                                    viewModel.onMobileGluesGlslCacheSizePresetChanged(activity, it)
+                                }
+                            )
+                        }
+                        item {
+                            SettingsDropdownField(
+                                label = stringResource(R.string.mobileglues_field_fsr1_label),
+                                valueText = uiState.mobileGluesFsr1QualityPreset.displayName(activity),
+                                enabled = !uiState.busy,
+                                supportingText = stringResource(R.string.mobileglues_field_fsr1_supporting),
+                                options = MobileGluesFsr1QualityPreset.entries,
+                                optionLabel = { it.displayName(activity) },
+                                optionDescription = { it.description(activity) },
+                                leadingIcon = SettingsLauncherIcons.Maximize,
+                                onOptionSelected = {
+                                    viewModel.onMobileGluesFsr1QualityPresetChanged(activity, it)
+                                }
+                            )
+                        }
                     }
                 }
 
