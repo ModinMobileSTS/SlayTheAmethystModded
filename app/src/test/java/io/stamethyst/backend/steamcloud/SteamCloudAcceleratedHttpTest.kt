@@ -373,6 +373,7 @@ class SteamCloudAcceleratedHttpTest {
     fun steamContentCdnHttpTransport_allowsDepotPathsButRejectsOtherPaths() {
         steamContentForwardServer.enqueue(MockResponse.Builder().code(200).body("manifest").build())
         steamContentForwardServer.enqueue(MockResponse.Builder().code(200).body("chunk").build())
+        steamContentForwardServer.enqueue(MockResponse.Builder().code(200).body("redirected-chunk").build())
         val dns = Dns { listOf(InetAddress.getByName("127.0.0.1")) }
         val client = OkHttpClient.Builder()
             .dns(dns)
@@ -382,6 +383,7 @@ class SteamCloudAcceleratedHttpTest {
         listOf(
             "http://unlisted-cdn.example:${steamContentForwardServer.port}/depot/646570/manifest/4615174550123654200/5",
             "http://dynamic-cdn-ipv4.example:${steamContentForwardServer.port}/depot/646570/chunk/abcdef",
+            "http://china-edge-redirect.example:${steamContentForwardServer.port}/xz.pphimalayanrt.com/depot/646570/chunk/abcdef?reqhost=ctgslb",
         ).forEach { url ->
             client.newCall(
                 Request.Builder()
@@ -391,16 +393,31 @@ class SteamCloudAcceleratedHttpTest {
                 assertEquals(200, response.code)
             }
         }
+        assertTrue(
+            allowsSteamContentCdnHttp(
+                "http://211.154.232.3:20001/xz.pphimalayanrt.com/depot/646570/chunk/abcdef?reqhost=ctgslb".toHttpUrl(),
+            ),
+        )
+        assertTrue(
+            !allowsSteamContentCdnHttp(
+                "http://211.154.232.3:20001/xz.pphimalayanrt.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/".toHttpUrl(),
+            ),
+        )
 
-        val error = runCatching {
-            client.newCall(
-                Request.Builder()
-                    .url("http://api.steampowered.com:${steamContentForwardServer.port}/ISteamNews/GetNewsForApp/v2/")
-                    .build(),
-            ).execute()
-        }.exceptionOrNull()
+        listOf(
+            "http://api.steampowered.com:${steamContentForwardServer.port}/ISteamNews/GetNewsForApp/v2/",
+            "http://china-edge-redirect.example:${steamContentForwardServer.port}/xz.pphimalayanrt.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
+        ).forEach { url ->
+            val error = runCatching {
+                client.newCall(
+                    Request.Builder()
+                        .url(url)
+                        .build(),
+                ).execute()
+            }.exceptionOrNull()
 
-        assertTrue(error is ProtocolException)
+            assertTrue("Expected ProtocolException for $url", error is ProtocolException)
+        }
     }
 
     @Test

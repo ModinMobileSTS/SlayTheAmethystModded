@@ -134,9 +134,14 @@ internal val SteamContentCdnWattToolkitRouteProfile = WattToolkitRouteProfile(
  * present in the content-server directory response. Keep the exception scoped to depot paths so
  * those redirects can complete without weakening HTTPS enforcement for Steam web traffic.
  */
+private val steamContentCdnHostPrefixedDepotPathRegex =
+    Regex("^/[A-Za-z0-9.-]+/depot/[0-9]+/(manifest|chunk)/.+$")
+
 internal fun allowsSteamContentCdnHttp(url: HttpUrl): Boolean =
-    !url.isHttps &&
-        url.encodedPath.startsWith("/depot/")
+    !url.isHttps && (
+        url.encodedPath.startsWith("/depot/") ||
+            steamContentCdnHostPrefixedDepotPathRegex.matches(url.encodedPath)
+        )
 
 internal val SteamCmWattToolkitRouteProfile = WattToolkitRouteProfile(
     name = "steam-cm",
