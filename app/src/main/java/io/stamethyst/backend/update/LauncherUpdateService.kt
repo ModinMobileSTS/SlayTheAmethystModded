@@ -27,9 +27,14 @@ object LauncherUpdateService {
         val compare: (UpdateReleaseInfo, UpdateReleaseInfo) -> Int = { left, right ->
             LauncherUpdateVersioning.compareReleaseVersions(left.normalizedVersion, right.normalizedVersion) ?: 0
         },
+        val acceptFirstValidResponse: Boolean = false,
     )
 
-    private val launcherTarget get() = ReleaseTarget(LATEST_RELEASE_API_URL, ::parseLatestRelease)
+    private val launcherTarget get() = ReleaseTarget(
+        LATEST_RELEASE_API_URL,
+        ::parseLatestRelease,
+        acceptFirstValidResponse = true,
+    )
     private const val LATEST_RELEASE_API_URL =
         "https://api.github.com/repos/ModinMobileSTS/SlayTheAmethystModded/releases/latest"
     private const val RELEASE_HISTORY_API_URL =
@@ -58,7 +63,7 @@ object LauncherUpdateService {
         )
     }
 
-    /** Race metadata only: a stale or slow mirror must not hide another source's update. */
+    /** Race metadata only; each target decides whether to wait past a valid no-update response. */
     internal fun checkForUpdates(
         clients: GithubRequestClients,
         currentVersion: String,
@@ -102,12 +107,13 @@ object LauncherUpdateService {
                 val release = attempt.release
                 if (release != null) {
                     GithubMirrorHealthStore.recordSuccess(attempt.source)
-                    if (target.hasUpdate(currentVersion, release)) {
+                    val hasUpdate = target.hasUpdate(currentVersion, release)
+                    if (hasUpdate || target.acceptFirstValidResponse) {
                         return UpdateCheckExecutionResult.Success(
                             currentVersion = currentVersion,
                             release = release,
                             metadataSource = attempt.source,
-                            hasUpdate = true
+                            hasUpdate = hasUpdate
                         )
                     }
                     val previousRelease = latestSuccessfulResult?.value

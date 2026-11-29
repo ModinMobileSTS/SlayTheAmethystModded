@@ -12,7 +12,7 @@ GeckoView 兼容引擎已废弃：不再注册 `org.mozilla.gecko` 服务或专�
 - 独立小游戏入口先检查依赖，缺少时使用相同的确认与下载界面；游玩运行在私有 `:minigame` 进程。
 - 设置 → 启动器 → 更新：显示已安装小游戏的 GitHub tag，提供「检查小游戏更新」和新版本下载确认。不使用启动器的 `BuildConfig.VERSION_NAME` 作为游戏版本。
 - 下载复用 `ExternalResourcePackService.downloadValidatedArchive`，与 `resource.zip` 共用镜像候选、探测、加速、范围下载、慢速换源、校验失败换源与重试；GitHub 的重定向由共用 HTTP 客户端处理。
-- 检查更新复用 `LauncherUpdateService` 的多源元数据竞速、总超时、取消、源健康记录和旧镜像等待机制，只替换目标仓库、资源选择和版本身份规则，不新增独立 HTTP 更新客户端。
+- 检查更新复用 `LauncherUpdateService` 的多源元数据竞速、总超时、取消和源健康记录，不新增独立 HTTP 更新客户端。启动器采用首个有效结果；小游戏遇到没有更新的镜像响应时仍会等待其它来源，避免漏掉新 PCK。
 
 ## 公网约定
 

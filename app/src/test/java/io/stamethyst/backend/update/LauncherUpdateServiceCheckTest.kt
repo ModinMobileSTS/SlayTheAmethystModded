@@ -92,24 +92,33 @@ class LauncherUpdateServiceCheckTest {
     }
 
     @Test
-    fun staleSourceDoesNotHideUpdateFromAnotherSource() {
-        val staleReturned = CountDownLatch(1)
+    fun olderMirrorReturnsNoUpdateWithoutWaitingForGithub() {
+        val githubStarted = CountDownLatch(1)
+        val githubStopped = CountDownLatch(1)
         val clients = clients { request ->
             if (request.url.host == "ghproxy.vip") {
-                staleReturned.countDown()
-                release("1.0.0")
+                assertTrue(githubStarted.await(2, TimeUnit.SECONDS))
+                release("0.9.0")
             } else {
-                assertTrue(staleReturned.await(2, TimeUnit.SECONDS))
-                release("1.2.0")
+                githubStarted.countDown()
+                try {
+                    CountDownLatch(1).await(10, TimeUnit.SECONDS)
+                    release("1.2.0")
+                } finally {
+                    githubStopped.countDown()
+                }
             }
         }
 
         val result = LauncherUpdateService.checkForUpdates(
             clients, "1.0.0", listOf(UpdateSource.GH_PROXY_VIP, UpdateSource.OFFICIAL),
+            timeoutMillis = 3_000,
         ) as UpdateCheckExecutionResult.Success
 
-        assertTrue(result.hasUpdate)
-        assertEquals("1.2.0", result.release.normalizedVersion)
+        assertFalse(result.hasUpdate)
+        assertEquals("0.9.0", result.release.normalizedVersion)
+        assertEquals(UpdateSource.GH_PROXY_VIP, result.metadataSource)
+        assertTrue(githubStopped.await(2, TimeUnit.SECONDS))
         assertMetadataRequestsOnly(2)
     }
 
@@ -133,18 +142,14 @@ class LauncherUpdateServiceCheckTest {
     }
 
     @Test
-    fun noUpdateChecksAllSourcesAndKeepsHighestReportedVersion() {
-        val clients = clients { request ->
-            release(if (request.url.host == "ghproxy.vip") "1.0.0" else "0.9.0")
-        }
-
+    fun matchWithInstalledVersionReturnsNoUpdate() {
         val result = LauncherUpdateService.checkForUpdates(
-            clients, "1.0.0", listOf(UpdateSource.GH_PROXY_VIP, UpdateSource.OFFICIAL),
+            clients { release("1.0.0") }, "1.0.0", listOf(UpdateSource.OFFICIAL),
         ) as UpdateCheckExecutionResult.Success
 
         assertFalse(result.hasUpdate)
         assertEquals("1.0.0", result.release.normalizedVersion)
-        assertMetadataRequestsOnly(2)
+        assertMetadataRequestsOnly(1)
     }
 
     @Test
@@ -160,7 +165,7 @@ class LauncherUpdateServiceCheckTest {
     }
 
     @Test
-    fun incompleteChecksTimeOutWithoutReportingLatest() {
+    fun checkTimesOutWhenNoSourceReturnsValidMetadata() {
         val stopped = CountDownLatch(1)
         val clients = clients { request ->
             if (request.url.host == "ghproxy.vip") {
@@ -171,7 +176,7 @@ class LauncherUpdateServiceCheckTest {
                     stopped.countDown()
                 }
             } else {
-                release("1.0.0")
+                "<html>Invalid mirror response</html>"
             }
         }
 
