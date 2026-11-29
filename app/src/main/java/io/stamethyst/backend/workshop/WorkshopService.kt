@@ -65,6 +65,7 @@ internal class WorkshopService(
         enabledProvider = { LauncherPreferences.isWorkshopWattAccelerationEnabled(context) },
     ),
     private val contentDownloaderFactory: ((WorkshopService) -> WorkshopContentDownloader)? = null,
+    private val downloadTransfer: WorkshopBatchTransfer? = null,
 ) {
     init {
         synchronized(activeInstances) {
@@ -1228,7 +1229,6 @@ internal class WorkshopService(
                 emit(WorkshopDownloadEvent.StateChanged(WorkshopDownloadState.Success))
             }
             details.hcontentFile != null -> {
-                emit(WorkshopDownloadEvent.StateChanged(WorkshopDownloadState.Downloading))
                 contentDownloader().download(details, request.outputDir).collect { event ->
                     if (event != WorkshopDownloadEvent.Ignored) {
                         emit(event)
@@ -1261,7 +1261,7 @@ internal class WorkshopService(
         contentDownloaderFactory?.invoke(this)
             ?: SteamPipeWorkshopContentDownloader(::createEngine)
 
-    private fun createEngine(): WorkshopDownloadEngine = createEngine(null)
+    private fun createEngine(): WorkshopDownloadEngine = createEngine(downloadTransfer)
 
     private fun createEngine(batchTransfer: WorkshopBatchTransfer?): WorkshopDownloadEngine {
         return WorkshopDownloadEngine.createDefault(

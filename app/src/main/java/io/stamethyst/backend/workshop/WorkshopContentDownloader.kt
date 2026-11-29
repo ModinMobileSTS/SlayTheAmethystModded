@@ -4,6 +4,7 @@ import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import top.apricityx.workshop.workshop.DownloadEvent
+import top.apricityx.workshop.workshop.ResolvedWorkshopItem
 import top.apricityx.workshop.workshop.WorkshopDownloadEngine
 
 internal fun interface WorkshopContentDownloader {
@@ -15,11 +16,20 @@ internal class SteamPipeWorkshopContentDownloader(
 ) : WorkshopContentDownloader {
     override fun download(details: WorkshopItemDetails, outputDir: File): Flow<WorkshopDownloadEvent> {
         val engine = engineFactory()
+        val preResolvedItem = details.hcontentFile?.takeIf { it > 0uL }?.let { manifestId ->
+            ResolvedWorkshopItem.UgcManifestItem(
+                manifestId = manifestId,
+                depotId = details.depotId ?: details.summary.appId,
+                title = details.summary.title.ifBlank { "Workshop ${details.summary.publishedFileId}" },
+                metadataJson = details.jsonMetadata,
+            )
+        }
         return engine.download(
             top.apricityx.workshop.workshop.WorkshopDownloadRequest(
                 appId = details.summary.appId,
                 publishedFileId = details.summary.publishedFileId,
                 outputDir = outputDir,
+                preResolvedItem = preResolvedItem,
             )
         ).map { event ->
             when (event) {

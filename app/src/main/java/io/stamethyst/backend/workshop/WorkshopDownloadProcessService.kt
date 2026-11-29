@@ -26,6 +26,7 @@ import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 import kotlinx.coroutines.runBlocking
+import top.apricityx.workshop.workshop.WorkshopBatchTransfer
 import top.apricityx.workshop.workshop.WorkshopSteamRateLimitedException
 
 class WorkshopDownloadProcessService : Service() {
@@ -83,6 +84,8 @@ class WorkshopDownloadProcessService : Service() {
 
         @Volatile
         private var runningService: WorkshopDownloadProcessService? = null
+
+        private val sharedDownloadTransfer = WorkshopBatchTransfer()
 
         fun isActiveDownload(publishedFileId: ULong): Boolean {
             return activeDownloadKeySnapshot.any { it.substringAfter(':') == publishedFileId.toString() }
@@ -422,7 +425,7 @@ class WorkshopDownloadProcessService : Service() {
     private fun runDownload(startId: Int, intent: Intent, receiver: ResultReceiver?) {
         val metadataStore = WorkshopMetadataStore(applicationContext)
         val taskStore = WorkshopDownloadTaskStore(applicationContext)
-        val service = WorkshopService(applicationContext)
+        val service = WorkshopService(applicationContext, downloadTransfer = sharedDownloadTransfer)
         val downloadKey = requireNotNull(intent.downloadKeyOrNull())
         activeServices[downloadKey] = service
         val publishedFileId = intent.publishedFileIdOrNull()
