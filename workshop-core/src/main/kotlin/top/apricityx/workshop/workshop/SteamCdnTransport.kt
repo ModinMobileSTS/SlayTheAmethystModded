@@ -9,6 +9,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import okhttp3.HttpUrl
@@ -23,6 +24,7 @@ internal data class SteamCdnServerPool(
 internal class SteamCdnTransport(
     private val client: Call.Factory,
 ) {
+    private val preferHttpFallbackHosts = ConcurrentHashMap<String, Boolean>()
     /**
      * Builds the ordered download pool for a depot request.
      *
@@ -98,11 +100,12 @@ internal class SteamCdnTransport(
         resolveAuthToken: (suspend (String) -> String)? = null,
         requestTimeoutMillis: Long? = null,
     ): ByteArray {
+        val endpoints = orderedEndpoints(server)
         var lastError: Throwable? = null
-        for (endpoint in server.requestEndpoints()) {
+        for ((index, endpoint) in endpoints.withIndex()) {
             try {
                 currentCoroutineContext().ensureActive()
-                return requestBytesFromEndpoint(
+                val bytes = requestBytesFromEndpoint(
                     server = server,
                     endpoint = endpoint,
                     path = path,
@@ -111,8 +114,13 @@ internal class SteamCdnTransport(
                     resolveAuthToken = resolveAuthToken,
                     requestTimeoutMillis = requestTimeoutMillis,
                 )
+                if (endpoints.size > 1 && index > 0 && endpoint.scheme == "http") {
+                    // Remember working HTTP fallback for optional-HTTPS edges within this download.
+                    preferHttpFallbackHosts[server.vHost] = true
+                }
+                return bytes
             } catch (error: Throwable) {
-                if (error is CancellationException || error is InterruptedException) throw error
+                if (error is Error || error is CancellationException || error is InterruptedException) throw error
                 lastError = error
             }
         }
@@ -121,6 +129,14 @@ internal class SteamCdnTransport(
             detail?.let { "Steam CDN request exhausted retries: $it" } ?: "Steam CDN request exhausted retries",
             lastError,
         )
+    }
+
+    private fun orderedEndpoints(server: CdnServer): List<CdnRequestEndpoint> {
+        val endpoints = server.requestEndpoints()
+        if (endpoints.size <= 1 || preferHttpFallbackHosts[server.vHost] != true) {
+            return endpoints
+        }
+        return endpoints.sortedBy { if (it.scheme == "http") 0 else 1 }
     }
 
     internal fun buildRequestUrl(

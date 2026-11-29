@@ -1,6 +1,14 @@
 package top.apricityx.workshop.workshop
 
+import java.io.IOException
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -66,5 +74,31 @@ class SteamCdnTransportTest {
 
         assertTrue(SteamDeclaredCdnHosts.isDeclared("xz.sycontroller.com"))
         assertFalse(SteamDeclaredCdnHosts.isDeclared("steamcontent.com"))
+    }
+
+    @Test
+    fun optionalHttpsRemembersHttpFallbackWithinSameTransport() = runBlocking {
+        val schemes = mutableListOf<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            schemes += req.url.scheme
+            if (req.url.isHttps) {
+                throw IOException("443 blocked")
+            }
+            Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body("ok".encodeToByteArray().toResponseBody())
+                .build()
+        }.build()
+        val transport = SteamCdnTransport(client)
+        val server = cdnServer(host = "optional-cdn.test")
+
+        assertArrayEquals("ok".encodeToByteArray(), transport.requestBytes(server, "depot/1/chunk/a", null, null))
+        assertArrayEquals("ok".encodeToByteArray(), transport.requestBytes(server, "depot/1/chunk/b", null, null))
+        // 1st call tries https -> http; 2nd call skips broken https and goes straight to http.
+        assertEquals(listOf("https", "http", "http"), schemes)
     }
 }

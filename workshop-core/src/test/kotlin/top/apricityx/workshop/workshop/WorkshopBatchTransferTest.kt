@@ -10,6 +10,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -108,5 +109,25 @@ class WorkshopBatchTransferTest {
             assertEquals(listOf("retry"), cache.get { listOf("retry") })
             assertEquals(listOf("retry"), cache.get { error("Should reuse the successful result") })
         }
+    }
+
+    @Test
+    fun cdnAuthTokenCacheRespectsExpirationSafetyMarginAndInvalidation() {
+        val batch = WorkshopBatchTransfer()
+        batch.cacheCdnAuthToken(
+            appId = 646570u,
+            depotId = 646570u,
+            host = "st.dl.eccdnx.com",
+            token = "?token=abc",
+            expiresAtEpochSeconds = 1_000L,
+            nowEpochSeconds = 500L,
+        )
+        assertEquals("token=abc", batch.cachedCdnAuthToken(646570u, 646570u, "st.dl.eccdnx.com", nowEpochSeconds = 900L))
+        // Within the 30s safety window, treat the token as expired.
+        assertNull(batch.cachedCdnAuthToken(646570u, 646570u, "st.dl.eccdnx.com", nowEpochSeconds = 970L))
+
+        batch.cacheCdnAuthToken(646570u, 646570u, "st.dl.eccdnx.com", "token=def", expiresAtEpochSeconds = 2_000L, nowEpochSeconds = 1_000L)
+        batch.invalidateCdnAuthToken(646570u, 646570u, "st.dl.eccdnx.com")
+        assertNull(batch.cachedCdnAuthToken(646570u, 646570u, "st.dl.eccdnx.com", nowEpochSeconds = 1_100L))
     }
 }

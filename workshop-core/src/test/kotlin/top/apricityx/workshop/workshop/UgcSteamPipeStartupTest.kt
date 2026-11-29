@@ -34,6 +34,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.apricityx.workshop.steam.proto.CContentServerDirectory_GetCDNAuthToken_Response
 import top.apricityx.workshop.steam.proto.CContentServerDirectory_GetManifestRequestCode_Response
 import top.apricityx.workshop.steam.proto.CContentServerDirectory_GetServersForSteamPipe_Response
 import top.apricityx.workshop.steam.proto.CContentServerDirectory_ServerInfo
@@ -162,6 +163,117 @@ class UgcSteamPipeStartupTest {
             fixture.download(direct = false, batchTransfer = batch)
             assertArrayEquals(expectedFile, fixture.file.readBytes())
             assertEquals(0, session2.keyRequests.get())
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun manifestRaceBypassesSlowDeadCdnAndSteersChunksToHealthyEdge() = runBlocking {
+        withFixture(FixtureSession(servers = listOf("dead.test", "cdn.test"))) { fixture ->
+            val deadChunkRequests = AtomicInteger()
+            val raceClient = OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                val path = request.url.encodedPath
+                when {
+                    request.url.host == "dead.test" && path.contains("/manifest/") -> {
+                        // Fail manifest cleanly like a blackholed/reset edge.
+                        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(502).message("Bad Gateway")
+                            .body(ByteArray(0).toResponseBody()).build()
+                    }
+                    request.url.host == "dead.test" && path.contains("/chunk/") -> {
+                        deadChunkRequests.incrementAndGet()
+                        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(502).message("Bad Gateway")
+                            .body(ByteArray(0).toResponseBody()).build()
+                    }
+                    else -> {
+                        val url = request.url.newBuilder().build()
+                        val resp = fixture.executeOfflineRequest(request.newBuilder().url(url).build())
+                        resp
+                    }
+                }
+            }.build()
+            UgcWorkshopDownloader(raceClient, SteamDirectoryClient(raceClient), sessionFactory = { fixture.session }).download(
+                WorkshopDownloadRequest(222u, 123uL, fixture.payloadDir, writeChunksDirectly = false),
+                ResolvedWorkshopItem.UgcManifestItem(456uL, 111u, "Fixture", ""),
+                emit = {},
+                log = {},
+            )
+            assertArrayEquals(expectedFile, fixture.file.readBytes())
+            // Because manifestFailed cooled down dead.test, chunk workers skip dead.test completely.
+            assertEquals(0, deadChunkRequests.get())
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun manifestHedgeBypassesHangingCdnAfterDelay() = runBlocking {
+        withFixture(FixtureSession(servers = listOf("stalled.test", "cdn.test"))) { fixture ->
+            val stalledChunkRequests = AtomicInteger()
+            val hedgeClient = OkHttpClient.Builder().addInterceptor { chain ->
+                val request = chain.request()
+                val path = request.url.encodedPath
+                when {
+                    request.url.host == "stalled.test" && path.contains("/manifest/") -> {
+                        // Simulate a blackholed socket until call cancellation interrupts the thread.
+                        Thread.sleep(5_000)
+                        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(504).message("Timeout")
+                            .body(ByteArray(0).toResponseBody()).build()
+                    }
+                    request.url.host == "stalled.test" && path.contains("/chunk/") -> {
+                        stalledChunkRequests.incrementAndGet()
+                        Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(504).message("Timeout")
+                            .body(ByteArray(0).toResponseBody()).build()
+                    }
+                    else -> fixture.executeOfflineRequest(request)
+                }
+            }.build()
+            UgcWorkshopDownloader(
+                client = hedgeClient,
+                directoryClient = SteamDirectoryClient(hedgeClient),
+                sessionFactory = { fixture.session },
+                manifestHedgeDelayMs = 40L,
+            ).download(
+                WorkshopDownloadRequest(222u, 123uL, fixture.payloadDir, writeChunksDirectly = false),
+                ResolvedWorkshopItem.UgcManifestItem(456uL, 111u, "Fixture", ""),
+                emit = {},
+                log = {},
+            )
+            assertArrayEquals(expectedFile, fixture.file.readBytes())
+            assertEquals(0, stalledChunkRequests.get())
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun concurrent403ResponsesCoalesceAndReuseBatchCdnAuthToken() = runBlocking {
+        val batch = WorkshopBatchTransfer()
+        val futureEpoch = java.time.Instant.now().epochSecond + 3600L
+        val session1 = FixtureSession(
+            loadCdnToken = {
+                kotlinx.coroutines.delay(30)
+                "token=valid" to futureEpoch
+            },
+        )
+        withFixture(session1) { fixture ->
+            val authClient = fixture.wrapAuthTokenInterceptor(requiredToken = "token=valid")
+            UgcWorkshopDownloader(authClient, SteamDirectoryClient(authClient), sessionFactory = { session1 }, batchTransfer = batch).download(
+                WorkshopDownloadRequest(222u, 123uL, fixture.payloadDir, writeChunksDirectly = false),
+                ResolvedWorkshopItem.UgcManifestItem(456uL, 111u, "Fixture", ""),
+                emit = {},
+                log = {},
+            )
+            assertArrayEquals(expectedFile, fixture.file.readBytes())
+            assertEquals("Concurrent 403s must coalesce into one GetCDNAuthToken RPC", 1, session1.cdnTokenRequests.get())
+        }
+
+        val session2 = FixtureSession(loadCdnToken = { error("Cached batch CDN auth token should be reused") })
+        withFixture(session2) { fixture ->
+            val authClient = fixture.wrapAuthTokenInterceptor(requiredToken = "token=valid")
+            UgcWorkshopDownloader(authClient, SteamDirectoryClient(authClient), sessionFactory = { session2 }, batchTransfer = batch).download(
+                WorkshopDownloadRequest(222u, 123uL, fixture.payloadDir, writeChunksDirectly = false),
+                ResolvedWorkshopItem.UgcManifestItem(456uL, 111u, "Fixture", ""),
+                emit = {},
+                log = {},
+            )
+            assertArrayEquals(expectedFile, fixture.file.readBytes())
+            assertEquals(0, session2.cdnTokenRequests.get())
         }
     }
 
@@ -373,6 +485,7 @@ class UgcSteamPipeStartupTest {
         rejectPublicManifestStatus: Int,
     ) {
         private val payload = File(root, "payload").apply { mkdir() }
+        val payloadDir: File get() = payload
         private val work = File(root, "work").apply { mkdir() }
         val file = File(payload, FILE_NAME)
         val firstChunk = CompletableDeferred<Unit>()
@@ -431,6 +544,22 @@ class UgcSteamPipeStartupTest {
             )
         }
 
+        fun executeOfflineRequest(request: okhttp3.Request): Response =
+            client.newCall(request).execute()
+
+        fun wrapAuthTokenInterceptor(requiredToken: String): OkHttpClient = client.newBuilder().apply {
+            interceptors().add(0, okhttp3.Interceptor { chain ->
+                val request = chain.request()
+                val path = request.url.encodedPath
+                if (request.url.host == "cdn.test" && path.contains("/chunk/") && request.url.encodedQuery != requiredToken) {
+                    Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(403).message("Forbidden")
+                        .body(ByteArray(0).toResponseBody()).build()
+                } else {
+                    chain.proceed(request)
+                }
+            })
+        }.build()
+
         suspend fun downloadThroughEngine(
             preResolvedItem: ResolvedWorkshopItem?,
             resolveCounter: AtomicInteger = AtomicInteger(),
@@ -476,6 +605,8 @@ class UgcSteamPipeStartupTest {
         private val loadCode: suspend () -> Unit = {},
         private val loadServers: suspend () -> Unit = {},
         private val loadKey: suspend () -> ByteArray = { error("Unexpected key request") },
+        private val servers: List<String> = listOf("cdn.test"),
+        private val loadCdnToken: (suspend () -> Pair<String, Long>)? = null,
     ) : SteamCmSession {
         override val currentSession = MutableStateFlow(SessionContext(1, 0L, 42u, 60))
         val codeStarted = CompletableDeferred<Unit>()
@@ -521,15 +652,30 @@ class UgcSteamPipeStartupTest {
                     serversStarted.complete(Unit)
                     logonFailure?.let { throw it }
                     loadServers()
-                    CContentServerDirectory_GetServersForSteamPipe_Response.newBuilder().addServers(
-                        CContentServerDirectory_ServerInfo.newBuilder().setType("CDN").setHost("cdn.test").setVhost("cdn.test")
-                            .setHttpsSupport("mandatory").setNumEntriesInClientList(1),
-                    ).build() as T
+                    CContentServerDirectory_GetServersForSteamPipe_Response.newBuilder().apply {
+                        servers.forEachIndexed { index, host ->
+                            addServers(
+                                CContentServerDirectory_ServerInfo.newBuilder()
+                                    .setType("CDN")
+                                    .setHost(host)
+                                    .setVhost(host)
+                                    .setWeightedLoad(index.toFloat())
+                                    .setHttpsSupport("mandatory")
+                                    .setNumEntriesInClientList(1),
+                            )
+                        }
+                    }.build() as T
                 }
 
                 "ContentServerDirectory.GetCDNAuthToken#1" -> {
                     cdnTokenRequests.incrementAndGet()
-                    throw logonFailure ?: error("Unexpected CDN token request")
+                    logonFailure?.let { throw it }
+                    val provider = loadCdnToken ?: error("Unexpected CDN token request")
+                    val (token, expiresAt) = provider()
+                    CContentServerDirectory_GetCDNAuthToken_Response.newBuilder()
+                        .setToken(token)
+                        .setExpirationTime(expiresAt.toInt())
+                        .build() as T
                 }
 
                 else -> error("Unexpected service: $methodName")
