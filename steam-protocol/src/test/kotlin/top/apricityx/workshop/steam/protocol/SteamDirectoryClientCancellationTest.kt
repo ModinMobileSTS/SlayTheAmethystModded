@@ -10,9 +10,13 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Timeout
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.reflect.KClass
@@ -42,6 +46,41 @@ class SteamDirectoryClientCancellationTest {
             job.join()
             assertTrue("Expected OkHttp call.cancel() on coroutine cancellation", call.cancelled.get())
         }
+    }
+
+    @Test
+    fun loadServersRequestsExpandedMaxCountByDefault() = runBlocking {
+        var capturedRequest: Request? = null
+        val client = SteamDirectoryClient(
+            Call.Factory { request ->
+                capturedRequest = request
+                val body = """{"response":{"serverlist":[{"endpoint":"cmp1-hkg1.steamserver.net:27025","type":"websockets"}]}}"""
+                    .toResponseBody("application/json".toMediaType())
+                object : Call {
+                    override fun request() = request
+                    override fun execute() = Response.Builder()
+                        .request(request)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(body)
+                        .build()
+                    override fun enqueue(responseCallback: Callback) = throw UnsupportedOperationException()
+                    override fun cancel() = Unit
+                    override fun isExecuted() = true
+                    override fun isCanceled() = false
+                    override fun timeout() = Timeout.NONE
+                    override fun clone() = this
+                    override fun <T : Any> tag(type: KClass<T>): T? = null
+                    override fun <T> tag(type: Class<out T>): T? = null
+                    override fun <T : Any> tag(type: KClass<T>, computeIfAbsent: () -> T): T = computeIfAbsent()
+                    override fun <T : Any> tag(type: Class<T>, computeIfAbsent: () -> T): T = computeIfAbsent()
+                }
+            },
+        )
+        val servers = client.loadServers()
+        assertEquals("100", capturedRequest?.url?.queryParameter("maxcount"))
+        assertEquals(listOf("cmp1-hkg1.steamserver.net:27025"), servers.map { it.endpoint })
     }
 
     private class BlockingCall : Call {

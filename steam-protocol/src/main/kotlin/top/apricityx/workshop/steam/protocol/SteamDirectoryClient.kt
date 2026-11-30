@@ -24,7 +24,7 @@ class SteamDirectoryClient(
     private val json: Json = Json { ignoreUnknownKeys = true },
     private val apiBaseUrl: HttpUrl = "https://api.steampowered.com/".toHttpUrl(),
 ) {
-    suspend fun loadServers(cellId: UInt = 0u, maxCount: UInt = 20u): List<CmServer> = withContext(Dispatchers.IO) {
+    suspend fun loadServers(cellId: UInt = 0u, maxCount: UInt = DEFAULT_CM_MAX_COUNT): List<CmServer> = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url(
                 apiBaseUrl.newBuilder()
@@ -106,6 +106,12 @@ class SteamDirectoryClient(
             finished.set(true)
             watcher.cancel()
         }
+    }
+
+    private companion object {
+        // Larger directory window prevents high-load healthy DCs (e.g. hkg1) from being pushed out
+        // when unreachable low-load DCs (e.g. tyo3) occupy the top 8 entries.
+        const val DEFAULT_CM_MAX_COUNT = 100u
     }
 }
 
