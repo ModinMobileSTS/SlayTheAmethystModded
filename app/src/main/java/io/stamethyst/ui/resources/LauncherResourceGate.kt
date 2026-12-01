@@ -7,24 +7,32 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -32,14 +40,17 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import io.stamethyst.ui.LauncherAlertDialog as AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -47,12 +58,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -63,6 +79,10 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.stamethyst.R
+import io.stamethyst.backend.resources.MirrorLatencySample
+import io.stamethyst.backend.resources.MirrorLatencyTier
+import io.stamethyst.backend.resources.MirrorProbeStatus
+import io.stamethyst.backend.resources.ResourcePackMirrorLatencyProber
 import io.stamethyst.backend.launch.StartupProgressCallback
 import io.stamethyst.backend.launch.progressText
 import io.stamethyst.backend.resources.ExternalResourcePackService
@@ -344,6 +364,7 @@ private fun ResourcePreparationScreen(
 }
 
 /** Shared resource.zip / Web dependency preparation UI; callers own download state and events. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ResourcePreparationContent(
     title: String,
@@ -358,7 +379,47 @@ internal fun ResourcePreparationContent(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var showMirrorDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val probeScope = rememberCoroutineScope()
+    val probeSamples = remember(availableMirrors) {
+        mutableStateMapOf<UpdateSource, MirrorLatencySample>()
+    }
+    var probeNonce by remember { mutableIntStateOf(0) }
+    var isProbing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(availableMirrors, probeNonce) {
+        if (availableMirrors.size <= 1) {
+            probeSamples.clear()
+            isProbing = false
+            return@LaunchedEffect
+        }
+        isProbing = true
+        availableMirrors.forEach { source ->
+            probeSamples[source] = MirrorLatencySample(
+                source = source,
+                status = MirrorProbeStatus.PROBING,
+            )
+        }
+        try {
+            ResourcePackMirrorLatencyProber.probeAll(
+                context = context,
+                sources = availableMirrors,
+                onResult = { sample ->
+                    probeScope.launch(Dispatchers.Main.immediate) {
+                        probeSamples[sample.source] = sample
+                    }
+                },
+            )
+        } finally {
+            isProbing = false
+        }
+    }
+
+    val sampleSnapshot = probeSamples.toMap()
+    val recommendedFasterMirror = remember(selectedMirror, sampleSnapshot) {
+        ResourcePackMirrorLatencyProber.findRecommendedFasterMirror(selectedMirror, sampleSnapshot)
+    }
+
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
         if (progress != null) {
@@ -385,16 +446,33 @@ internal fun ResourcePreparationContent(
                 modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
-        if (progress != null && slowDownloadSwitch != null) {
-            TextButton(onClick = onSlowDownloadMirrorSwitch) {
-                Text(stringResource(R.string.resource_gate_slow_download_switch_mirror))
-            }
+        if (availableMirrors.size > 1) {
+            MirrorLatencyCapsuleSection(
+                selectedMirror = selectedMirror,
+                availableMirrors = availableMirrors,
+                samples = sampleSnapshot,
+                isProbing = isProbing,
+                recommendedFasterMirror = recommendedFasterMirror,
+                slowDownloadSwitch = slowDownloadSwitch,
+                onSelectMirror = { source ->
+                    if (source != selectedMirror) {
+                        onMirrorSelected(source)
+                    }
+                },
+                onSlowDownloadMirrorSwitch = onSlowDownloadMirrorSwitch,
+                onRetest = {
+                    if (!isProbing) {
+                        probeNonce++
+                    }
+                },
+            )
+        } else {
+            MirrorSelectionRow(
+                selectedMirror = selectedMirror,
+                enabled = false,
+                onClick = {},
+            )
         }
-        MirrorSelectionRow(
-            selectedMirror = selectedMirror,
-            enabled = progress == null,
-            onClick = { showMirrorDialog = true },
-        )
         if (failure != null) {
             Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
                 Text(stringResource(R.string.resource_gate_retry))
@@ -409,29 +487,230 @@ internal fun ResourcePreparationContent(
             }
         }
     }
-    if (showMirrorDialog) {
-        AlertDialog(
-            onDismissRequest = { showMirrorDialog = false },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    availableMirrors.forEach { source ->
-                        MirrorOptionRow(
-                            selected = selectedMirror == source,
-                            text = source.displayName,
-                            onClick = {
-                                showMirrorDialog = false
-                                onMirrorSelected(source)
-                            }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MirrorLatencyCapsuleSection(
+    selectedMirror: UpdateSource,
+    availableMirrors: List<UpdateSource>,
+    samples: Map<UpdateSource, MirrorLatencySample>,
+    isProbing: Boolean,
+    recommendedFasterMirror: MirrorLatencySample?,
+    slowDownloadSwitch: ResourcePackSlowDownloadMirrorSwitch?,
+    onSelectMirror: (UpdateSource) -> Unit,
+    onSlowDownloadMirrorSwitch: () -> Unit,
+    onRetest: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = scheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.45f)),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = stringResource(R.string.resource_gate_mirror_probe_title),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onSurface,
+                )
+                TextButton(
+                    onClick = onRetest,
+                    enabled = !isProbing,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    if (isProbing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(13.dp),
+                            strokeWidth = 2.dp,
                         )
+                        Spacer(Modifier.width(6.dp))
                     }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showMirrorDialog = false }) {
-                    Text(stringResource(R.string.main_folder_dialog_confirm))
+                    Text(
+                        text = stringResource(
+                            if (isProbing) {
+                                R.string.resource_gate_mirror_probe_testing
+                            } else {
+                                R.string.resource_gate_mirror_probe_retest
+                            },
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
                 }
             }
-        )
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                availableMirrors.forEach { source ->
+                    MirrorLatencyCapsule(
+                        source = source,
+                        sample = samples[source],
+                        selected = source == selectedMirror,
+                        onClick = { onSelectMirror(source) },
+                    )
+                }
+            }
+
+            val showSlowBanner = slowDownloadSwitch != null
+            val showFasterBanner = !showSlowBanner && recommendedFasterMirror != null
+            AnimatedVisibility(
+                visible = showSlowBanner || showFasterBanner,
+                enter = fadeIn(tween(220)) + expandVertically(),
+                exit = fadeOut(tween(160)) + shrinkVertically(),
+                label = "mirrorFastestSwitchBanner",
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.45f),
+                    border = BorderStroke(1.dp, scheme.primary.copy(alpha = 0.35f)),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val bannerText = when {
+                            showSlowBanner -> stringResource(R.string.resource_gate_slow_download_switch_mirror)
+                            recommendedFasterMirror?.latencyMs != null -> stringResource(
+                                R.string.resource_gate_mirror_probe_recommend_banner,
+                                recommendedFasterMirror.source.displayName,
+                                recommendedFasterMirror.latencyMs,
+                            )
+                            else -> ""
+                        }
+                        Text(
+                            text = bannerText,
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = scheme.onSurface,
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                if (showSlowBanner) {
+                                    val fastestTarget = recommendedFasterMirror?.source
+                                    if (fastestTarget != null && fastestTarget != selectedMirror) {
+                                        onSelectMirror(fastestTarget)
+                                    } else {
+                                        onSlowDownloadMirrorSwitch()
+                                    }
+                                } else if (recommendedFasterMirror != null) {
+                                    onSelectMirror(recommendedFasterMirror.source)
+                                }
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.resource_gate_mirror_probe_switch_fastest),
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MirrorLatencyCapsule(
+    source: UpdateSource,
+    sample: MirrorLatencySample?,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val isDark = scheme.surface.luminance() < 0.5f
+    val probing = sample == null || sample.status == MirrorProbeStatus.PROBING
+    val tier = ResourcePackMirrorLatencyProber.classifyTier(sample)
+    val dotTargetColor = when {
+        probing -> scheme.outline
+        tier == MirrorLatencyTier.FAST -> if (isDark) Color(0xFF4ADE80) else Color(0xFF16A34A)
+        tier == MirrorLatencyTier.MEDIUM -> if (isDark) Color(0xFFFBBF24) else Color(0xFFD97706)
+        else -> scheme.error
+    }
+    val dotColor by animateColorAsState(
+        targetValue = dotTargetColor,
+        animationSpec = tween(240, easing = FastOutSlowInEasing),
+        label = "mirrorCapsuleDotColor",
+    )
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) {
+            lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.65f)
+        } else {
+            scheme.surfaceContainerHigh
+        },
+        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        label = "mirrorCapsuleContainerColor",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) scheme.primary else scheme.outlineVariant.copy(alpha = 0.6f),
+        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        label = "mirrorCapsuleBorderColor",
+    )
+    val latencyText = when {
+        probing -> "…"
+        sample?.latencyMs != null -> stringResource(R.string.resource_gate_mirror_probe_latency_ms, sample.latencyMs)
+        else -> stringResource(R.string.resource_gate_mirror_probe_timeout)
+    }
+
+    Surface(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(999.dp),
+        color = containerColor,
+        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+            Text(
+                text = source.displayName,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = latencyText,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = when {
+                    probing -> scheme.onSurfaceVariant
+                    tier == MirrorLatencyTier.UNAVAILABLE -> scheme.error
+                    else -> dotColor
+                },
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -461,33 +740,6 @@ private fun MirrorSelectionRow(
             text = stringResource(R.string.resource_gate_mirror_description),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@Composable
-private fun MirrorOptionRow(
-    selected: Boolean,
-    text: String,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        RadioButton(
-            selected = selected,
-            onClick = onClick,
-            modifier = Modifier.size(28.dp)
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium
         )
     }
 }
