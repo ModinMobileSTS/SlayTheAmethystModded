@@ -281,6 +281,9 @@ fun LauncherSettingsMarketCloudScreen(
         onAchievementUnlockNotificationChanged = { enabled ->
             viewModel.onAchievementUnlockNotificationChanged(activity, enabled)
         },
+        onSteamLeaderboardUploadChanged = { enabled ->
+            viewModel.onSteamLeaderboardUploadChanged(activity, enabled)
+        },
         onOpenSteamCloudSaveSettings = { navigator.push(Route.SteamCloudSaveSettings) },
         onClearSteamCloudCredentials = { viewModel.onClearSteamCloudCredentials(activity) },
         onClearSteamCloudNetworkCache = { viewModel.onClearSteamCloudNetworkCache(activity) },

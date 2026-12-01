@@ -354,6 +354,14 @@ object LauncherPreferences {
         LauncherConfig.setSteamAchievementSyncEnabled(context, enabled)
     }
 
+    fun isSteamLeaderboardUploadEnabled(context: Context): Boolean {
+        return LauncherConfig.isSteamLeaderboardUploadEnabled(context)
+    }
+
+    fun setSteamLeaderboardUploadEnabled(context: Context, enabled: Boolean) {
+        LauncherConfig.setSteamLeaderboardUploadEnabled(context, enabled)
+    }
+
     fun isAchievementUnlockNotificationEnabled(context: Context): Boolean {
         return LauncherConfig.isAchievementUnlockNotificationEnabled(context)
     }

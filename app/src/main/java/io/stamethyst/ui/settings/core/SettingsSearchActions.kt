@@ -135,6 +135,7 @@ internal fun settingsSearchActions(
         onRichPresenceDisplayPreferencesChanged = { viewModel.onRichPresenceDisplayPreferencesChanged(activity, it) },
         onSteamAchievementSyncChanged = { viewModel.onSteamAchievementSyncChanged(activity, it) },
         onAchievementUnlockNotificationChanged = { viewModel.onAchievementUnlockNotificationChanged(activity, it) },
+        onSteamLeaderboardUploadChanged = { viewModel.onSteamLeaderboardUploadChanged(activity, it) },
         onOpenSteamCloudSaveSettings = { onOpenSettingsRoute(Route.SteamCloudSaveSettings) },
         onClearSteamCloudCredentials = { viewModel.onClearSteamCloudCredentials(activity) },
         onClearSteamCloudNetworkCache = { viewModel.onClearSteamCloudNetworkCache(activity) },

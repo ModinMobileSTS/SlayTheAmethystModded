@@ -198,6 +198,11 @@ class SteamEnvironmentSyncTest {
                 "-Damethyst.steam.userstats_response_dir=${RuntimePaths.steamUserStatsResponseDir(context).absolutePath}"
             )
         )
+        assertTrue(
+            jvmArgs.contains(
+                "-Damethyst.steam.leaderboard_upload_enabled=false"
+            )
+        )
         assertTrue(jvmArgs.any { it.startsWith("-Damethyst.steam.steam_id=") })
         assertTrue(jvmArgs.any { it.startsWith("-Damethyst.steam.persona_name=") })
 

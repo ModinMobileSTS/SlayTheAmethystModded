@@ -153,6 +153,52 @@ class SharedSteamCmSessionTest {
         assertEquals(listOf(saved), recovered.logons)
     }
 
+    @Test fun transientLogonFailureUsesShortCooldownAndResetStaleTransportAllowsImmediateReconnect() = runBlocking {
+        var nowNanos = 1_000_000_000L
+        var created = 0
+        val failed = FakeSession { throw SteamProtocolException("transient cm timeout") }
+        val firstHealthy = FakeSession()
+        val secondHealthy = FakeSession()
+        val shared = SharedSteamCmSession(
+            sessionFactory = {
+                when (created++) {
+                    0 -> failed
+                    1 -> firstHealthy
+                    else -> secondHealthy
+                }
+            },
+            accountProvider = { account },
+            clockNanos = { nowNanos },
+        )
+
+        // 1. Transient failure closes transport and applies brief anti-storm throttle.
+        assertTrue(
+            runCatching { shared.asCmSession().connectWithRefreshToken(servers, account) }
+                .exceptionOrNull() is SteamProtocolException
+        )
+        assertTrue(failed.closed)
+        nowNanos += 500_000_000L // 0.5s < 2s transient cooldown
+        assertTrue(runCatching { shared.asCmSession().connectWithRefreshToken(servers, account) }.isFailure)
+        assertEquals(1, created)
+
+        // 2. After transient cooldown (2s, far shorter than 30s auth throttle), reconnect succeeds.
+        nowNanos += SharedSteamCmSession.TRANSIENT_FAILURE_COOLDOWN_NANOS
+        val sessionCtx = shared.asCmSession().connectWithRefreshToken(servers, account)
+        assertEquals(2, created)
+        assertFalse(firstHealthy.closed)
+
+        // 3. Mismatched staleSession leaves healthy transport untouched.
+        shared.resetStaleTransport(SessionContext(999, account.steamId, 0u, 30))
+        assertFalse(firstHealthy.closed)
+
+        // 4. Matching staleSession drops the half-open transport without revoking the manager.
+        shared.resetStaleTransport(sessionCtx)
+        assertTrue(firstHealthy.closed)
+        shared.asCmSession().connectWithRefreshToken(servers, account)
+        assertEquals(3, created)
+        assertEquals(listOf(account), secondHealthy.logons)
+    }
+
     @Test fun incomingPacketListenerSurvivesTransportCreationAndSendIfLoggedOnChecksAccount() = runBlocking {
         val transport = FakeSession()
         val shared = SharedSteamCmSession({ transport }, { account })

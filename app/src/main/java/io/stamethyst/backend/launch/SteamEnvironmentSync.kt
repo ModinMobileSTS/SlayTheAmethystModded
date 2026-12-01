@@ -433,6 +433,10 @@ object SteamEnvironmentSync {
             "-Damethyst.steam.userstats_response_dir=" +
                 RuntimePaths.steamUserStatsResponseDir(context).absolutePath
         )
+        args.add(
+            "-Damethyst.steam.leaderboard_upload_enabled=" +
+                io.stamethyst.config.LauncherConfig.isSteamLeaderboardUploadEnabled(context)
+        )
         args.add("-Damethyst.steam.steam_id=$steamId64")
         args.add("-Damethyst.steam.persona_name=$personaName")
         args.add("-Damethyst.steam.language=${mapLocaleToSteamLanguage(Locale.getDefault())}")

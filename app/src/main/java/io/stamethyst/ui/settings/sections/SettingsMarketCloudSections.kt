@@ -87,6 +87,7 @@ internal data class SteamCloudSettingsActions(
     val onRichPresenceDisplayPreferencesChanged: (RichPresenceDisplayPreferences) -> Unit,
     val onSteamAchievementSyncChanged: (Boolean) -> Unit,
     val onAchievementUnlockNotificationChanged: (Boolean) -> Unit,
+    val onSteamLeaderboardUploadChanged: (Boolean) -> Unit,
     val onOpenSteamCloudSaveSettings: () -> Unit,
     val onClearSteamCloudCredentials: () -> Unit,
     val onClearSteamCloudNetworkCache: () -> Unit,
@@ -711,6 +712,66 @@ internal fun SteamAchievementSection(
                 HapticTextButton(onClick = {
                     showRiskWarning = false
                     actions.onSteamAchievementSyncChanged(true)
+                }) {
+                    Text(stringResource(R.string.settings_steam_services_risk_warning_confirm))
+                }
+            },
+            dismissButton = {
+                HapticTextButton(onClick = { showRiskWarning = false }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+internal fun SteamLeaderboardSection(
+    uiState: SettingsScreenViewModel.UiState,
+    actions: SteamCloudSettingsActions,
+    groupTitle: String? = null,
+    trailingHeader: (@Composable () -> Unit)? = null,
+) {
+    var showRiskWarning by rememberSaveable { mutableStateOf(false) }
+
+    SettingsGroup(
+        title = groupTitle,
+        dividerStartIndent = 50.dp,
+        trailingAction = trailingHeader,
+    ) {
+        item {
+            SettingsDependencyContent(uiState, SettingsLoadDomain.STEAM_ACCOUNT) {
+                SettingsSwitchItem(
+                    SettingsSwitchSpec(
+                        checked = uiState.steamLeaderboardUploadEnabled,
+                        enabled = !uiState.busy && uiState.steamCloudRefreshTokenConfigured,
+                        title = stringResource(R.string.settings_steam_services_leaderboard_upload_enabled_title),
+                        description = stringResource(R.string.settings_steam_services_leaderboard_upload_desc),
+                        leadingIcon = SettingsLauncherIcons.Activity,
+                        onCheckedChange = { enabled ->
+                            if (enabled) showRiskWarning = true
+                            else actions.onSteamLeaderboardUploadChanged(false)
+                        },
+                    )
+                )
+            }
+        }
+    }
+
+    if (showRiskWarning && uiState.loadState(SettingsLoadDomain.STEAM_ACCOUNT) == SettingsLoadState.READY) {
+        AlertDialog(
+            onDismissRequest = { showRiskWarning = false },
+            title = { Text(stringResource(R.string.settings_steam_services_risk_warning_title)) },
+            text = {
+                Text(
+                    text = stringResource(R.string.settings_steam_services_risk_warning_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                HapticTextButton(onClick = {
+                    showRiskWarning = false
+                    actions.onSteamLeaderboardUploadChanged(true)
                 }) {
                     Text(stringResource(R.string.settings_steam_services_risk_warning_confirm))
                 }

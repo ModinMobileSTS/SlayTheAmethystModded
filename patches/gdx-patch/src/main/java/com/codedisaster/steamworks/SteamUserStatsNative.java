@@ -1,7 +1,5 @@
 package com.codedisaster.steamworks;
 
-import java.util.List;
-
 final class SteamUserStatsNative {
     SteamUserStatsNative() {
     }
@@ -11,18 +9,7 @@ final class SteamUserStatsNative {
     }
 
     static boolean requestCurrentStats() {
-        final long gameId = AmethystSteamRuntime.getAppId();
-        final long userId = AmethystSteamRuntime.getSteamId();
-        AmethystSteamRuntime.enqueueCallback(new Runnable() {
-            @Override
-            public void run() {
-                List<SteamUserStatsCallbackAdapter> adapters = AmethystSteamRuntime.getUserStatsAdapters();
-                for (int i = 0; i < adapters.size(); i++) {
-                    adapters.get(i).onUserStatsReceived(gameId, userId, AmethystSteamRuntime.STEAM_RESULT_OK);
-                }
-            }
-        });
-        return true;
+        return AmethystSteamRuntime.requestCurrentStats();
     }
 
     static boolean getStat(String name, int[] value) {
@@ -114,20 +101,11 @@ final class SteamUserStatsNative {
     }
 
     static long uploadLeaderboardScore(long callback, long leaderboard, int method, int score, int[] scoreDetails, int scoreDetailsCount) {
-        return uploadLeaderboardScore(callback, leaderboard, method, score);
+        return AmethystSteamRuntime.uploadLeaderboardScore(callback, leaderboard, method, score, scoreDetails, scoreDetailsCount);
     }
 
-    static long uploadLeaderboardScore(long callback, long leaderboard, int method, final int score) {
-        final SteamUserStatsCallbackAdapter adapter = AmethystSteamRuntime.getCallback(callback, SteamUserStatsCallbackAdapter.class);
-        if (adapter != null) {
-            AmethystSteamRuntime.enqueueCallback(new Runnable() {
-                @Override
-                public void run() {
-                    adapter.onLeaderboardScoreUploaded(true, leaderboard, score, true, 1, 0);
-                }
-            });
-        }
-        return AmethystSteamRuntime.nextHandle();
+    static long uploadLeaderboardScore(long callback, long leaderboard, int method, int score) {
+        return AmethystSteamRuntime.uploadLeaderboardScore(callback, leaderboard, method, score, null, 0);
     }
 
     static long getNumberOfCurrentPlayers(long callback) {

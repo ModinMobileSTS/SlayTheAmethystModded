@@ -1773,6 +1773,10 @@
     <string name="settings_steam_services_achievement_notification_enabled_title">成就解锁提醒</string>
     <string name="settings_steam_services_achievement_notification_disabled_title">成就解锁提醒：已关闭</string>
     <string name="settings_steam_services_achievement_notification_desc">完成官方成就时显示弹窗提醒。此设置与 Steam 成就同步独立。</string>
+    <string name="settings_steam_services_leaderboard_section_title">排行榜与统计</string>
+    <string name="settings_steam_services_leaderboard_upload_enabled_title">Steam 排行榜与统计上传</string>
+    <string name="settings_steam_services_leaderboard_upload_disabled_title">Steam 排行榜与统计上传：已关闭</string>
+    <string name="settings_steam_services_leaderboard_upload_desc">开启后，游戏内结算分数、每日挑战成绩与玩家统计（连胜、心脏伤害等）将同步上传至 Steam。</string>
     <string name="settings_steam_services_risk_warning_title">警告</string>
     <string name="settings_steam_services_risk_warning_body">该功能为 Steam 客户端协议的第三方实现，虽然目前暂无证据表明该行为会对账号造成影响，但仍旧存在未知风险，启动器不会对该风险承担任何责任，启用该功能前请三思！</string>
     <string name="settings_steam_services_risk_warning_confirm">启用</string>

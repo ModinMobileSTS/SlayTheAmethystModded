@@ -59,6 +59,7 @@ final class AmethystSteamRuntime {
     private static final String PROP_AVATAR_REQUEST_PATH = "amethyst.steam.avatar_request_path";
     private static final String PROP_USERSTATS_REQUEST_PATH = "amethyst.steam.userstats_request_path";
     private static final String PROP_USERSTATS_RESPONSE_DIR = "amethyst.steam.userstats_response_dir";
+    private static final String PROP_LEADERBOARD_UPLOAD_ENABLED = "amethyst.steam.leaderboard_upload_enabled";
     private static final String PROP_BRIDGE_MODE = "amethyst.bridge.mode";
     private static final String PROP_RICH_PRESENCE_PATH = "amethyst.richpresence.path";
     private static final String PROP_ACHIEVEMENT_REQUEST_PATH = "amethyst.achievement.request_path";
@@ -72,16 +73,22 @@ final class AmethystSteamRuntime {
     private static final long AVATAR_RETRY_COOLDOWN_MS = 60_000L;
     private static final int MAX_PENDING_USERSTATS_REQUESTS = 32;
     private static final long USERSTATS_POLL_INTERVAL_MS = 50L;
-    private static final long USERSTATS_PENDING_TIMEOUT_MS = 15_000L;
+    private static final long USERSTATS_PENDING_TIMEOUT_MS = 25_000L;
+    private static final long USERSTATS_RESYNC_AFTER_MS = 3_000L;
+    private static final long USERSTATS_AUTO_FLUSH_DEBOUNCE_MS = 1_500L;
     private static final long LEADERBOARD_META_TTL_MS = 5L * 60L * 1000L;
     private static final int MAX_CACHED_LEADERBOARD_ENTRIES_HANDLES = 32;
     private static final int MAX_RESOLVED_PERSONA_NAMES = 2048;
     private static final int MAX_LEADERBOARD_USERS_PER_QUERY = 100;
+    private static final int MAX_LEADERBOARD_DETAILS = 64;
     private static final String USERSTATS_IPC_SCHEMA = "schema=1";
     private static final String OP_FIND_LB = "find_lb";
     private static final String OP_GET_LB_ENTRIES = "get_lb_entries";
+    private static final String OP_UPLOAD_LB_SCORE = "upload_lb_score";
     private static final String OP_GLOBAL_STATS = "global_stats";
     private static final String OP_CURRENT_PLAYERS = "current_players";
+    private static final String OP_GET_USER_STATS = "get_user_stats";
+    private static final String OP_STORE_USER_STATS = "store_user_stats";
     private static final String FRIENDS_CATALOG_SCHEMA_PREFIX = "schema=1";
     private static final String ZERO_AVATAR_HASH = "0000000000000000000000000000000000000000";
 
@@ -97,6 +104,7 @@ final class AmethystSteamRuntime {
     private static final AtomicInteger IMAGE_HANDLE_SEQ = new AtomicInteger(0);
     private static final AtomicLong AVATAR_REQUEST_SEQ = new AtomicLong(0L);
     private static final AtomicLong USERSTATS_REQUEST_SEQ = new AtomicLong(0L);
+    private static final AtomicLong USERSTATS_FILE_SEQ = new AtomicLong(0L);
     private static final ConcurrentHashMap<Long, Object> CALLBACKS = new ConcurrentHashMap<Long, Object>();
     private static final CopyOnWriteArrayList<SteamUserStatsCallbackAdapter> USER_STATS_ADAPTERS =
             new CopyOnWriteArrayList<SteamUserStatsCallbackAdapter>();
@@ -121,6 +129,8 @@ final class AmethystSteamRuntime {
     private static final Object STATE_LOCK = new Object();
     private static final Map<String, Integer> INT_STATS = new LinkedHashMap<String, Integer>();
     private static final Map<String, Float> FLOAT_STATS = new LinkedHashMap<String, Float>();
+    private static final Map<String, Integer> DIRTY_INT_STATS = new LinkedHashMap<String, Integer>();
+    private static final Map<String, Float> DIRTY_FLOAT_STATS = new LinkedHashMap<String, Float>();
     private static final Map<String, Boolean> ACHIEVEMENTS = new LinkedHashMap<String, Boolean>();
     private static final Map<String, String> RICH_PRESENCE = new LinkedHashMap<String, String>();
     private static final List<String> PENDING_ACHIEVEMENT_CALLBACKS = new ArrayList<String>();
@@ -161,7 +171,11 @@ final class AmethystSteamRuntime {
     private static volatile long cachedFriendsLength = -1L;
     private static volatile long lastAvatarPollMs = 0L;
     private static volatile long lastUserStatsPollMs = 0L;
+    private static volatile long lastStatDirtyAtMs = 0L;
+    private static volatile boolean initialUserStatsPrefetchRequested = false;
     static volatile long userStatsTimeoutMsOverride = 0L;
+    static volatile long userStatsResyncAfterMsOverride = 0L;
+    static volatile long userStatsAutoFlushDebounceMsOverride = -1L;
 
     private static Field installInfoFolderField;
     private static Field installInfoSizeField;
@@ -291,7 +305,10 @@ final class AmethystSteamRuntime {
         final String op;
         final String wireLine;
         final long leaderboardHandle;
+        final int uploadedScore;
+        final boolean notifyAllAdapters;
         final long requestedAtMs;
+        boolean resynced;
 
         PendingUserStatsRequest(
                 long requestId,
@@ -299,6 +316,8 @@ final class AmethystSteamRuntime {
                 String op,
                 String wireLine,
                 long leaderboardHandle,
+                int uploadedScore,
+                boolean notifyAllAdapters,
                 long requestedAtMs
         ) {
             this.requestId = requestId;
@@ -306,6 +325,8 @@ final class AmethystSteamRuntime {
             this.op = op;
             this.wireLine = wireLine;
             this.leaderboardHandle = leaderboardHandle;
+            this.uploadedScore = uploadedScore;
+            this.notifyAllAdapters = notifyAllAdapters;
             this.requestedAtMs = requestedAtMs;
         }
     }
@@ -317,10 +338,15 @@ final class AmethystSteamRuntime {
         startedAtMillis = System.currentTimeMillis();
         RUNNING.set(true);
         ensureStatsLoaded();
+        if (isUserStatsIpcConfigured() && !initialUserStatsPrefetchRequested) {
+            initialUserStatsPrefetchRequested = true;
+            submitGetUserStatsIpcRequest(false);
+        }
         return true;
     }
 
     static void shutdown() {
+        flushDirtyUserStatsIfDue(true);
         RUNNING.set(false);
         CALLBACK_QUEUE.clear();
         CALLBACKS.clear();
@@ -339,10 +365,17 @@ final class AmethystSteamRuntime {
 
     /** Test helper to clear cached runtime state between test cases. */
     static void resetForTests() {
-        shutdown();
+        RUNNING.set(false);
+        CALLBACK_QUEUE.clear();
+        CALLBACKS.clear();
+        USER_STATS_ADAPTERS.clear();
+        FRIENDS_ADAPTERS.clear();
+        UGC_QUERIES.clear();
         synchronized (STATE_LOCK) {
             INT_STATS.clear();
             FLOAT_STATS.clear();
+            DIRTY_INT_STATS.clear();
+            DIRTY_FLOAT_STATS.clear();
             ACHIEVEMENTS.clear();
             RICH_PRESENCE.clear();
             PENDING_ACHIEVEMENT_CALLBACKS.clear();
@@ -366,12 +399,17 @@ final class AmethystSteamRuntime {
             cachedFriendsLength = -1L;
             lastAvatarPollMs = 0L;
             lastUserStatsPollMs = 0L;
+            lastStatDirtyAtMs = 0L;
+            initialUserStatsPrefetchRequested = false;
             userStatsTimeoutMsOverride = 0L;
+            userStatsResyncAfterMsOverride = 0L;
+            userStatsAutoFlushDebounceMsOverride = -1L;
             AVATAR_BY_HANDLE.clear();
             AVATAR_HANDLE_BY_KEY.clear();
             IMAGE_HANDLE_SEQ.set(0);
             AVATAR_REQUEST_SEQ.set(0L);
             USERSTATS_REQUEST_SEQ.set(0L);
+            USERSTATS_FILE_SEQ.set(0L);
             LEADERBOARDS_BY_HANDLE.clear();
             LEADERBOARD_HANDLES.clear();
             GLOBAL_STATS_BY_NAME.clear();
@@ -426,6 +464,7 @@ final class AmethystSteamRuntime {
 
     static void runCallbacks() {
         pollPendingAvatarRequests();
+        flushDirtyUserStatsIfDue(false);
         pollPendingUserStatsRequests();
         int remaining = Math.max(64, CALLBACK_QUEUE.size());
         while (remaining-- > 0) {
@@ -1220,6 +1259,17 @@ final class AmethystSteamRuntime {
         }
     }
 
+    static boolean requestCurrentStats() {
+        ensureStatsLoaded();
+        if (isUserStatsIpcConfigured()) {
+            if (submitGetUserStatsIpcRequest(true)) {
+                return true;
+            }
+        }
+        enqueueUserStatsReceivedCallback(getAppId(), getSteamId(), STEAM_RESULT_OK);
+        return true;
+    }
+
     static boolean getStatInt(String name, int[] value) {
         if (name == null || value == null || value.length == 0) return false;
         ensureStatsLoaded();
@@ -1236,6 +1286,8 @@ final class AmethystSteamRuntime {
         ensureStatsLoaded();
         synchronized (STATE_LOCK) {
             INT_STATS.put(name, value);
+            DIRTY_INT_STATS.put(name, value);
+            lastStatDirtyAtMs = System.currentTimeMillis();
             return true;
         }
     }
@@ -1256,6 +1308,8 @@ final class AmethystSteamRuntime {
         ensureStatsLoaded();
         synchronized (STATE_LOCK) {
             FLOAT_STATS.put(name, value);
+            DIRTY_FLOAT_STATS.put(name, value);
+            lastStatDirtyAtMs = System.currentTimeMillis();
             return true;
         }
     }
@@ -1296,6 +1350,8 @@ final class AmethystSteamRuntime {
         synchronized (STATE_LOCK) {
             INT_STATS.clear();
             FLOAT_STATS.clear();
+            DIRTY_INT_STATS.clear();
+            DIRTY_FLOAT_STATS.clear();
             if (achievementsToo) {
                 ACHIEVEMENTS.clear();
             }
@@ -1328,25 +1384,76 @@ final class AmethystSteamRuntime {
         ensureStatsLoaded();
         final List<String> newlyUnlocked;
         final List<String> allUnlocked;
+        final Map<String, Integer> dirtyInts;
+        final Map<String, Float> dirtyFloats;
         Properties props = new Properties();
         synchronized (STATE_LOCK) {
-            for (Map.Entry<String, Integer> entry : INT_STATS.entrySet()) {
-                props.setProperty("i." + entry.getKey(), Integer.toString(entry.getValue()));
-            }
-            for (Map.Entry<String, Float> entry : FLOAT_STATS.entrySet()) {
-                props.setProperty("f." + entry.getKey(), Float.toString(entry.getValue()));
-            }
+            populateStatsPropertiesLocked(props);
             allUnlocked = new ArrayList<String>();
             for (Map.Entry<String, Boolean> entry : ACHIEVEMENTS.entrySet()) {
-                props.setProperty("a." + entry.getKey(), Boolean.toString(entry.getValue()));
                 if (Boolean.TRUE.equals(entry.getValue())) {
                     allUnlocked.add(entry.getKey());
                 }
             }
             newlyUnlocked = new ArrayList<String>(PENDING_ACHIEVEMENT_CALLBACKS);
             PENDING_ACHIEVEMENT_CALLBACKS.clear();
+            dirtyInts = new LinkedHashMap<String, Integer>(DIRTY_INT_STATS);
+            dirtyFloats = new LinkedHashMap<String, Float>(DIRTY_FLOAT_STATS);
+            DIRTY_INT_STATS.clear();
+            DIRTY_FLOAT_STATS.clear();
+            lastStatDirtyAtMs = 0L;
         }
 
+        writeStatsPropertiesFile(props);
+
+        // In vanilla mode AchievementBridge (from amethyst-runtime-compat) is not loaded;
+        // forward achievement sync requests directly via the same launcher IPC file.
+        if (isVanillaBridgeMode() && !newlyUnlocked.isEmpty()) {
+            writeVanillaAchievementSyncRequest(allUnlocked);
+        }
+
+        final long gameId = getAppId();
+        boolean dispatchedRemoteStore = false;
+        if (isUserStatsIpcConfigured()
+                && isLeaderboardUploadEnabled()
+                && (!dirtyInts.isEmpty() || !dirtyFloats.isEmpty())) {
+            dispatchedRemoteStore = submitStoreUserStatsIpcRequest(dirtyInts, dirtyFloats, true);
+        }
+
+        if (!newlyUnlocked.isEmpty() || !dispatchedRemoteStore) {
+            final boolean emitStoredNow = !dispatchedRemoteStore;
+            enqueueCallback(new Runnable() {
+                @Override
+                public void run() {
+                    List<SteamUserStatsCallbackAdapter> adapters = getUserStatsAdapters();
+                    for (int i = 0; i < adapters.size(); i++) {
+                        SteamUserStatsCallbackAdapter adapter = adapters.get(i);
+                        for (int j = 0; j < newlyUnlocked.size(); j++) {
+                            adapter.onUserAchievementStored(gameId, false, newlyUnlocked.get(j), 0, 0);
+                        }
+                        if (emitStoredNow) {
+                            adapter.onUserStatsStored(gameId, STEAM_RESULT_OK);
+                        }
+                    }
+                }
+            });
+        }
+        return true;
+    }
+
+    private static void populateStatsPropertiesLocked(Properties props) {
+        for (Map.Entry<String, Integer> entry : INT_STATS.entrySet()) {
+            props.setProperty("i." + entry.getKey(), Integer.toString(entry.getValue()));
+        }
+        for (Map.Entry<String, Float> entry : FLOAT_STATS.entrySet()) {
+            props.setProperty("f." + entry.getKey(), Float.toString(entry.getValue()));
+        }
+        for (Map.Entry<String, Boolean> entry : ACHIEVEMENTS.entrySet()) {
+            props.setProperty("a." + entry.getKey(), Boolean.toString(entry.getValue()));
+        }
+    }
+
+    private static void writeStatsPropertiesFile(Properties props) {
         File target = getStatsFile();
         try {
             File parent = target.getParentFile();
@@ -1360,28 +1467,38 @@ final class AmethystSteamRuntime {
             moveAtomically(temp, target);
         } catch (IOException ignored) {
         }
+    }
 
-        // In vanilla mode AchievementBridge (from amethyst-runtime-compat) is not loaded;
-        // forward achievement sync requests directly via the same launcher IPC file.
-        if (isVanillaBridgeMode() && !newlyUnlocked.isEmpty()) {
-            writeVanillaAchievementSyncRequest(allUnlocked);
+    private static void flushDirtyUserStatsIfDue(boolean force) {
+        if (!isUserStatsIpcConfigured()) {
+            return;
         }
-
-        final long gameId = getAppId();
-        enqueueCallback(new Runnable() {
-            @Override
-            public void run() {
-                List<SteamUserStatsCallbackAdapter> adapters = getUserStatsAdapters();
-                for (int i = 0; i < adapters.size(); i++) {
-                    SteamUserStatsCallbackAdapter adapter = adapters.get(i);
-                    for (int j = 0; j < newlyUnlocked.size(); j++) {
-                        adapter.onUserAchievementStored(gameId, false, newlyUnlocked.get(j), 0, 0);
-                    }
-                    adapter.onUserStatsStored(gameId, STEAM_RESULT_OK);
-                }
+        long now = System.currentTimeMillis();
+        long debounceMs = userStatsAutoFlushDebounceMsOverride >= 0L
+                ? userStatsAutoFlushDebounceMsOverride
+                : USERSTATS_AUTO_FLUSH_DEBOUNCE_MS;
+        Map<String, Integer> dirtyInts;
+        Map<String, Float> dirtyFloats;
+        Properties props = null;
+        synchronized (STATE_LOCK) {
+            if (DIRTY_INT_STATS.isEmpty() && DIRTY_FLOAT_STATS.isEmpty()) {
+                return;
             }
-        });
-        return true;
+            if (!force && now - lastStatDirtyAtMs < debounceMs) {
+                return;
+            }
+            dirtyInts = new LinkedHashMap<String, Integer>(DIRTY_INT_STATS);
+            dirtyFloats = new LinkedHashMap<String, Float>(DIRTY_FLOAT_STATS);
+            DIRTY_INT_STATS.clear();
+            DIRTY_FLOAT_STATS.clear();
+            lastStatDirtyAtMs = 0L;
+            props = new Properties();
+            populateStatsPropertiesLocked(props);
+        }
+        writeStatsPropertiesFile(props);
+        if (isLeaderboardUploadEnabled()) {
+            submitStoreUserStatsIpcRequest(dirtyInts, dirtyFloats, false);
+        }
     }
 
     static long getOrCreateLeaderboardHandle(String name) {
@@ -1433,6 +1550,10 @@ final class AmethystSteamRuntime {
         return getUserStatsRequestFile() != null && getUserStatsResponseDir() != null;
     }
 
+    static boolean isLeaderboardUploadEnabled() {
+        return Boolean.parseBoolean(trimOrEmpty(System.getProperty(PROP_LEADERBOARD_UPLOAD_ENABLED)));
+    }
+
     static long findLeaderboard(long callback, String leaderboardName) {
         return findLeaderboardInternal(callback, leaderboardName, false, 0, 0);
     }
@@ -1470,7 +1591,7 @@ final class AmethystSteamRuntime {
         String wire = reqId + "\t" + OP_FIND_LB + "\t" + getAppId() + "\t"
                 + encodeBase64(trimmedName) + "\t" + (createIfNotFound ? "1" : "0") + "\t"
                 + sortMethod + "\t" + displayType;
-        if (!submitUserStatsIpcRequest(reqId, callback, OP_FIND_LB, wire, 0L)) {
+        if (!submitUserStatsIpcRequest(reqId, callback, OP_FIND_LB, wire, 0L, 0, false)) {
             enqueueLeaderboardFindCallback(callback, 0L, false);
         }
         return nextHandle();
@@ -1522,7 +1643,7 @@ final class AmethystSteamRuntime {
         String wire = reqId + "\t" + OP_GET_LB_ENTRIES + "\t" + getAppId() + "\t"
                 + leaderboard + "\t" + dataRequest + "\t" + rangeStart + "\t" + rangeEnd + "\t"
                 + userIdsCsv.toString();
-        if (!submitUserStatsIpcRequest(reqId, callback, OP_GET_LB_ENTRIES, wire, leaderboard)) {
+        if (!submitUserStatsIpcRequest(reqId, callback, OP_GET_LB_ENTRIES, wire, leaderboard, 0, false)) {
             enqueueLeaderboardEntriesCallback(callback, leaderboard, 0L, 0);
         }
         return nextHandle();
@@ -1566,7 +1687,7 @@ final class AmethystSteamRuntime {
         int clampedDays = Math.max(0, Math.min(60, historyDays));
         long reqId = USERSTATS_REQUEST_SEQ.incrementAndGet();
         String wire = reqId + "\t" + OP_GLOBAL_STATS + "\t" + getAppId() + "\t" + clampedDays;
-        if (!submitUserStatsIpcRequest(reqId, callback, OP_GLOBAL_STATS, wire, 0L)) {
+        if (!submitUserStatsIpcRequest(reqId, callback, OP_GLOBAL_STATS, wire, 0L, 0, false)) {
             enqueueGlobalStatsCallback(callback, getAppId(), STEAM_RESULT_FAIL);
         }
         return nextHandle();
@@ -1622,6 +1743,66 @@ final class AmethystSteamRuntime {
         return n;
     }
 
+    static long uploadLeaderboardScore(
+            long callback,
+            long leaderboard,
+            int method,
+            int score,
+            int[] scoreDetails,
+            int scoreDetailsCount
+    ) {
+        if (!isUserStatsIpcConfigured() || !isLeaderboardUploadEnabled()) {
+            enqueueLeaderboardUploadCallback(callback, true, leaderboard, score, true, 1, 0);
+            return nextHandle();
+        }
+        if (leaderboard <= 0L) {
+            enqueueLeaderboardUploadCallback(callback, false, leaderboard, score, false, 0, 0);
+            return nextHandle();
+        }
+        String b64Details = encodeLittleEndianIntArrayBase64(scoreDetails, scoreDetailsCount);
+        long reqId = USERSTATS_REQUEST_SEQ.incrementAndGet();
+        String wire = reqId + "\t" + OP_UPLOAD_LB_SCORE + "\t" + getAppId() + "\t"
+                + leaderboard + "\t" + method + "\t" + score + "\t" + b64Details;
+        if (!submitUserStatsIpcRequest(reqId, callback, OP_UPLOAD_LB_SCORE, wire, leaderboard, score, false)) {
+            enqueueLeaderboardUploadCallback(callback, false, leaderboard, score, false, 0, 0);
+        }
+        return nextHandle();
+    }
+
+    private static boolean submitGetUserStatsIpcRequest(boolean notifyAllAdapters) {
+        long reqId = USERSTATS_REQUEST_SEQ.incrementAndGet();
+        String wire = reqId + "\t" + OP_GET_USER_STATS + "\t" + getAppId();
+        return submitUserStatsIpcRequest(reqId, 0L, OP_GET_USER_STATS, wire, 0L, 0, notifyAllAdapters);
+    }
+
+    private static boolean submitStoreUserStatsIpcRequest(
+            Map<String, Integer> dirtyInts,
+            Map<String, Float> dirtyFloats,
+            boolean notifyAllAdapters
+    ) {
+        StringBuilder entries = new StringBuilder();
+        for (Map.Entry<String, Integer> entry : dirtyInts.entrySet()) {
+            String key = entry.getKey();
+            Integer val = entry.getValue();
+            if (key == null || key.isEmpty() || val == null) continue;
+            if (entries.length() > 0) entries.append(',');
+            entries.append(encodeBase64(key)).append(":I:").append(val.intValue());
+        }
+        for (Map.Entry<String, Float> entry : dirtyFloats.entrySet()) {
+            String key = entry.getKey();
+            Float val = entry.getValue();
+            if (key == null || key.isEmpty() || val == null) continue;
+            if (entries.length() > 0) entries.append(',');
+            entries.append(encodeBase64(key)).append(":F:").append(Float.floatToRawIntBits(val.floatValue()));
+        }
+        if (entries.length() == 0) {
+            return false;
+        }
+        long reqId = USERSTATS_REQUEST_SEQ.incrementAndGet();
+        String wire = reqId + "\t" + OP_STORE_USER_STATS + "\t" + getAppId() + "\t" + entries.toString();
+        return submitUserStatsIpcRequest(reqId, 0L, OP_STORE_USER_STATS, wire, 0L, 0, notifyAllAdapters);
+    }
+
     static long getNumberOfCurrentPlayers(long callback) {
         if (!isUserStatsIpcConfigured()) {
             enqueueCurrentPlayersCallback(callback, true, 1);
@@ -1629,7 +1810,7 @@ final class AmethystSteamRuntime {
         }
         long reqId = USERSTATS_REQUEST_SEQ.incrementAndGet();
         String wire = reqId + "\t" + OP_CURRENT_PLAYERS + "\t" + getAppId();
-        if (!submitUserStatsIpcRequest(reqId, callback, OP_CURRENT_PLAYERS, wire, 0L)) {
+        if (!submitUserStatsIpcRequest(reqId, callback, OP_CURRENT_PLAYERS, wire, 0L, 0, false)) {
             enqueueCurrentPlayersCallback(callback, false, 0);
         }
         return nextHandle();
@@ -1647,7 +1828,9 @@ final class AmethystSteamRuntime {
             long callbackHandle,
             String op,
             String wireLine,
-            long leaderboardHandle
+            long leaderboardHandle,
+            int uploadedScore,
+            boolean notifyAllAdapters
     ) {
         File requestFile = getUserStatsRequestFile();
         File responseDir = getUserStatsResponseDir();
@@ -1662,7 +1845,16 @@ final class AmethystSteamRuntime {
             }
             PENDING_USERSTATS_REQUESTS.put(
                     reqId,
-                    new PendingUserStatsRequest(reqId, callbackHandle, op, wireLine, leaderboardHandle, now)
+                    new PendingUserStatsRequest(
+                            reqId,
+                            callbackHandle,
+                            op,
+                            wireLine,
+                            leaderboardHandle,
+                            uploadedScore,
+                            notifyAllAdapters,
+                            now
+                    )
             );
             lastUserStatsPollMs = 0L;
             snapshot = new ArrayList<PendingUserStatsRequest>(PENDING_USERSTATS_REQUESTS.values());
@@ -1673,7 +1865,7 @@ final class AmethystSteamRuntime {
 
     private static void writeUserStatsRequestsFile(File requestFile, List<PendingUserStatsRequest> requests) {
         StringBuilder sb = new StringBuilder();
-        sb.append("#seq=").append(USERSTATS_REQUEST_SEQ.get()).append('\n');
+        sb.append("#seq=").append(USERSTATS_FILE_SEQ.incrementAndGet()).append('\n');
         for (int i = 0; i < requests.size(); i++) {
             sb.append(requests.get(i).wireLine).append('\n');
         }
@@ -1696,6 +1888,8 @@ final class AmethystSteamRuntime {
             snapshot = new ArrayList<PendingUserStatsRequest>(PENDING_USERSTATS_REQUESTS.values());
         }
         long timeoutMs = userStatsTimeoutMsOverride > 0L ? userStatsTimeoutMsOverride : USERSTATS_PENDING_TIMEOUT_MS;
+        long resyncAfterMs = userStatsResyncAfterMsOverride > 0L ? userStatsResyncAfterMsOverride : USERSTATS_RESYNC_AFTER_MS;
+        boolean needsResyncRewrite = false;
         for (int i = 0; i < snapshot.size(); i++) {
             PendingUserStatsRequest req = snapshot.get(i);
             File respFile = new File(responseDir, "resp_" + req.requestId + ".tsv");
@@ -1715,6 +1909,28 @@ final class AmethystSteamRuntime {
                     PENDING_USERSTATS_REQUESTS.remove(req.requestId);
                 }
                 dispatchUserStatsTimeout(req);
+            } else if (resyncAfterMs > 0L && now - req.requestedAtMs >= resyncAfterMs) {
+                synchronized (STATE_LOCK) {
+                    PendingUserStatsRequest current = PENDING_USERSTATS_REQUESTS.get(req.requestId);
+                    if (current != null && !current.resynced) {
+                        current.resynced = true;
+                        needsResyncRewrite = true;
+                    }
+                }
+            }
+        }
+        if (needsResyncRewrite) {
+            File requestFile = getUserStatsRequestFile();
+            if (requestFile != null) {
+                List<PendingUserStatsRequest> pendingNow;
+                synchronized (STATE_LOCK) {
+                    pendingNow = PENDING_USERSTATS_REQUESTS.isEmpty()
+                            ? null
+                            : new ArrayList<PendingUserStatsRequest>(PENDING_USERSTATS_REQUESTS.values());
+                }
+                if (pendingNow != null) {
+                    writeUserStatsRequestsFile(requestFile, pendingNow);
+                }
             }
         }
     }
@@ -1724,10 +1940,21 @@ final class AmethystSteamRuntime {
             enqueueLeaderboardFindCallback(req.callbackHandle, 0L, false);
         } else if (OP_GET_LB_ENTRIES.equals(req.op)) {
             enqueueLeaderboardEntriesCallback(req.callbackHandle, req.leaderboardHandle, 0L, 0);
+        } else if (OP_UPLOAD_LB_SCORE.equals(req.op)) {
+            enqueueLeaderboardUploadCallback(req.callbackHandle, false, req.leaderboardHandle, req.uploadedScore, false, 0, 0);
         } else if (OP_GLOBAL_STATS.equals(req.op)) {
             enqueueGlobalStatsCallback(req.callbackHandle, getAppId(), STEAM_RESULT_FAIL);
         } else if (OP_CURRENT_PLAYERS.equals(req.op)) {
             enqueueCurrentPlayersCallback(req.callbackHandle, false, 0);
+        } else if (OP_GET_USER_STATS.equals(req.op)) {
+            if (req.notifyAllAdapters) {
+                // Fall back to local cached stats so offline play still receives onUserStatsReceived(OK).
+                enqueueUserStatsReceivedCallback(getAppId(), getSteamId(), STEAM_RESULT_OK);
+            }
+        } else if (OP_STORE_USER_STATS.equals(req.op)) {
+            if (req.notifyAllAdapters) {
+                enqueueUserStatsStoredCallback(getAppId(), STEAM_RESULT_FAIL);
+            }
         }
     }
 
@@ -1878,10 +2105,117 @@ final class AmethystSteamRuntime {
             enqueueGlobalStatsCallback(req.callbackHandle, gameId, STEAM_RESULT_OK);
             return;
         }
+        if (OP_UPLOAD_LB_SCORE.equals(op)) {
+            if (!ok || header.length < 9) {
+                enqueueLeaderboardUploadCallback(req.callbackHandle, false, req.leaderboardHandle, req.uploadedScore, false, 0, 0);
+                return;
+            }
+            long lbId = parseLong(header[4], req.leaderboardHandle);
+            int respScore = parseInt(header[5], req.uploadedScore);
+            boolean scoreChanged = "1".equals(header[6]);
+            int globalRankNew = Math.max(0, parseInt(header[7], 0));
+            int globalRankPrevious = Math.max(0, parseInt(header[8], 0));
+            int totalEntryCount = header.length >= 10 ? parseInt(header[9], -1) : -1;
+            if (lbId > 0L && totalEntryCount >= 0) {
+                LeaderboardMeta existing = LEADERBOARDS_BY_HANDLE.get(lbId);
+                if (existing != null) {
+                    LEADERBOARDS_BY_HANDLE.put(
+                            lbId,
+                            new LeaderboardMeta(
+                                    existing.handle,
+                                    existing.name,
+                                    totalEntryCount,
+                                    existing.sortMethod,
+                                    existing.displayType,
+                                    System.currentTimeMillis()
+                            )
+                    );
+                }
+            }
+            enqueueLeaderboardUploadCallback(
+                    req.callbackHandle,
+                    true,
+                    lbId > 0L ? lbId : req.leaderboardHandle,
+                    respScore,
+                    scoreChanged,
+                    globalRankNew,
+                    globalRankPrevious
+            );
+            return;
+        }
+        if (OP_GET_USER_STATS.equals(op)) {
+            long gameId = header.length >= 5 ? parseLong(header[4], getAppId()) : getAppId();
+            long userId = header.length >= 6 ? parseLong(header[5], getSteamId()) : getSteamId();
+            if (ok) {
+                Properties mergedProps = null;
+                synchronized (STATE_LOCK) {
+                    ensureStatsLoaded();
+                    boolean changed = false;
+                    for (int i = 1; i < lines.size(); i++) {
+                        String line = lines.get(i);
+                        if (line == null || line.isEmpty()) continue;
+                        String[] cols = line.split("\t", -1);
+                        if (cols.length < 3) continue;
+                        String statName;
+                        try {
+                            statName = decodeBase64(cols[0]);
+                        } catch (IllegalArgumentException ignored) {
+                            continue;
+                        }
+                        if (statName.isEmpty()) continue;
+                        int rawBits = parseInt(cols[2], 0);
+                        if ("F".equals(cols[1])) {
+                            if (!DIRTY_FLOAT_STATS.containsKey(statName)) {
+                                FLOAT_STATS.put(statName, Float.intBitsToFloat(rawBits));
+                                changed = true;
+                            }
+                        } else {
+                            if (!DIRTY_INT_STATS.containsKey(statName)) {
+                                INT_STATS.put(statName, rawBits);
+                                changed = true;
+                            }
+                        }
+                    }
+                    if (changed) {
+                        mergedProps = new Properties();
+                        populateStatsPropertiesLocked(mergedProps);
+                    }
+                }
+                if (mergedProps != null) {
+                    writeStatsPropertiesFile(mergedProps);
+                }
+            }
+            if (req.notifyAllAdapters) {
+                enqueueUserStatsReceivedCallback(gameId, isValidSteamId(userId) ? userId : getSteamId(), STEAM_RESULT_OK);
+            }
+            return;
+        }
+        if (OP_STORE_USER_STATS.equals(op)) {
+            long gameId = header.length >= 5 ? parseLong(header[4], getAppId()) : getAppId();
+            if (req.notifyAllAdapters) {
+                enqueueUserStatsStoredCallback(gameId, ok ? STEAM_RESULT_OK : STEAM_RESULT_FAIL);
+            }
+            return;
+        }
         if (OP_CURRENT_PLAYERS.equals(op)) {
             int playerCount = header.length >= 5 ? Math.max(0, parseInt(header[4], 0)) : 0;
             enqueueCurrentPlayersCallback(req.callbackHandle, ok, ok ? playerCount : 0);
         }
+    }
+
+    private static String encodeLittleEndianIntArrayBase64(int[] details, int count) {
+        if (details == null || count <= 0) {
+            return "";
+        }
+        int limit = Math.min(Math.min(details.length, count), MAX_LEADERBOARD_DETAILS);
+        if (limit <= 0) {
+            return "";
+        }
+        ByteBuffer buf = ByteBuffer.allocate(limit * 4).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < limit; i++) {
+            buf.putInt(details[i]);
+        }
+        return Base64.getEncoder().encodeToString(buf.array());
     }
 
     private static int[] decodeLittleEndianIntArrayBase64(String encoded) {
@@ -1954,6 +2288,57 @@ final class AmethystSteamRuntime {
                 }
             });
         }
+    }
+
+    private static void enqueueLeaderboardUploadCallback(
+            long callbackHandle,
+            final boolean success,
+            final long leaderboardHandle,
+            final int score,
+            final boolean scoreChanged,
+            final int globalRankNew,
+            final int globalRankPrevious
+    ) {
+        final SteamUserStatsCallbackAdapter adapter = getCallback(callbackHandle, SteamUserStatsCallbackAdapter.class);
+        if (adapter != null) {
+            enqueueCallback(new Runnable() {
+                @Override
+                public void run() {
+                    adapter.onLeaderboardScoreUploaded(
+                            success,
+                            leaderboardHandle,
+                            score,
+                            scoreChanged,
+                            globalRankNew,
+                            globalRankPrevious
+                    );
+                }
+            });
+        }
+    }
+
+    private static void enqueueUserStatsReceivedCallback(final long gameId, final long userId, final int result) {
+        enqueueCallback(new Runnable() {
+            @Override
+            public void run() {
+                List<SteamUserStatsCallbackAdapter> adapters = getUserStatsAdapters();
+                for (int i = 0; i < adapters.size(); i++) {
+                    adapters.get(i).onUserStatsReceived(gameId, userId, result);
+                }
+            }
+        });
+    }
+
+    private static void enqueueUserStatsStoredCallback(final long gameId, final int result) {
+        enqueueCallback(new Runnable() {
+            @Override
+            public void run() {
+                List<SteamUserStatsCallbackAdapter> adapters = getUserStatsAdapters();
+                for (int i = 0; i < adapters.size(); i++) {
+                    adapters.get(i).onUserStatsStored(gameId, result);
+                }
+            }
+        });
     }
 
     // ---- Rich Presence ----

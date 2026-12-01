@@ -630,6 +630,7 @@ internal fun LauncherSettingsMarketCloudScreenContent(
     onRichPresenceDisplayPreferencesChanged: (RichPresenceDisplayPreferences) -> Unit = {},
     onSteamAchievementSyncChanged: (Boolean) -> Unit = {},
     onAchievementUnlockNotificationChanged: (Boolean) -> Unit = {},
+    onSteamLeaderboardUploadChanged: (Boolean) -> Unit = {},
     onOpenSteamCloudSaveSettings: () -> Unit = {},
     onClearSteamCloudCredentials: () -> Unit = {},
     onClearSteamCloudNetworkCache: () -> Unit = {},
@@ -650,6 +651,7 @@ internal fun LauncherSettingsMarketCloudScreenContent(
         onRichPresenceDisplayPreferencesChanged = onRichPresenceDisplayPreferencesChanged,
         onSteamAchievementSyncChanged = onSteamAchievementSyncChanged,
         onAchievementUnlockNotificationChanged = onAchievementUnlockNotificationChanged,
+        onSteamLeaderboardUploadChanged = onSteamLeaderboardUploadChanged,
         onOpenSteamCloudSaveSettings = onOpenSteamCloudSaveSettings,
         onClearSteamCloudCredentials = onClearSteamCloudCredentials,
         onClearSteamCloudNetworkCache = onClearSteamCloudNetworkCache,
@@ -703,6 +705,14 @@ internal fun LauncherSettingsMarketCloudScreenContent(
                 uiState = uiState,
                 actions = steamActions,
                 groupTitle = stringResource(R.string.settings_steam_services_achievement_section_title),
+                trailingHeader = requiresPurchaseAction,
+            )
+        }
+        item(key = "steam_leaderboard_group") {
+            SteamLeaderboardSection(
+                uiState = uiState,
+                actions = steamActions,
+                groupTitle = stringResource(R.string.settings_steam_services_leaderboard_section_title),
                 trailingHeader = requiresPurchaseAction,
             )
         }

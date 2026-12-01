@@ -272,6 +272,8 @@ object LauncherConfig {
         "sling_break_audio_debug_mode"
     private const val PREF_KEY_STEAM_ACHIEVEMENT_SYNC_ENABLED =
         "steam_achievement_sync_enabled"
+    private const val PREF_KEY_STEAM_LEADERBOARD_UPLOAD_ENABLED =
+        "steam_leaderboard_upload_enabled"
     private const val PREF_KEY_ACHIEVEMENT_UNLOCK_NOTIFICATION_ENABLED =
         "achievement_unlock_notification_enabled"
     private const val PREF_KEY_USE_LOCAL_TEST_CLOUD_CONTROL =
@@ -709,6 +711,19 @@ object LauncherConfig {
     fun setSteamAchievementSyncEnabled(context: Context, enabled: Boolean) {
         prefs(context, crossProcess = true).edit(commit = true) {
             putBoolean(PREF_KEY_STEAM_ACHIEVEMENT_SYNC_ENABLED, enabled)
+        }
+    }
+
+    fun isSteamLeaderboardUploadEnabled(context: Context): Boolean {
+        return prefs(context, crossProcess = true).getBoolean(
+            PREF_KEY_STEAM_LEADERBOARD_UPLOAD_ENABLED,
+            false,
+        )
+    }
+
+    fun setSteamLeaderboardUploadEnabled(context: Context, enabled: Boolean) {
+        prefs(context, crossProcess = true).edit(commit = true) {
+            putBoolean(PREF_KEY_STEAM_LEADERBOARD_UPLOAD_ENABLED, enabled)
         }
     }
 

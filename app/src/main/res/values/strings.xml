@@ -1778,6 +1778,10 @@ Patch rule: keep Ori full-resolution glow/bloom rendering, but replace the blur 
     <string name="settings_steam_services_achievement_notification_enabled_title">Achievement unlock notifications</string>
     <string name="settings_steam_services_achievement_notification_disabled_title">Achievement unlock notifications: Disabled</string>
     <string name="settings_steam_services_achievement_notification_desc">Show a popup when an official achievement is completed. This setting is independent of Steam achievement sync.</string>
+    <string name="settings_steam_services_leaderboard_section_title">Leaderboards &amp; Stats</string>
+    <string name="settings_steam_services_leaderboard_upload_enabled_title">Steam leaderboard &amp; stats upload</string>
+    <string name="settings_steam_services_leaderboard_upload_disabled_title">Steam leaderboard &amp; stats upload: Disabled</string>
+    <string name="settings_steam_services_leaderboard_upload_desc">When enabled, run scores, Daily Climb results, and user stats (such as win streaks and Heart damage) are uploaded to Steam.</string>
     <string name="settings_steam_services_risk_warning_title">Warning</string>
     <string name="settings_steam_services_risk_warning_body">This feature is a third-party implementation of the Steam client protocol. Although there is currently no evidence that this behavior affects accounts, unknown risks still exist. The launcher bears no responsibility for such risks. Please think carefully before enabling this feature!</string>
     <string name="settings_steam_services_risk_warning_confirm">Enable</string>

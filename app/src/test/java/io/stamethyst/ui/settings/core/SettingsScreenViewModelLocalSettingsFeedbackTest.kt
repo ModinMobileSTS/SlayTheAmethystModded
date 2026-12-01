@@ -77,6 +77,10 @@ class SettingsScreenViewModelLocalSettingsFeedbackTest {
                 snippets = listOf("achievementUnlockNotificationEnabled = enabled"),
             ),
             HandlerExpectation(
+                name = "onSteamLeaderboardUploadChanged",
+                snippets = listOf("steamLeaderboardUploadEnabled = enabled"),
+            ),
+            HandlerExpectation(
                 name = "onWorkshopMaxConcurrentDownloadsChanged",
                 snippets = listOf("workshopMaxConcurrentDownloads ="),
             ),

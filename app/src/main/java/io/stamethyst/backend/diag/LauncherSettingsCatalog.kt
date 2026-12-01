@@ -593,6 +593,12 @@ private fun steamServicesSection(
                 LauncherConfig.isAchievementUnlockNotificationEnabled(context),
                 zh,
             ),
+            boolField(
+                "steamLeaderboardUploadEnabled",
+                R.string.settings_steam_services_leaderboard_upload_enabled_title,
+                LauncherConfig.isSteamLeaderboardUploadEnabled(context),
+                zh,
+            ),
             textField(
                 "workshopMaxConcurrentDownloads",
                 R.string.settings_market_concurrent_downloads_title,

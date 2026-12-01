@@ -172,6 +172,7 @@ internal object SettingsRepository {
         val richPresenceDisplayPreferences: RichPresenceDisplayPreferences,
         val achievementSyncEnabled: Boolean,
         val achievementUnlockNotificationEnabled: Boolean,
+        val leaderboardUploadEnabled: Boolean,
     )
 
     data class CompatibilitySnapshot(
@@ -358,6 +359,7 @@ internal object SettingsRepository {
                 richPresenceDisplayPreferences = LauncherPreferences.readRichPresenceDisplayPreferences(context),
                 achievementSyncEnabled = LauncherPreferences.isSteamAchievementSyncEnabled(context),
                 achievementUnlockNotificationEnabled = LauncherPreferences.isAchievementUnlockNotificationEnabled(context),
+                leaderboardUploadEnabled = LauncherPreferences.isSteamLeaderboardUploadEnabled(context),
             ),
             compatibility = CompatibilitySnapshot(
                 globalAtlasFilterCompatEnabled =

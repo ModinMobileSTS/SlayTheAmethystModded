@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 class SharedSteamCmSession(
     private val sessionFactory: () -> SteamCmSession,
     private val accountProvider: suspend () -> SteamAccountSession?,
+    private val clockNanos: () -> Long = System::nanoTime,
 ) {
     private val mutex = Mutex()
     private val stateLock = Any()
@@ -36,6 +37,11 @@ class SharedSteamCmSession(
     private var failedLogon: FailedLogon? = null
 
     private data class FailedLogon(val account: SteamAccountSession?, val error: Exception, val retryAfterNanos: Long)
+
+    companion object {
+        internal const val AUTH_FAILURE_COOLDOWN_NANOS = 30_000_000_000L
+        internal const val TRANSIENT_FAILURE_COOLDOWN_NANOS = 2_000_000_000L
+    }
 
     /**
      * Registers a listener for unsolicited/broadcast CM protobuf packets across
@@ -101,7 +107,7 @@ class SharedSteamCmSession(
         }
         // Queued callers must not turn one failed logon into an authentication storm.
         failedLogon?.let { failure ->
-            if (sameAccount(failure.account, account) && System.nanoTime() < failure.retryAfterNanos) throw failure.error
+            if (sameAccount(failure.account, account) && clockNanos() < failure.retryAfterNanos) throw failure.error
         }
         if (!sameAccount(loggedOnAccount, account)) {
             synchronized(stateLock) {
@@ -127,8 +133,16 @@ class SharedSteamCmSession(
         } catch (error: Exception) {
             // A cancelled/failed logon must not leave an account-bearing retry plan behind.
             synchronized(stateLock) {
-                if (!revoked && error !is java.util.concurrent.CancellationException) {
-                    failedLogon = FailedLogon(account, error, System.nanoTime() + 30_000_000_000L)
+                if (!revoked &&
+                    error !is java.util.concurrent.CancellationException &&
+                    error !is SteamSessionRevokedException
+                ) {
+                    val cooldownNanos = if (error is SteamAuthenticationException) {
+                        AUTH_FAILURE_COOLDOWN_NANOS
+                    } else {
+                        TRANSIENT_FAILURE_COOLDOWN_NANOS
+                    }
+                    failedLogon = FailedLogon(account, error, clockNanos() + cooldownNanos)
                 }
                 if (underlying === session) {
                     session.close()
@@ -137,6 +151,22 @@ class SharedSteamCmSession(
                 }
             }
             throw error
+        }
+    }
+
+    /**
+     * Drops the current underlying transport when an RPC times out on a suspected
+     * half-open socket, without revoking the manager or throttling immediate reconnect.
+     * No-op if the session has already been replaced by a newer logon.
+     */
+    fun resetStaleTransport(staleSession: SessionContext?) {
+        synchronized(stateLock) {
+            if (revoked) return
+            val current = underlying ?: return
+            if (staleSession != null && current.currentSession.value != staleSession) return
+            current.close()
+            underlying = null
+            failedLogon = null
         }
     }
 

@@ -77,6 +77,7 @@ public class SteamworksEmulationTest {
                 "amethyst.steam.avatar_request_path",
                 "amethyst.steam.userstats_request_path",
                 "amethyst.steam.userstats_response_dir",
+                "amethyst.steam.leaderboard_upload_enabled",
                 "amethyst.bridge.mode",
                 "amethyst.richpresence.path",
                 "amethyst.achievement.request_path",
@@ -700,11 +701,11 @@ public class SteamworksEmulationTest {
         SteamFriends friends = new SteamFriends(noopFriendsCallback());
 
         // 1. findLeaderboard writes IPC request and resolves metadata on response
+        // SteamAPI.init() also emits a silent get_user_stats prefetch when IPC is configured.
+        assertTrue(hasRequestOp(requestFile, "get_user_stats"));
         stats.findLeaderboard("IRONCLAD_HIGH_SCORE");
         assertTrue(requestFile.isFile());
-        List<String> reqLines = Files.readAllLines(requestFile.toPath(), StandardCharsets.UTF_8);
-        assertTrue(reqLines.size() >= 2);
-        String[] reqCols = reqLines.get(1).split("\t", -1);
+        String[] reqCols = findRequestCols(requestFile, "find_lb");
         long findReqId = Long.parseLong(reqCols[0]);
         assertEquals("find_lb", reqCols[1]);
         assertEquals("646570", reqCols[2]);
@@ -735,8 +736,7 @@ public class SteamworksEmulationTest {
 
         // 2. downloadLeaderboardEntries returns real entries, details, and caches stranger names without polluting friend list
         stats.downloadLeaderboardEntries(foundHandle.get(), SteamUserStats.LeaderboardDataRequest.Global, 1, 20);
-        List<String> entriesReqLines = Files.readAllLines(requestFile.toPath(), StandardCharsets.UTF_8);
-        String[] entriesReqCols = entriesReqLines.get(1).split("\t", -1);
+        String[] entriesReqCols = findRequestCols(requestFile, "get_lb_entries");
         long entriesReqId = Long.parseLong(entriesReqCols[0]);
         assertEquals("get_lb_entries", entriesReqCols[1]);
         assertEquals("2554321", entriesReqCols[3]);
@@ -779,8 +779,7 @@ public class SteamworksEmulationTest {
 
         // 3. getNumberOfCurrentPlayers over IPC
         stats.getNumberOfCurrentPlayers();
-        List<String> playersReqLines = Files.readAllLines(requestFile.toPath(), StandardCharsets.UTF_8);
-        String[] playersReqCols = playersReqLines.get(1).split("\t", -1);
+        String[] playersReqCols = findRequestCols(requestFile, "current_players");
         long playersReqId = Long.parseLong(playersReqCols[0]);
         assertEquals("current_players", playersReqCols[1]);
         Files.write(
@@ -828,8 +827,7 @@ public class SteamworksEmulationTest {
         });
 
         stats.requestGlobalStats(60);
-        List<String> reqLines = Files.readAllLines(requestFile.toPath(), StandardCharsets.UTF_8);
-        String[] reqCols = reqLines.get(1).split("\t", -1);
+        String[] reqCols = findRequestCols(requestFile, "global_stats");
         long reqId = Long.parseLong(reqCols[0]);
         assertEquals("global_stats", reqCols[1]);
         assertEquals("60", reqCols[3]);
@@ -873,5 +871,313 @@ public class SteamworksEmulationTest {
         assertFalse(findSuccess.get());
 
         stats.dispose();
+    }
+
+    @Test
+    public void steamUserStatsIpcUploadLeaderboardScoreRespectsToggleEncodesDetailsAndHandlesTimeout() throws Exception {
+        File requestFile = new File(stsRoot, ".steam_userstats_request");
+        File responseDir = new File(stsRoot, "userstats-resp");
+        responseDir.mkdirs();
+        System.setProperty("amethyst.steam.userstats_request_path", requestFile.getAbsolutePath());
+        System.setProperty("amethyst.steam.userstats_response_dir", responseDir.getAbsolutePath());
+        System.setProperty("amethyst.steam.leaderboard_upload_enabled", "false");
+
+        SteamAPI.loadLibraries();
+        assertTrue(SteamAPI.init());
+
+        final AtomicBoolean uploadSuccess = new AtomicBoolean(false);
+        final AtomicBoolean uploadChanged = new AtomicBoolean(false);
+        final AtomicInteger uploadScore = new AtomicInteger(-1);
+        final AtomicInteger uploadNewRank = new AtomicInteger(-1);
+        final AtomicInteger uploadPrevRank = new AtomicInteger(-1);
+        final AtomicInteger uploadCalls = new AtomicInteger(0);
+        final AtomicReference<SteamLeaderboardHandle> foundHandle = new AtomicReference<SteamLeaderboardHandle>();
+
+        SteamUserStats stats = new SteamUserStats(new SteamUserStatsCallback() {
+            @Override public void onUserStatsReceived(long gameId, SteamID steamIDUser, SteamResult result) {}
+            @Override public void onUserStatsStored(long gameId, SteamResult result) {}
+            @Override public void onUserStatsUnloaded(SteamID steamIDUser) {}
+            @Override public void onUserAchievementStored(long gameId, boolean isGroupAchievement, String achievementName, int curProgress, int maxProgress) {}
+            @Override public void onLeaderboardFindResult(SteamLeaderboardHandle leaderboard, boolean found) {
+                if (found) foundHandle.set(leaderboard);
+            }
+            @Override public void onLeaderboardScoresDownloaded(SteamLeaderboardHandle leaderboard, SteamLeaderboardEntriesHandle entries, int numEntries) {}
+            @Override public void onLeaderboardScoreUploaded(boolean success, SteamLeaderboardHandle leaderboard, int score, boolean scoreChanged, int globalRankNew, int globalRankPrevious) {
+                uploadCalls.incrementAndGet();
+                uploadSuccess.set(success);
+                uploadScore.set(score);
+                uploadChanged.set(scoreChanged);
+                uploadNewRank.set(globalRankNew);
+                uploadPrevRank.set(globalRankPrevious);
+            }
+            @Override public void onNumberOfCurrentPlayersReceived(boolean success, int players) {}
+            @Override public void onGlobalStatsReceived(long gameId, SteamResult result) {}
+        });
+
+        // Resolve leaderboard handle first
+        stats.findLeaderboard("IRONCLAD_HIGH_SCORE");
+        String[] findCols = findRequestCols(requestFile, "find_lb");
+        long findReqId = Long.parseLong(findCols[0]);
+        String b64Lb = Base64.getEncoder().encodeToString("IRONCLAD_HIGH_SCORE".getBytes(StandardCharsets.UTF_8));
+        Files.write(
+                new File(responseDir, "resp_" + findReqId + ".tsv").toPath(),
+                ("schema=1\t" + findReqId + "\tfind_lb\t1\t2554321\t500\t2\t1\t" + b64Lb + "\n").getBytes(StandardCharsets.UTF_8)
+        );
+        SteamAPI.runCallbacks();
+        assertNotNull(foundHandle.get());
+
+        // 1. Toggle OFF: local safe callback, no upload_lb_score IPC request written
+        stats.uploadLeaderboardScore(foundHandle.get(), SteamUserStats.LeaderboardUploadScoreMethod.KeepBest, 1500, new int[]{11, 22});
+        SteamAPI.runCallbacks();
+        assertFalse(hasRequestOp(requestFile, "upload_lb_score"));
+        assertEquals(1, uploadCalls.get());
+        assertTrue(uploadSuccess.get());
+        assertEquals(1500, uploadScore.get());
+
+        // 2. Toggle ON: writes upload_lb_score with little-endian Base64 details and parses response
+        System.setProperty("amethyst.steam.leaderboard_upload_enabled", "true");
+        stats.uploadLeaderboardScore(foundHandle.get(), SteamUserStats.LeaderboardUploadScoreMethod.KeepBest, 2345, new int[]{11, -22});
+        String[] uploadCols = findRequestCols(requestFile, "upload_lb_score");
+        long uploadReqId = Long.parseLong(uploadCols[0]);
+        assertEquals("646570", uploadCols[2]);
+        assertEquals("2554321", uploadCols[3]);
+        assertEquals("1", uploadCols[4]);
+        assertEquals("2345", uploadCols[5]);
+        byte[] decodedDetails = Base64.getDecoder().decode(uploadCols[6]);
+        assertEquals(8, decodedDetails.length);
+        ByteBuffer detailBuf = ByteBuffer.wrap(decodedDetails).order(ByteOrder.LITTLE_ENDIAN);
+        assertEquals(11, detailBuf.getInt());
+        assertEquals(-22, detailBuf.getInt());
+
+        Files.write(
+                new File(responseDir, "resp_" + uploadReqId + ".tsv").toPath(),
+                ("schema=1\t" + uploadReqId + "\tupload_lb_score\t1\t2554321\t2345\t1\t42\t99\t501\n").getBytes(StandardCharsets.UTF_8)
+        );
+        SteamAPI.runCallbacks();
+        assertEquals(2, uploadCalls.get());
+        assertTrue(uploadSuccess.get());
+        assertEquals(2345, uploadScore.get());
+        assertTrue(uploadChanged.get());
+        assertEquals(42, uploadNewRank.get());
+        assertEquals(99, uploadPrevRank.get());
+        assertEquals(501, stats.getLeaderboardEntryCount(foundHandle.get()));
+
+        // 3. Timeout triggers failure callback so SteamIntegration.isUploadingScore never stalls
+        AmethystSteamRuntime.userStatsTimeoutMsOverride = 20L;
+        stats.uploadLeaderboardScore(foundHandle.get(), SteamUserStats.LeaderboardUploadScoreMethod.ForceUpdate, 9999, null);
+        Thread.sleep(50L);
+        SteamAPI.runCallbacks();
+        assertEquals(3, uploadCalls.get());
+        assertFalse(uploadSuccess.get());
+        assertEquals(9999, uploadScore.get());
+        assertFalse(uploadChanged.get());
+        assertEquals(0, uploadNewRank.get());
+
+        stats.dispose();
+    }
+
+    @Test
+    public void steamUserStatsIpcSyncsUserStatsReadAndWriteWithAutoFlushAndToggle() throws Exception {
+        File requestFile = new File(stsRoot, ".steam_userstats_request");
+        File responseDir = new File(stsRoot, "userstats-resp");
+        responseDir.mkdirs();
+        System.setProperty("amethyst.steam.userstats_request_path", requestFile.getAbsolutePath());
+        System.setProperty("amethyst.steam.userstats_response_dir", responseDir.getAbsolutePath());
+        System.setProperty("amethyst.steam.leaderboard_upload_enabled", "false");
+
+        SteamAPI.loadLibraries();
+        assertTrue(SteamAPI.init());
+
+        final AtomicInteger receivedCalls = new AtomicInteger(0);
+        final AtomicReference<SteamResult> lastReceivedResult = new AtomicReference<SteamResult>();
+        final AtomicInteger storedCalls = new AtomicInteger(0);
+        final AtomicReference<SteamResult> lastStoredResult = new AtomicReference<SteamResult>();
+
+        SteamUserStats stats = new SteamUserStats(new SteamUserStatsCallback() {
+            @Override public void onUserStatsReceived(long gameId, SteamID steamIDUser, SteamResult result) {
+                receivedCalls.incrementAndGet();
+                lastReceivedResult.set(result);
+            }
+            @Override public void onUserStatsStored(long gameId, SteamResult result) {
+                storedCalls.incrementAndGet();
+                lastStoredResult.set(result);
+            }
+            @Override public void onUserStatsUnloaded(SteamID steamIDUser) {}
+            @Override public void onUserAchievementStored(long gameId, boolean isGroupAchievement, String achievementName, int curProgress, int maxProgress) {}
+            @Override public void onLeaderboardFindResult(SteamLeaderboardHandle leaderboard, boolean found) {}
+            @Override public void onLeaderboardScoresDownloaded(SteamLeaderboardHandle leaderboard, SteamLeaderboardEntriesHandle entries, int numEntries) {}
+            @Override public void onLeaderboardScoreUploaded(boolean success, SteamLeaderboardHandle leaderboard, int score, boolean scoreChanged, int globalRankNew, int globalRankPrevious) {}
+            @Override public void onNumberOfCurrentPlayersReceived(boolean success, int players) {}
+            @Override public void onGlobalStatsReceived(long gameId, SteamResult result) {}
+        });
+
+        // 1. Silent init prefetch merges remote stats without overwriting dirty local writes
+        String[] prefetchCols = findRequestCols(requestFile, "get_user_stats");
+        long prefetchReqId = Long.parseLong(prefetchCols[0]);
+        stats.setStatI("win_streak_ironclad", 4);
+        String b64TestStat = Base64.getEncoder().encodeToString("test_stat".getBytes(StandardCharsets.UTF_8));
+        String b64Streak = Base64.getEncoder().encodeToString("win_streak_ironclad".getBytes(StandardCharsets.UTF_8));
+        String b64FloatStat = Base64.getEncoder().encodeToString("avg_score".getBytes(StandardCharsets.UTF_8));
+        Files.write(
+                new File(responseDir, "resp_" + prefetchReqId + ".tsv").toPath(),
+                ("schema=1\t" + prefetchReqId + "\tget_user_stats\t1\t646570\t76561198123456789\n"
+                        + b64TestStat + "\tI\t500\n"
+                        + b64Streak + "\tI\t2\n"
+                        + b64FloatStat + "\tF\t" + Float.floatToRawIntBits(12.5f) + "\n").getBytes(StandardCharsets.UTF_8)
+        );
+        SteamAPI.runCallbacks();
+        assertEquals(0, receivedCalls.get()); // silent prefetch does not fire unsolicited callback
+        assertEquals(500, stats.getStatI("test_stat", -1));
+        assertEquals(4, stats.getStatI("win_streak_ironclad", -1)); // dirty local value preserved
+        assertEquals(12.5f, stats.getStatF("avg_score", -1f), 0.0001f);
+
+        // 2. Toggle OFF: storeStats persists locally and emits OK, but sends NO store_user_stats IPC
+        assertTrue(stats.storeStats());
+        SteamAPI.runCallbacks();
+        assertFalse(hasRequestOp(requestFile, "store_user_stats"));
+        assertEquals(1, storedCalls.get());
+        assertEquals(SteamResult.OK, lastStoredResult.get());
+
+        // 3. Explicit requestCurrentStats sends get_user_stats and fires onUserStatsReceived
+        assertTrue(stats.requestCurrentStats());
+        String[] explicitGetCols = findRequestCols(requestFile, "get_user_stats");
+        long explicitGetId = Long.parseLong(explicitGetCols[0]);
+        assertTrue(explicitGetId > prefetchReqId);
+        Files.write(
+                new File(responseDir, "resp_" + explicitGetId + ".tsv").toPath(),
+                ("schema=1\t" + explicitGetId + "\tget_user_stats\t1\t646570\t76561198123456789\n"
+                        + b64TestStat + "\tI\t510\n").getBytes(StandardCharsets.UTF_8)
+        );
+        SteamAPI.runCallbacks();
+        assertEquals(1, receivedCalls.get());
+        assertEquals(SteamResult.OK, lastReceivedResult.get());
+        assertEquals(510, stats.getStatI("test_stat", -1));
+
+        // 4. Toggle ON: debounced auto-flush in runCallbacks() sends store_user_stats even without storeStats()
+        System.setProperty("amethyst.steam.leaderboard_upload_enabled", "true");
+        AmethystSteamRuntime.userStatsAutoFlushDebounceMsOverride = 10L;
+        stats.setStatI("test_stat", 550);
+        stats.setStatF("avg_score", 15.25f);
+        Thread.sleep(30L);
+        SteamAPI.runCallbacks();
+
+        String[] autoStoreCols = findRequestCols(requestFile, "store_user_stats");
+        long autoStoreReqId = Long.parseLong(autoStoreCols[0]);
+        assertTrue(autoStoreCols[3].contains(b64TestStat + ":I:550"));
+        assertTrue(autoStoreCols[3].contains(b64FloatStat + ":F:" + Float.floatToRawIntBits(15.25f)));
+        Files.write(
+                new File(responseDir, "resp_" + autoStoreReqId + ".tsv").toPath(),
+                ("schema=1\t" + autoStoreReqId + "\tstore_user_stats\t1\t646570\n").getBytes(StandardCharsets.UTF_8)
+        );
+        SteamAPI.runCallbacks();
+        assertEquals(1, storedCalls.get()); // silent auto-flush does not emit unsolicited onUserStatsStored
+
+        // 5. Explicit storeStats with toggle ON awaits IPC response and emits onUserStatsStored(OK)
+        stats.setStatI("win_streak_ironclad", 5);
+        assertTrue(stats.storeStats());
+        String[] explicitStoreCols = findRequestCols(requestFile, "store_user_stats");
+        long explicitStoreReqId = Long.parseLong(explicitStoreCols[0]);
+        assertTrue(explicitStoreReqId > autoStoreReqId);
+        assertTrue(explicitStoreCols[3].contains(b64Streak + ":I:5"));
+        Files.write(
+                new File(responseDir, "resp_" + explicitStoreReqId + ".tsv").toPath(),
+                ("schema=1\t" + explicitStoreReqId + "\tstore_user_stats\t1\t646570\n").getBytes(StandardCharsets.UTF_8)
+        );
+        SteamAPI.runCallbacks();
+        assertEquals(2, storedCalls.get());
+        assertEquals(SteamResult.OK, lastStoredResult.get());
+
+        stats.dispose();
+    }
+
+    @Test
+    public void steamUserStatsIpcResyncsStalledPendingRequestOnceWithFreshSeq() throws Exception {
+        File requestFile = new File(stsRoot, ".steam_userstats_request");
+        File responseDir = new File(stsRoot, "userstats-resp");
+        responseDir.mkdirs();
+        System.setProperty("amethyst.steam.userstats_request_path", requestFile.getAbsolutePath());
+        System.setProperty("amethyst.steam.userstats_response_dir", responseDir.getAbsolutePath());
+
+        SteamAPI.loadLibraries();
+        assertTrue(SteamAPI.init());
+
+        final AtomicBoolean foundFlag = new AtomicBoolean(false);
+        SteamUserStats stats = new SteamUserStats(new SteamUserStatsCallback() {
+            @Override public void onUserStatsReceived(long gameId, SteamID steamIDUser, SteamResult result) {}
+            @Override public void onUserStatsStored(long gameId, SteamResult result) {}
+            @Override public void onUserStatsUnloaded(SteamID steamIDUser) {}
+            @Override public void onUserAchievementStored(long gameId, boolean isGroupAchievement, String achievementName, int curProgress, int maxProgress) {}
+            @Override public void onLeaderboardFindResult(SteamLeaderboardHandle leaderboard, boolean found) {
+                foundFlag.set(found);
+            }
+            @Override public void onLeaderboardScoresDownloaded(SteamLeaderboardHandle leaderboard, SteamLeaderboardEntriesHandle entries, int numEntries) {}
+            @Override public void onLeaderboardScoreUploaded(boolean success, SteamLeaderboardHandle leaderboard, int score, boolean scoreChanged, int globalRankNew, int globalRankPrevious) {}
+            @Override public void onNumberOfCurrentPlayersReceived(boolean success, int players) {}
+            @Override public void onGlobalStatsReceived(long gameId, SteamResult result) {}
+        });
+
+        AmethystSteamRuntime.userStatsResyncAfterMsOverride = 15L;
+        AmethystSteamRuntime.userStatsTimeoutMsOverride = 5_000L;
+        stats.findLeaderboard("IRONCLAD_HIGH_SCORE");
+
+        List<String> initialLines = Files.readAllLines(requestFile.toPath(), StandardCharsets.UTF_8);
+        String initialSeqHeader = initialLines.get(0);
+        String[] initialCols = findRequestCols(requestFile, "find_lb");
+        long reqId = Long.parseLong(initialCols[0]);
+
+        // Wait past USERSTATS_POLL_INTERVAL_MS (50ms) and resync threshold (15ms).
+        Thread.sleep(70L);
+        SteamAPI.runCallbacks();
+        List<String> resyncedLines = Files.readAllLines(requestFile.toPath(), StandardCharsets.UTF_8);
+        String resyncedSeqHeader = resyncedLines.get(0);
+        assertFalse("Expected #seq header to advance on resync rewrite", initialSeqHeader.equals(resyncedSeqHeader));
+        assertEquals(Long.toString(reqId), findRequestCols(requestFile, "find_lb")[0]);
+
+        // A second poll does not rewrite again once resynced.
+        Thread.sleep(70L);
+        SteamAPI.runCallbacks();
+        assertEquals(resyncedSeqHeader, Files.readAllLines(requestFile.toPath(), StandardCharsets.UTF_8).get(0));
+
+        // Delivering the response still completes normally.
+        String b64Name = Base64.getEncoder().encodeToString("IRONCLAD_HIGH_SCORE".getBytes(StandardCharsets.UTF_8));
+        Files.write(
+                new File(responseDir, "resp_" + reqId + ".tsv").toPath(),
+                ("schema=1\t" + reqId + "\tfind_lb\t1\t2388383\t1000\t2\t1\t" + b64Name + "\n").getBytes(StandardCharsets.UTF_8)
+        );
+        Thread.sleep(70L);
+        SteamAPI.runCallbacks();
+        assertTrue(foundFlag.get());
+
+        stats.dispose();
+    }
+
+    private static String[] findRequestCols(File requestFile, String op) throws Exception {
+        assertTrue("Expected request file " + requestFile, requestFile.isFile());
+        List<String> lines = Files.readAllLines(requestFile.toPath(), StandardCharsets.UTF_8);
+        String[] matched = null;
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+            if (line == null || line.isEmpty() || line.startsWith("#")) continue;
+            String[] cols = line.split("\t", -1);
+            if (cols.length >= 2 && op.equals(cols[1])) {
+                matched = cols;
+            }
+        }
+        assertNotNull("Expected IPC request with op=" + op + " in " + lines, matched);
+        return matched;
+    }
+
+    private static boolean hasRequestOp(File requestFile, String op) throws Exception {
+        if (!requestFile.isFile()) return false;
+        List<String> lines = Files.readAllLines(requestFile.toPath(), StandardCharsets.UTF_8);
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i);
+            if (line == null || line.isEmpty() || line.startsWith("#")) continue;
+            String[] cols = line.split("\t", -1);
+            if (cols.length >= 2 && op.equals(cols[1])) {
+                return true;
+            }
+        }
+        return false;
     }
 }

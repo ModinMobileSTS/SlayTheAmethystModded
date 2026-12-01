@@ -275,6 +275,7 @@ internal class GameSessionCoordinator(
                 startRuntimeRequestPolling()
                 SteamGamePresenceService.startIfEnabled(activity)
                 SteamFriendsSyncService.syncIfStaleAsync(activity)
+                SteamUserStatsSyncService.prewarmSessionAsync(activity)
                 updatePerformanceOverlayVisibility()
                 updateSystemGameState()
                 trySchedulePostBootSurfaceSoftRefresh("runtime_ready")
@@ -1216,6 +1217,7 @@ internal class GameSessionCoordinator(
         if (requestPollingStarted || destroyed || !requestPollingInitialized) return
         requestPollingStarted = true
         pendingRequestFileNames.clear()
+        lastSteamUserStatsRequestPayload = ""
         val watchedNames = watchedRequestFileNames
         requestFileObserver = object : FileObserver(
             RuntimePaths.stsRoot(activity).absolutePath,
@@ -1463,7 +1465,9 @@ internal class GameSessionCoordinator(
         if (!jvmLaunchController.runtimeLifecycleReady || backExitRequested) return
         val requestFile = RuntimePaths.steamUserStatsRequestFile(activity)
         val payload = try {
-            readChangedRuntimeRequest(requestFile, changedFiles)
+            // Always read by content because rapid leaderboard switches (e.g. Friends <-> Global or
+            // adjacent pages) can produce equal-length rewrites within FUSE's 1-second mtime granularity.
+            requestFileReader.readChanged(requestFile, force = true)
         } catch (_: Throwable) {
             ""
         }
