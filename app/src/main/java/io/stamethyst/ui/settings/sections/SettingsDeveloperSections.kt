@@ -640,6 +640,7 @@ internal fun SettingsCardArtStyle(
     val enabled = !uiState.busy && !uiState.importingCardArt && uiState.ramSaverEnabled &&
         (uiState.ramSaverOptimizations[RamSaverOptimization.ASYNC_CARD_ART] ?: RamSaverOptimization.ASYNC_CARD_ART.defaultEnabled)
     fun label(style: CardArtPlaceholder) = when (style) {
+        CardArtPlaceholder.CARD_BG -> R.string.card_art_card_bg
         CardArtPlaceholder.BUILTIN -> R.string.card_art_builtin
         CardArtPlaceholder.BLACK -> R.string.card_art_black
         CardArtPlaceholder.CUSTOM -> R.string.card_art_custom

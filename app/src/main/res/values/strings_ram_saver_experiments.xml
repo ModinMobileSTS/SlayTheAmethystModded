@@ -8,6 +8,7 @@
     <string name="settings_ram_saver_async_card_art">Async card art with a placeholder</string>
     <string name="settings_ram_saver_async_card_art_desc">Show a placeholder while a supported card illustration loads. You can read and play the card immediately.</string>
     <string name="card_art_placeholder">Card art placeholder</string>
+    <string name="card_art_card_bg">Card background</string>
     <string name="card_art_builtin">Gilded spire (built-in)</string>
     <string name="card_art_black">Solid black</string>
     <string name="card_art_custom">Custom image</string>

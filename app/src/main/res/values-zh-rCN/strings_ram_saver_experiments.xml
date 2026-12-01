@@ -8,6 +8,7 @@
     <string name="settings_ram_saver_async_card_art">异步卡图与占位插画</string>
     <string name="settings_ram_saver_async_card_art_desc">支持的卡牌插画加载时先显示占位图，仍可读牌、出牌。</string>
     <string name="card_art_placeholder">卡图占位样式</string>
+    <string name="card_art_card_bg">卡牌底色</string>
     <string name="card_art_builtin">内置暗金尖塔</string>
     <string name="card_art_black">纯黑</string>
     <string name="card_art_custom">自定义图片</string>

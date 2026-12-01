@@ -14,12 +14,13 @@ class RamSaverOptimizationPropertiesTest {
         val image = java.io.File.createTempFile("custom portrait", ".png")
         try {
             fun args(style: io.stamethyst.config.CardArtPlaceholder) = style.launchArgs(image)
+            assertEquals(listOf("-Dramsaver.card_art.placeholder=card_bg"), args(io.stamethyst.config.CardArtPlaceholder.CARD_BG))
             assertEquals(listOf("-Dramsaver.card_art.placeholder=builtin"), args(io.stamethyst.config.CardArtPlaceholder.BUILTIN))
             assertEquals(listOf("-Dramsaver.card_art.placeholder=black"), args(io.stamethyst.config.CardArtPlaceholder.BLACK))
             assertEquals(listOf("-Dramsaver.card_art.placeholder=custom", "-Dramsaver.card_art.placeholder_file=${image.absolutePath}"),
                 args(io.stamethyst.config.CardArtPlaceholder.CUSTOM))
             assertTrue(image.delete())
-            assertEquals(args(io.stamethyst.config.CardArtPlaceholder.BLACK), args(io.stamethyst.config.CardArtPlaceholder.CUSTOM))
+            assertEquals(args(io.stamethyst.config.CardArtPlaceholder.CARD_BG), args(io.stamethyst.config.CardArtPlaceholder.CUSTOM))
         } finally { image.delete() }
     }
     @Test fun defaultsEnableOnlyBackgroundDecodeAndAsyncCardArt() {

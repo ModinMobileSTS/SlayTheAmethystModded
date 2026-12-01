@@ -3,10 +3,10 @@ package io.stamethyst.config
 import java.io.File
 
 enum class CardArtPlaceholder(val value: String) {
-    BLACK("black"), BUILTIN("builtin"), CUSTOM("custom");
+    CARD_BG("card_bg"), BLACK("black"), BUILTIN("builtin"), CUSTOM("custom");
 
     companion object {
-        val DEFAULT = BLACK
+        val DEFAULT = CARD_BG
     }
 
     fun launchArgs(image: File): List<String> {
