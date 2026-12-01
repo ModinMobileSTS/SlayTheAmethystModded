@@ -56,7 +56,6 @@ import io.stamethyst.config.TouchMouseInteractionMode
 import io.stamethyst.config.TouchscreenInputMode
 import io.stamethyst.ui.preferences.LauncherPreferences
 import io.stamethyst.ui.main.ModSuggestionInfoButton
-import io.stamethyst.ui.main.SlidingTextSwap
 import kotlin.math.roundToInt
 
 
@@ -197,9 +196,12 @@ internal fun SettingsPerformanceSection(
                         onClick = { showFpsRecommendationDialog = true },
                     )
                 }
-                SlidingTextSwap(
+                Text(
                     text = targetFpsDescription,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
                     color = MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha),
                 )
             }

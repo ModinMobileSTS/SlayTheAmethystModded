@@ -473,7 +473,7 @@ private fun FirstRunSetupProgressBar(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        SlidingTextSwap(
+        Text(
             text = stringResource(
                 R.string.settings_first_run_progress,
                 currentStepIndex + 1,

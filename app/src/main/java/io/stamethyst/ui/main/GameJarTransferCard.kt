@@ -550,6 +550,13 @@ private fun GameJarTransferReadout(
                 eta != null -> stringResource(R.string.transfer_eta, eta)
                 else -> stringResource(R.string.transfer_eta, "—")
             }
+            val footerKey = when {
+                importing -> "importing"
+                paused -> "paused"
+                snapshot.status == GameJarDownloadStatus.CONNECTING ||
+                    snapshot.status == GameJarDownloadStatus.RESOLVING -> "connecting"
+                else -> "eta"
+            }
             if (importing) {
                 CircularProgressIndicator(
                     modifier = Modifier.size(15.dp),
@@ -559,6 +566,7 @@ private fun GameJarTransferReadout(
             }
             SlidingTextSwap(
                 text = footer,
+                transitionKey = footerKey,
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 maxLines = 2,

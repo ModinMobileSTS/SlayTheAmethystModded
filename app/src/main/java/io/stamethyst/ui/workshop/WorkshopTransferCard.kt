@@ -45,6 +45,7 @@ import io.stamethyst.R
 import io.stamethyst.backend.workshop.WorkshopDownloadBlocklist
 import io.stamethyst.backend.workshop.WorkshopDownloadTaskStatus as Status
 import io.stamethyst.ui.main.SlidingTextSwap
+import io.stamethyst.ui.main.slidingTextStageKey
 
 @Composable
 internal fun WorkshopTransferCard(
@@ -222,8 +223,17 @@ private fun TransferReadout(
                 task.message.isNotBlank() && task.message != "正在下载" && task.message != task.status.defaultMessage() -> task.message
                 else -> stringResource(R.string.transfer_eta, "—")
             }
+            val footerKey: Any = when {
+                paused && !task.preservePartialDownload -> "restart_warning"
+                task.status != Status.Downloading -> task.status
+                eta != null -> "eta"
+                task.message.isNotBlank() && task.message != "正在下载" && task.message != task.status.defaultMessage() ->
+                    slidingTextStageKey(task.message)
+                else -> "eta"
+            }
             SlidingTextSwap(
                 text = footer,
+                transitionKey = footerKey,
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 maxLines = 2,

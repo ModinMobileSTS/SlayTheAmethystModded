@@ -31,6 +31,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import io.stamethyst.ui.main.SlidingTextSwap
+import io.stamethyst.ui.main.slidingTextStageKey
 import io.stamethyst.ui.workshop.WorkshopDownloadMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -525,7 +526,8 @@ internal fun ResourcePreparationContent(
                 }
                 SlidingTextSwap(
                     text = displayMessage,
-                    style = MaterialTheme.typography.bodySmall,
+                    transitionKey = slidingTextStageKey(displayMessage),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
@@ -738,6 +740,7 @@ private fun MirrorLatencyCapsuleSection(
                     ) {
                         SlidingTextSwap(
                             text = currentBannerText.ifEmpty { lastBannerText },
+                            transitionKey = if (showSlowBanner) "slow" else "faster",
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = scheme.onSurface,

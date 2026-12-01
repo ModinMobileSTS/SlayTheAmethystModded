@@ -386,9 +386,11 @@ private fun LauncherGamePage(
                 ) {
                     LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     (uiState.busyMessage ?: lastBusyMessage)?.let { message ->
+                        val resolved = message.resolve()
                         SlidingTextSwap(
-                            text = message.resolve(),
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = resolved,
+                            transitionKey = slidingTextStageKey(resolved),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
