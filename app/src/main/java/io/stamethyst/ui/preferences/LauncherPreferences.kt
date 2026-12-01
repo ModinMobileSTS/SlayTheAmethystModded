@@ -1070,6 +1070,13 @@ object LauncherPreferences {
         LauncherConfig.setFirstRunSetupCompleted(context, completed)
     }
 
+    fun observeFirstRunSetupCompleted(
+        context: Context,
+        onChange: (Boolean) -> Unit,
+    ): () -> Unit {
+        return LauncherConfig.observeFirstRunSetupCompleted(context, onChange)
+    }
+
     fun normalizeTargetFps(targetFps: Int): Int {
         return LauncherConfig.normalizeTargetFps(targetFps)
     }

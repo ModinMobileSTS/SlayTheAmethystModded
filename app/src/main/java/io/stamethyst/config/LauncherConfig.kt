@@ -2812,6 +2812,27 @@ object LauncherConfig {
         }
     }
 
+    fun observeFirstRunSetupCompleted(
+        context: Context,
+        onChange: (Boolean) -> Unit,
+    ): () -> Unit {
+        val sharedPrefs = prefs(context)
+        fun readCompleted(): Boolean = sharedPrefs.getBoolean(
+            PREF_KEY_FIRST_RUN_SETUP_COMPLETED,
+            DEFAULT_FIRST_RUN_SETUP_COMPLETED,
+        )
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == PREF_KEY_FIRST_RUN_SETUP_COMPLETED) {
+                onChange(readCompleted())
+            }
+        }
+        sharedPrefs.registerOnSharedPreferenceChangeListener(listener)
+        onChange(readCompleted())
+        return {
+            sharedPrefs.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+    }
+
     fun markExpectedBackExit(context: Context) {
         prefs(context).edit(commit = true) {
             putLong(PREF_KEY_EXPECTED_BACK_EXIT_AT_MS, System.currentTimeMillis())
