@@ -26,7 +26,7 @@ public final class TextureDecodeService {
             });
             decoder = new BoundedTextureDecoder<>(executor,
                     property("ramsaver.decode.staging_mb", 96, 1, 256) * 1024L * 1024L,
-                    property("ramsaver.decode.max_pending", 8, 1, 64));
+                    property("ramsaver.decode.max_pending", 16, 1, 64));
         }
         return decoder;
     }
@@ -73,6 +73,10 @@ public final class TextureDecodeService {
 
     public static BoundedTextureDecoder.State state(String key) {
         return decoder == null ? BoundedTextureDecoder.State.MISSING : decoder.state(key);
+    }
+
+    public static long readyPixelBytes(String key) {
+        return decoder == null ? 0L : decoder.readyMeasure(key, PngTextureDecoder.Pixels::pixelBytes);
     }
 
     /** Demand never waits: take an already-published result, or invalidate it before synchronous fallback. */

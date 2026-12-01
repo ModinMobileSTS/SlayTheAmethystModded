@@ -1051,6 +1051,10 @@ public class RamSaver {
         FileTextureSupplier supplier = textures.get(texture.getRamSaverKey());
         if (TextureDecodeService.supports(supplier)) supplier.visiblePortrait = true;
     }
+    public static boolean isVisiblePortrait(String key) {
+        FileTextureSupplier supplier = textures.get(key);
+        return supplier != null && supplier.visiblePortrait;
+    }
     /** Called only after the shared frame budget is claimed. Pending decode is not a completed attempt. */
     public static boolean prewarmTexture(String key, boolean canAge, int scope) {
         if (RunTextureResidency.shouldPausePrewarm(scope)) return false;
@@ -1061,9 +1065,12 @@ public class RamSaver {
         }
         FileTextureSupplier supplier = textures.get(key);
         if (supplier == null) return true;
-        if (RamSaverFeatures.ASYNC_CARD_ART && supplier.visiblePortrait) return true;
         BoundedTextureDecoder.State state = TextureDecodeService.request(key, supplier, scope);
         if (state == BoundedTextureDecoder.State.PENDING || state == BoundedTextureDecoder.State.MISSING) return false;
+        // With async card art enabled, never fall back to synchronous portrait decoding on prewarm.
+        if (state == BoundedTextureDecoder.State.FALLBACK && RamSaverFeatures.ASYNC_CARD_ART && supplier.visiblePortrait) {
+            return true;
+        }
         getTexture(null, key, canAge);
         return true;
     }

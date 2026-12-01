@@ -143,6 +143,101 @@ public final class RunTextureResidency {
         }
     }
 
+    /** Enqueue bounded non-combat background decodes for admitted run assets without GL uploads. */
+    public static void enqueueNonCombatDecodes(int maxInFlight) {
+        if (suspended || maxInFlight <= 0) return;
+        int inFlight = 0;
+        for (Map.Entry<String, Entry> item : wanted.entrySet()) {
+            Entry entry = item.getValue();
+            if (!entry.admitted || entry.attempted) continue;
+            String key = item.getKey();
+            if (RamSaver.getExistingTexture(key) != null) {
+                TextureDecodeService.cancel(key);
+                entry.attempted = true;
+                continue;
+            }
+            BoundedTextureDecoder.State state = TextureDecodeService.state(key);
+            if (state == BoundedTextureDecoder.State.PENDING || state == BoundedTextureDecoder.State.READY) {
+                inFlight++;
+                continue;
+            }
+            if (state == BoundedTextureDecoder.State.FALLBACK) {
+                if (RamSaverFeatures.ASYNC_CARD_ART && RamSaver.isVisiblePortrait(key)) entry.attempted = true;
+                continue;
+            }
+            if (inFlight >= maxInFlight) continue;
+            RamSaver.FileTextureSupplier supplier = RamSaver.getTextureSupplier(key);
+            if (supplier == null) {
+                entry.attempted = true;
+                continue;
+            }
+            BoundedTextureDecoder.State next = TextureDecodeService.request(key, supplier, TextureDecodeService.RUN);
+            if (next == BoundedTextureDecoder.State.PENDING || next == BoundedTextureDecoder.State.READY) {
+                inFlight++;
+            } else if (next == BoundedTextureDecoder.State.FALLBACK
+                    && RamSaverFeatures.ASYNC_CARD_ART && RamSaver.isVisiblePortrait(key)) {
+                entry.attempted = true;
+            } else if (next == BoundedTextureDecoder.State.MISSING) {
+                break;
+            }
+        }
+    }
+
+    /** Return the next admitted pending run key that is already decoded and READY for upload, or null. */
+    public static String nextReadyKey() {
+        if (suspended) return null;
+        for (Map.Entry<String, Entry> item : wanted.entrySet()) {
+            Entry entry = item.getValue();
+            if (!entry.admitted || entry.attempted) continue;
+            String key = item.getKey();
+            if (RamSaver.getExistingTexture(key) != null) {
+                TextureDecodeService.cancel(key);
+                entry.attempted = true;
+                continue;
+            }
+            if (TextureDecodeService.state(key) == BoundedTextureDecoder.State.READY) return key;
+        }
+        return null;
+    }
+
+    /** Upload one admitted run key (usually already READY) and mark it attempted. */
+    public static void uploadAdmittedKey(String key) {
+        Entry entry = wanted.get(key);
+        if (entry == null || !entry.admitted || entry.attempted) return;
+        try {
+            entry.attempted = RamSaver.prewarmTexture(key, true, TextureDecodeService.RUN);
+        } catch (RuntimeException error) {
+            entry.attempted = true;
+            RamSaverDiag.logRepeat("run_texture_prewarm_failed", key, error.toString());
+        }
+    }
+
+    /** Return an admitted pending key that requires synchronous fallback (never PENDING/MISSING PNGs or async portraits). */
+    public static String nextSyncFallbackKey() {
+        if (suspended) return null;
+        for (Map.Entry<String, Entry> item : wanted.entrySet()) {
+            Entry entry = item.getValue();
+            if (!entry.admitted || entry.attempted) continue;
+            String key = item.getKey();
+            if (RamSaver.getExistingTexture(key) != null) {
+                TextureDecodeService.cancel(key);
+                entry.attempted = true;
+                continue;
+            }
+            RamSaver.FileTextureSupplier supplier = RamSaver.getTextureSupplier(key);
+            if (supplier == null) {
+                entry.attempted = true;
+                continue;
+            }
+            if (RamSaverFeatures.ASYNC_CARD_ART && RamSaver.isVisiblePortrait(key)) continue;
+            if (!TextureDecodeService.supports(supplier)
+                    || TextureDecodeService.state(key) == BoundedTextureDecoder.State.FALLBACK) {
+                return key;
+            }
+        }
+        return null;
+    }
+
     /** Runs even on menu screens and when run protection is disabled. */
     public static void samplePressure() {
         long now = System.nanoTime();

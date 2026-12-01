@@ -34,6 +34,11 @@ import java.util.function.Consumer;
 /** Own only resources reachable from this run's cards, never BaseMod's global image library. */
 public final class PlayerCardTextureResidency {
     private static final long RESCAN_NANOS = 500_000_000L;
+    private static final int NON_COMBAT_PREFETCH_PIPELINE = 6;
+    private static final int DRAW_PREFETCH_LOOKAHEAD = 10;
+    private static final long SMALL_UPLOAD_BUDGET_BYTES = 2L * 1024L * 1024L;
+    private static final int SMALL_UPLOAD_MAX_COUNT = 8;
+    private static final long SMALL_UPLOAD_BUDGET_NANOS = 2_000_000L;
     private static final boolean BASEMOD_AVAILABLE = baseModAvailable();
     private static final Map<Class<?>, List<Field>> TEXTURE_FIELDS = new HashMap<>();
     private static final LinkedHashMap<String, Long> candidates = new LinkedHashMap<>();
@@ -69,6 +74,9 @@ public final class PlayerCardTextureResidency {
         public static void Postfix() {
             dirty = true;
             refresh();
+            if (RamSaverFeatures.ASYNC_CARD_ART && owner != null) {
+                prefetchDrawOrder(owner, DRAW_PREFETCH_LOOKAHEAD);
+            }
         }
     }
 
@@ -96,13 +104,37 @@ public final class PlayerCardTextureResidency {
     @SpirePatch2(clz = DrawCardAction.class, method = "update")
     public static class BeforeDrawPatch {
         public static SpireReturn<Void> Prefix(DrawCardAction __instance) {
-            if (lastDrawAction != __instance) {
+            boolean freshAction = lastDrawAction != __instance;
+            if (freshAction) {
                 lastDrawAction = __instance;
                 dirty = true; // Also catch mods that directly appended to CardGroup.group.
             }
             refresh();
+            if (RamSaverFeatures.ASYNC_CARD_ART) {
+                if (freshAction) prefetchUpcomingDraw(__instance, owner);
+                return SpireReturn.Continue();
+            }
             return deferDraw(__instance, owner)
                     ? SpireReturn.Return(null) : SpireReturn.Continue();
+        }
+    }
+
+    static void prefetchUpcomingDraw(DrawCardAction action, AbstractPlayer player) {
+        if (action == null || owner == null || player != owner || action.isDone || action.amount <= 0
+                || player.hasPower("No Draw") || player.hand == null || player.hand.size() >= 10) return;
+        int lookahead = Math.min(action.amount + 5, DRAW_PREFETCH_LOOKAHEAD);
+        prefetchDrawOrder(player, lookahead);
+    }
+
+    static void prefetchDrawOrder(AbstractPlayer player, int maxCards) {
+        if (player == null || maxCards <= 0) return;
+        int remaining = maxCards;
+        if (player.drawPile != null && player.drawPile.group != null && !player.drawPile.group.isEmpty()) {
+            AsyncCardPortraits.prefetchCardsFromTop(player.drawPile.group, remaining);
+            remaining -= player.drawPile.group.size();
+        }
+        if (remaining > 0 && player.discardPile != null && player.discardPile.group != null) {
+            AsyncCardPortraits.prefetchCards(player.discardPile.group, remaining);
         }
     }
 
@@ -144,9 +176,58 @@ public final class PlayerCardTextureResidency {
         if (owner == null || Gdx.gl == null) return;
         AbstractRoom room = currentRoomIfReady();
         // Keep speculative uploads out of active card animations; decode itself is CPU-only.
-        if ((room == null || room.phase != AbstractRoom.RoomPhase.COMBAT)
-                && RunTextureResidency.hasPending(null) && FirstCombatPrewarmBudget.tryTextureStep()) {
-            RunTextureResidency.prewarmOne(null);
+        if (room == null || room.phase != AbstractRoom.RoomPhase.COMBAT) {
+            if (RamSaverFeatures.ASYNC_CARD_ART) {
+                pumpNonCombatAsyncPrewarm();
+            } else if (RunTextureResidency.hasPending(null) && FirstCombatPrewarmBudget.tryTextureStep()) {
+                RunTextureResidency.prewarmOne(null);
+            }
+        }
+    }
+
+    static void pumpNonCombatAsyncPrewarm() {
+        if (!RunTextureResidency.hasPending(null)) return;
+        RunTextureResidency.enqueueNonCombatDecodes(NON_COMBAT_PREFETCH_PIPELINE);
+        if (!FirstCombatPrewarmBudget.canTextureStep()) return;
+        int uploadedCount = 0;
+        long uploadedBytes = 0L;
+        long uploadStart = 0L;
+        while (true) {
+            String readyKey = RunTextureResidency.nextReadyKey();
+            if (readyKey == null) break;
+            long estBytes = optispire.TextureDecodeService.readyPixelBytes(readyKey);
+            boolean small = estBytes > 0L && estBytes <= SMALL_UPLOAD_BUDGET_BYTES;
+            if (!small) {
+                if (uploadedCount > 0) break;
+                if (!FirstCombatPrewarmBudget.tryTextureStep()) return;
+                RunTextureResidency.uploadAdmittedKey(readyKey);
+                RunTextureResidency.enqueueNonCombatDecodes(NON_COMBAT_PREFETCH_PIPELINE);
+                return;
+            }
+            if (uploadedCount > 0 && (uploadedCount >= SMALL_UPLOAD_MAX_COUNT
+                    || uploadedBytes + estBytes > SMALL_UPLOAD_BUDGET_BYTES)) {
+                break;
+            }
+            if (uploadedCount == 0) {
+                if (!FirstCombatPrewarmBudget.trySmallTextureStep()) return;
+                uploadStart = System.nanoTime();
+            }
+            RunTextureResidency.uploadAdmittedKey(readyKey);
+            uploadedCount++;
+            uploadedBytes += estBytes;
+            if (System.nanoTime() - uploadStart >= SMALL_UPLOAD_BUDGET_NANOS) {
+                FirstCombatPrewarmBudget.escalateToFullCooldown();
+                break;
+            }
+        }
+        if (uploadedCount > 0) {
+            RunTextureResidency.enqueueNonCombatDecodes(NON_COMBAT_PREFETCH_PIPELINE);
+            return;
+        }
+        // Any remaining non-PNG non-portrait deck assets (e.g. custom JPEG backgrounds) keep ordinary cadence.
+        String fallbackKey = RunTextureResidency.nextSyncFallbackKey();
+        if (fallbackKey != null && FirstCombatPrewarmBudget.tryTextureStep()) {
+            RunTextureResidency.uploadAdmittedKey(fallbackKey);
         }
     }
 

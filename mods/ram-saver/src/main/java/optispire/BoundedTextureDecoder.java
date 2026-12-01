@@ -58,6 +58,10 @@ public final class BoundedTextureDecoder<P extends AutoCloseable> {
         return state(jobs.get(key));
     }
     public synchronized State state(String key) { return state(jobs.get(key)); }
+    public synchronized long readyMeasure(String key, java.util.function.ToLongFunction<P> measure) {
+        Job job = jobs.get(key);
+        return job != null && job.pixels != null ? measure.applyAsLong(job.pixels) : 0L;
+    }
     private State state(Job job) {
         return job == null ? State.MISSING : job.failed ? State.FALLBACK
                 : job.pixels != null ? State.READY : State.PENDING;

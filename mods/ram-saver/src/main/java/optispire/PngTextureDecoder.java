@@ -33,6 +33,8 @@ public final class PngTextureDecoder implements BoundedTextureDecoder.Source<Png
         public Pixels(int width, int height, int channels, byte[] bytes) {
             this.width = width; this.height = height; this.channels = channels; this.bytes = bytes;
         }
+        /** Conservative RGBA byte estimate for upload budgeting. */
+        public long pixelBytes() { return (long) width * height * 4L; }
         public byte[] bytes() {
             if (bytes == null) throw new IllegalStateException("Pixels released");
             return bytes;

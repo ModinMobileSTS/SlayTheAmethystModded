@@ -83,4 +83,21 @@ final class FirstCombatPrewarmBudget {
         cooldownFrames = STEP_COOLDOWN_FRAMES;
         return true;
     }
+
+    static boolean canTextureStep() {
+        return !claimed && cooldownFrames == 0;
+    }
+
+    /** Claim only the current frame for a bounded small-texture upload batch (no multi-frame cooldown). */
+    static boolean trySmallTextureStep() {
+        if (claimed || cooldownFrames > 0) return false;
+        claimed = true;
+        return true;
+    }
+
+    /** Apply the full two-clean-updates cooldown when a small batch hits its time budget. */
+    static void escalateToFullCooldown() {
+        claimed = true;
+        if (cooldownFrames < STEP_COOLDOWN_FRAMES) cooldownFrames = STEP_COOLDOWN_FRAMES;
+    }
 }
