@@ -29,6 +29,7 @@ internal data class TransferTrace(
     val samples: List<TransferRates> = emptyList(),
     val peak: Long? = null,
     val progressBytesPerSecond: Long? = null,
+    val revision: Int = 0,
 )
 
 /** Page-scoped so scrolling a card offscreen doesn't erase its peak or its graph. */
@@ -62,6 +63,7 @@ internal class TransferSampler {
                 (prev.trace.samples.takeLast(35) + rates),
                 rates.network?.let { maxOf(it, prev.trace.peak ?: 0L) } ?: prev.trace.peak,
                 rate(task.downloadedBytes, prev.done),
+                revision = prev.trace.revision + 1,
             )
             baselines[id] = Baseline(now, rx, disk, task.downloadedBytes, trace)
         }

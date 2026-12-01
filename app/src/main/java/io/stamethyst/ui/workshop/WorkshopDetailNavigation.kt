@@ -53,6 +53,7 @@ internal fun WorkshopDetailScreen(
     onBack: () -> Unit,
     onOpenBaiduTranslationCredentials: (String) -> Unit,
     onOpenDetails: (WorkshopItemSummary) -> Unit,
+    onOpenDownloadCenter: (() -> Unit)? = null,
 ) {
     var stack by rememberSaveable(appId.toString(), publishedFileId.toString(), stateSaver = DetailStackSaver) {
         mutableStateOf<List<WorkshopDetailDestination>>(listOf(WorkshopDetailDestination.Detail(appId.toString(), publishedFileId.toString())))
@@ -86,6 +87,7 @@ internal fun WorkshopDetailScreen(
                 },
                 onOpenAuthor = { author -> push(WorkshopDetailDestination.Author(destination.appId, author)) },
                 onOpenDiscussions = { title -> push(WorkshopDetailDestination.Discussions(destination.id, title)) },
+                onOpenDownloadCenter = onOpenDownloadCenter,
             )
             is WorkshopDetailDestination.Author -> WorkshopAuthorScreen(
                 appId = destination.appId.toUInt(), author = destination.author, viewModel = socialViewModel,

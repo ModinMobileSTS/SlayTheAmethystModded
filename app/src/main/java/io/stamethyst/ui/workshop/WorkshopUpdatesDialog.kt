@@ -108,6 +108,8 @@ internal fun WorkshopUpdatesAction(
         WorkshopUpdatesDialog(
             updates = displayedUpdates,
             downloadState = ::downloadState,
+            preparingDownloadIds = state.preparingDownloadIds,
+            downloadTaskProgresses = WorkshopDownloadCenterStore.taskProgresses,
             actionsEnabled = enabled && !state.preparingAllUpdates && state.pendingDependencyDownload == null,
             status = state.downloadStatus,
             onUpdate = { viewModel.download(context, it.toWorkshopItemSummary()) },
@@ -140,6 +142,8 @@ internal fun WorkshopUpdatesDialog(
     onUpdate: (WorkshopInstalledModRecord) -> Unit,
     onUpdateAll: () -> Unit,
     onDismiss: () -> Unit,
+    preparingDownloadIds: Set<ULong> = emptySet(),
+    downloadTaskProgresses: Map<ULong, Float> = emptyMap(),
 ) {
     val context = LocalContext.current
     LauncherPanelDialog(onDismissRequest = onDismiss) {
@@ -184,6 +188,8 @@ internal fun WorkshopUpdatesDialog(
                     item = record.toWorkshopItemSummary(),
                     localPreviewImagePath = imagePath,
                     downloadState = downloadState(record),
+                    preparing = record.publishedFileId in preparingDownloadIds,
+                    progress = downloadTaskProgresses[record.publishedFileId],
                     downloadEnabled = actionsEnabled,
                     onClick = {
                         onDismiss()

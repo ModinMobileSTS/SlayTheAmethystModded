@@ -63,6 +63,8 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -75,6 +77,8 @@ internal class WorkshopViewModel : ViewModel() {
     var aiSearchSelected by mutableStateOf(false)
     var uiState by mutableStateOf(WorkshopUiState())
         private set
+    private val _downloadUiEvents = MutableSharedFlow<WorkshopDownloadUiEvent>(extraBufferCapacity = 32)
+    val downloadUiEvents = _downloadUiEvents.asSharedFlow()
 
     private var service: WorkshopService? = null
     private var metadataStore: WorkshopMetadataStore? = null
@@ -1956,8 +1960,26 @@ internal class WorkshopViewModel : ViewModel() {
         val pending = uiState.pendingDependencyDownload ?: return
         uiState = uiState.copy(pendingDependencyDownload = null)
         if (blockBlockedWorkshopDownload(context, pending.details.summary, WorkshopDownloadCenterStore.find(pending.details.summary.publishedFileId))) return
-        pending.missingDependencies.forEach { dependency -> startDownload(context, dependency) }
-        startDownload(context, pending.details.summary, pending.details)
+        val enqueuedPayloads = mutableListOf<WorkshopDownloadFlightPayload>()
+        pending.missingDependencies.forEach { dependency ->
+            if (startDownload(context, dependency, emitUiEvent = false)) {
+                enqueuedPayloads += WorkshopDownloadFlightPayload(
+                    publishedFileId = dependency.publishedFileId,
+                    title = dependency.title,
+                    previewUrl = dependency.previewUrl,
+                )
+            }
+        }
+        if (startDownload(context, pending.details.summary, pending.details, emitUiEvent = false)) {
+            enqueuedPayloads += WorkshopDownloadFlightPayload(
+                publishedFileId = pending.details.summary.publishedFileId,
+                title = pending.details.summary.title,
+                previewUrl = pending.details.summary.previewUrl,
+            )
+        }
+        if (enqueuedPayloads.isNotEmpty()) {
+            _downloadUiEvents.tryEmit(WorkshopDownloadUiEvent.Enqueued(enqueuedPayloads))
+        }
     }
 
     fun downloadPendingCurrentOnly(context: Context) {
@@ -2001,10 +2023,11 @@ internal class WorkshopViewModel : ViewModel() {
         context: Context,
         summary: WorkshopItemSummary,
         details: WorkshopItemDetails? = null,
-    ) {
+        emitUiEvent: Boolean = true,
+    ): Boolean {
         if (blockBlockedWorkshopDownload(context, summary, WorkshopDownloadCenterStore.find(summary.publishedFileId))) {
             clearPreparingDownload(summary.publishedFileId)
-            return
+            return false
         }
         val alreadyRunning = WorkshopDownloadCenterStore.tasks.any { it.status.isRunningDownload() }
         val queuedDetails = details ?: WorkshopItemDetails(summary = summary)
@@ -2056,6 +2079,19 @@ internal class WorkshopViewModel : ViewModel() {
                 it.appId == queuedRecord.appId && it.publishedFileId == queuedRecord.publishedFileId
             },
         )
+        if (emitUiEvent) {
+            _downloadUiEvents.tryEmit(
+                WorkshopDownloadUiEvent.Enqueued(
+                    listOf(
+                        WorkshopDownloadFlightPayload(
+                            publishedFileId = summary.publishedFileId,
+                            title = summary.title,
+                            previewUrl = summary.previewUrl,
+                        ),
+                    ),
+                ),
+            )
+        }
         persistDownloadTaskAsync {
             WorkshopDownloadCenterStore.persistUpsert(queuedTask)
             val persisted = metadataStore?.markQueuedDownload(queuedRecord)
@@ -2070,6 +2106,7 @@ internal class WorkshopViewModel : ViewModel() {
             }
             WorkshopDownloadProcessService.startNextQueued(context)
         }
+        return true
     }
 
     private fun restartDownload(context: Context, task: WorkshopDownloadTaskUi, message: String) {
@@ -2100,6 +2137,17 @@ internal class WorkshopViewModel : ViewModel() {
         )
         WorkshopDownloadCenterStore.upsertInMemory(queuedTask)
         uiState = uiState.copy(downloadInProgress = true)
+        _downloadUiEvents.tryEmit(
+            WorkshopDownloadUiEvent.Enqueued(
+                listOf(
+                    WorkshopDownloadFlightPayload(
+                        publishedFileId = details.summary.publishedFileId,
+                        title = details.summary.title,
+                        previewUrl = details.summary.previewUrl,
+                    ),
+                ),
+            ),
+        )
         persistDownloadTaskAsync {
             WorkshopDownloadCenterStore.persistUpsert(queuedTask)
             metadataStore?.updateState(details.summary.appId, details.summary.publishedFileId, WorkshopModCardState.Downloading, context.getString(R.string.workshop_download_task_message_waiting))
@@ -2342,6 +2390,10 @@ internal data class WorkshopPendingDependencyDownload(
     val details: WorkshopItemDetails,
     val missingDependencies: List<WorkshopItemSummary>,
 )
+
+internal sealed interface WorkshopDownloadUiEvent {
+    data class Enqueued(val items: List<WorkshopDownloadFlightPayload>) : WorkshopDownloadUiEvent
+}
 
 internal data class WorkshopDetailTranslation(
     val title: String,

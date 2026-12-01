@@ -8,6 +8,15 @@ import android.widget.Toast
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -20,9 +29,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import kotlinx.coroutines.launch
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -33,13 +39,15 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import io.stamethyst.ui.LauncherTopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -55,14 +64,52 @@ import io.stamethyst.R
 import io.stamethyst.backend.workshop.WorkshopDownloadBlocklist
 import io.stamethyst.backend.workshop.WorkshopDownloadLogService
 import io.stamethyst.backend.workshop.WorkshopDownloadTaskStatus
+import io.stamethyst.backend.workshop.isActiveDownload
 import io.stamethyst.ui.Icons
+import io.stamethyst.ui.LauncherTopAppBar
 import io.stamethyst.ui.RemoteBitmapCacheStore
 import io.stamethyst.ui.icon.ArrowBack
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private enum class DownloadCenterTaskSection {
+    Transfer,
+    Queue,
+    Attention,
+    History,
+}
+
+private sealed interface DownloadCenterListEntry {
+    val key: String
+    val contentType: String
+
+    data object Empty : DownloadCenterListEntry {
+        override val key: String = "empty"
+        override val contentType: String = "empty"
+    }
+
+    data class Heading(
+        val id: String,
+        val titleRes: Int,
+        val count: Int,
+        val expanded: Boolean? = null,
+    ) : DownloadCenterListEntry {
+        override val key: String = "heading:$id"
+        override val contentType: String = "heading"
+    }
+
+    data class Task(
+        val task: WorkshopDownloadTaskUi,
+        val section: DownloadCenterTaskSection,
+        val isNextInQueue: Boolean = false,
+    ) : DownloadCenterListEntry {
+        override val key: String = task.publishedFileId.toString()
+        override val contentType: String = "task"
+    }
+}
 
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
@@ -75,13 +122,92 @@ internal fun WorkshopDownloadCenterScreen(
     onRetry: (WorkshopDownloadTaskUi) -> Unit = {},
 ) {
     val activity = LocalActivity.current
+    val view = LocalView.current
     val tasks = WorkshopDownloadCenterStore.tasks
-    val sections = remember(tasks.toList()) { downloadSections(tasks) }
+    val taskSnapshot = tasks.toList()
+    val sections = remember(taskSnapshot) { downloadSections(taskSnapshot) }
     val scope = rememberCoroutineScope()
     var historyOpen by rememberSaveable { mutableStateOf(false) }
     var traces by remember { mutableStateOf(emptyMap<ULong, TransferTrace>()) }
     var selectedTaskId by remember { mutableStateOf<ULong?>(null) }
     var pendingExportTaskId by remember { mutableStateOf<ULong?>(null) }
+
+    val previousTaskStatuses = remember { mutableMapOf<ULong, WorkshopDownloadTaskStatus>() }
+    val recentlyCompletedIds = remember { mutableStateMapOf<ULong, Long>() }
+
+    LaunchedEffect(taskSnapshot) {
+        val newlyCompleted = mutableListOf<ULong>()
+        val currentIds = HashSet<ULong>(taskSnapshot.size)
+        for (task in taskSnapshot) {
+            currentIds.add(task.publishedFileId)
+            val prev = previousTaskStatuses[task.publishedFileId]
+            if (prev != null && prev.isActiveDownload() && task.status == WorkshopDownloadTaskStatus.Completed) {
+                newlyCompleted += task.publishedFileId
+            }
+            previousTaskStatuses[task.publishedFileId] = task.status
+        }
+        previousTaskStatuses.keys.retainAll(currentIds)
+        if (newlyCompleted.isNotEmpty()) {
+            WorkshopDownloadHaptics.onCompleted(view)
+            val stamp = SystemClock.elapsedRealtime()
+            newlyCompleted.forEach { id ->
+                recentlyCompletedIds[id] = stamp
+                scope.launch {
+                    delay(2200L)
+                    if (recentlyCompletedIds[id] == stamp) {
+                        recentlyCompletedIds.remove(id)
+                    }
+                }
+            }
+        }
+    }
+
+    val listEntries = remember(sections, historyOpen, taskSnapshot.isEmpty()) {
+        buildList {
+            if (taskSnapshot.isEmpty()) {
+                add(DownloadCenterListEntry.Empty)
+            } else {
+                sections.transfers.forEach { task ->
+                    add(DownloadCenterListEntry.Task(task, DownloadCenterTaskSection.Transfer))
+                }
+                if (sections.queue.isNotEmpty()) {
+                    add(DownloadCenterListEntry.Heading("queue", R.string.transfer_queue, sections.queue.size))
+                    val firstQueuedId = sections.queue.first().publishedFileId
+                    sections.queue.forEach { task ->
+                        add(
+                            DownloadCenterListEntry.Task(
+                                task = task,
+                                section = DownloadCenterTaskSection.Queue,
+                                isNextInQueue = task.publishedFileId == firstQueuedId,
+                            ),
+                        )
+                    }
+                }
+                if (sections.attention.isNotEmpty()) {
+                    add(DownloadCenterListEntry.Heading("attention", R.string.transfer_attention, sections.attention.size))
+                    sections.attention.forEach { task ->
+                        add(DownloadCenterListEntry.Task(task, DownloadCenterTaskSection.Attention))
+                    }
+                }
+                if (sections.history.isNotEmpty()) {
+                    add(
+                        DownloadCenterListEntry.Heading(
+                            id = "history",
+                            titleRes = R.string.transfer_history,
+                            count = sections.history.size,
+                            expanded = historyOpen,
+                        ),
+                    )
+                    if (historyOpen) {
+                        sections.history.forEach { task ->
+                            add(DownloadCenterListEntry.Task(task, DownloadCenterTaskSection.History))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     val exportLogLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
         val taskId = pendingExportTaskId
         pendingExportTaskId = null
@@ -129,52 +255,115 @@ internal fun WorkshopDownloadCenterScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (tasks.isEmpty()) {
-                item { EmptyDownloadCenterCard(onBack = onBack) }
-            } else {
-                items(sections.transfers, key = { it.publishedFileId.toString() }) { task ->
-                    WorkshopTransferCard(
-                        task = task,
-                        trace = traces[task.publishedFileId] ?: TransferTrace(),
-                        onClick = { selectedTaskId = task.publishedFileId },
-                        onPause = { onPause(task) },
-                        onResume = { onResume(task) },
-                    )
-                }
-                if (sections.queue.isNotEmpty()) {
-                    item("queue") { DownloadSectionHeading(R.string.transfer_queue, sections.queue.size) }
-                    items(sections.queue, key = { it.publishedFileId.toString() }) { task ->
-                        DownloadQueueRow(task, onClick = { selectedTaskId = task.publishedFileId }) {
-                            if (task.publishedFileId == sections.queue.first().publishedFileId) {
-                                Text(stringResource(R.string.transfer_next), style = MaterialTheme.typography.labelMedium)
-                            } else if (!WorkshopDownloadBlocklist.isBlocked(task.publishedFileId)) {
-                                IconButton(onClick = {
-                                    scope.launch(Dispatchers.IO) { WorkshopDownloadCenterStore.moveQueuedTaskToFront(task.publishedFileId) }
-                                }) {
-                                    Icon(painterResource(R.drawable.ic_arrow_upward), stringResource(R.string.transfer_prioritize))
+            items(
+                items = listEntries,
+                key = { it.key },
+                contentType = { it.contentType },
+            ) { entry ->
+                val itemModifier = Modifier.animateItem(
+                    fadeInSpec = WorkshopDownloadMotion.listFadeInSpec,
+                    placementSpec = WorkshopDownloadMotion.listPlacementSpring,
+                    fadeOutSpec = WorkshopDownloadMotion.listFadeOutSpec,
+                )
+                when (entry) {
+                    DownloadCenterListEntry.Empty -> {
+                        EmptyDownloadCenterCard(
+                            onBack = onBack,
+                            modifier = itemModifier,
+                        )
+                    }
+                    is DownloadCenterListEntry.Heading -> {
+                        DownloadSectionHeading(
+                            title = entry.titleRes,
+                            count = entry.count,
+                            expanded = entry.expanded,
+                            highlighted = entry.id == "history" && recentlyCompletedIds.isNotEmpty(),
+                            toggle = {
+                                if (entry.id == "history") {
+                                    WorkshopDownloadHaptics.onActionTap(view)
+                                    historyOpen = !historyOpen
+                                }
+                            },
+                            modifier = itemModifier,
+                        )
+                    }
+                    is DownloadCenterListEntry.Task -> {
+                        val task = entry.task
+                        val isExpandedTransfer = entry.section == DownloadCenterTaskSection.Transfer
+                        val highlighted = task.publishedFileId in recentlyCompletedIds
+                        Box(
+                            modifier = itemModifier
+                                .fillMaxWidth()
+                                .animateContentSize(animationSpec = WorkshopDownloadMotion.cardSizeSpring),
+                        ) {
+                            AnimatedContent(
+                                targetState = isExpandedTransfer,
+                                transitionSpec = {
+                                    (fadeIn(tween(220)) togetherWith fadeOut(tween(140)))
+                                        .using(SizeTransform(clip = false) { _, _ -> WorkshopDownloadMotion.cardSizeSpring })
+                                },
+                                label = "workshopDownloadTaskMorph",
+                            ) { expandedTransfer ->
+                                if (expandedTransfer) {
+                                    WorkshopTransferCard(
+                                        task = task,
+                                        trace = traces[task.publishedFileId] ?: TransferTrace(),
+                                        onClick = { selectedTaskId = task.publishedFileId },
+                                        onPause = { onPause(task) },
+                                        onResume = { onResume(task) },
+                                    )
+                                } else {
+                                    DownloadQueueRow(
+                                        task = task,
+                                        highlighted = highlighted,
+                                        onClick = { selectedTaskId = task.publishedFileId },
+                                    ) {
+                                        when (entry.section) {
+                                            DownloadCenterTaskSection.Queue -> {
+                                                AnimatedContent(
+                                                    targetState = entry.isNextInQueue,
+                                                    transitionSpec = { WorkshopDownloadMotion.iconSwapTransition() },
+                                                    label = "workshopQueueTrailingAction",
+                                                ) { nextInQueue ->
+                                                    if (nextInQueue) {
+                                                        Text(
+                                                            stringResource(R.string.transfer_next),
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                        )
+                                                    } else if (!WorkshopDownloadBlocklist.isBlocked(task.publishedFileId)) {
+                                                        IconButton(onClick = {
+                                                            WorkshopDownloadHaptics.onActionTap(view)
+                                                            WorkshopDownloadCenterStore.moveQueuedTaskToFrontInMemory(task.publishedFileId)
+                                                            scope.launch(Dispatchers.IO) {
+                                                                WorkshopDownloadCenterStore.moveQueuedTaskToFront(task.publishedFileId)
+                                                            }
+                                                        }) {
+                                                            Icon(
+                                                                painterResource(R.drawable.ic_arrow_upward),
+                                                                stringResource(R.string.transfer_prioritize),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            DownloadCenterTaskSection.Attention -> {
+                                                if (!WorkshopDownloadBlocklist.isBlocked(task.publishedFileId)) {
+                                                    TextButton(onClick = {
+                                                        WorkshopDownloadHaptics.onActionTap(view)
+                                                        onRetry(task)
+                                                    }) {
+                                                        Text(stringResource(R.string.workshop_action_retry))
+                                                    }
+                                                }
+                                            }
+                                            DownloadCenterTaskSection.History,
+                                            DownloadCenterTaskSection.Transfer -> Unit
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
-                }
-                if (sections.attention.isNotEmpty()) {
-                    item("attention") { DownloadSectionHeading(R.string.transfer_attention, sections.attention.size) }
-                    items(sections.attention, key = { it.publishedFileId.toString() }) { task ->
-                        DownloadQueueRow(task, onClick = { selectedTaskId = task.publishedFileId }) {
-                            if (!WorkshopDownloadBlocklist.isBlocked(task.publishedFileId)) {
-                                TextButton(onClick = { onRetry(task) }) {
-                                    Text(stringResource(R.string.workshop_action_retry))
-                                }
-                            }
-                        }
-                    }
-                }
-                if (sections.history.isNotEmpty()) {
-                    item("history") {
-                        DownloadSectionHeading(R.string.transfer_history, sections.history.size, historyOpen) { historyOpen = !historyOpen }
-                    }
-                    if (historyOpen) items(sections.history, key = { it.publishedFileId.toString() }) { task ->
-                        DownloadQueueRow(task, onClick = { selectedTaskId = task.publishedFileId })
                     }
                 }
             }
@@ -220,25 +409,37 @@ internal fun rememberWorkshopCover(url: String): Bitmap? {
 @Composable
 internal fun WorkshopDownloadPreviewImage(url: String, contentDescription: String, modifier: Modifier = Modifier.size(72.dp)) {
     val bitmap = rememberWorkshopCover(url)
+    val imageAlpha by animateFloatAsState(
+        targetValue = if (bitmap != null) 1f else 0f,
+        animationSpec = tween(200),
+        label = "workshopDownloadPreviewAlpha",
+    )
     Box(
         modifier = modifier
             .clip(CardDefaults.shape)
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
-        if (bitmap == null) Text("MOD", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        else Image(
+        Text("MOD", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (bitmap != null) {
+            Image(
                 bitmap = bitmap.asImageBitmap(),
                 contentDescription = contentDescription,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = imageAlpha },
                 contentScale = ContentScale.Crop,
             )
+        }
     }
 }
 
 @Composable
-private fun EmptyDownloadCenterCard(onBack: () -> Unit) {
-    Card {
+private fun EmptyDownloadCenterCard(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Card(modifier = modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.workshop_download_empty_title), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Text(

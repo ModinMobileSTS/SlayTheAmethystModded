@@ -80,6 +80,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -95,6 +96,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Path
@@ -122,6 +124,7 @@ import io.stamethyst.backend.workshop.WorkshopItemSummary
 import io.stamethyst.backend.workshop.WorkshopPreviewMedia
 import io.stamethyst.backend.workshop.WorkshopPreviewMediaKind
 import io.stamethyst.backend.workshop.WorkshopPreviewVideoSource
+import io.stamethyst.backend.workshop.isActiveDownload
 import io.stamethyst.ui.Icons
 import io.stamethyst.ui.LoadingSkeletonBlock
 import io.stamethyst.ui.LoadingSkeletonStyle
@@ -154,6 +157,7 @@ internal fun WorkshopDetailContent(
     fallbackSummary: WorkshopItemSummary? = null,
     onOpenAuthor: (WorkshopAuthor) -> Unit,
     onOpenDiscussions: (String) -> Unit,
+    onOpenDownloadCenter: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val state = viewModel.uiState
@@ -166,14 +170,23 @@ internal fun WorkshopDetailContent(
         }
     }
 
+    val downloadTaskStatuses = WorkshopDownloadCenterStore.taskStatuses
+    val downloadTaskProgresses = WorkshopDownloadCenterStore.taskProgresses
+    val activeDownloadTaskCount by remember {
+        derivedStateOf { downloadTaskStatuses.values.count { it.isActiveDownload() } }
+    }
+    val aggregateDownloadProgress by remember {
+        derivedStateOf { WorkshopDownloadCenterStore.aggregateActiveDownloadProgress() }
+    }
+
     LaunchedEffect(appId, publishedFileId) {
         viewModel.recordBrowseVisit(context.applicationContext, appId, publishedFileId, fallbackSummary)
         viewModel.load(context.applicationContext)
         viewModel.loadDetails(context.applicationContext, appId, publishedFileId, fallbackSummary)
     }
 
-    LaunchedEffect(state.downloadInProgress) {
-        if (!state.downloadInProgress) return@LaunchedEffect
+    LaunchedEffect(state.downloadInProgress, activeDownloadTaskCount > 0) {
+        if (!state.downloadInProgress && activeDownloadTaskCount == 0) return@LaunchedEffect
         while (true) {
             delay(WORKSHOP_DOWNLOAD_PROGRESS_REFRESH_INTERVAL_MS)
             viewModel.refreshDownloadTaskState(context.applicationContext)
@@ -191,6 +204,8 @@ internal fun WorkshopDetailContent(
         previewUrl = "",
         description = "",
     )
+    val flightController = LocalWorkshopDownloadFlightController.current
+    var mainDownloadActionCenter by remember(publishedFileId) { mutableStateOf<Offset?>(null) }
     val downloadAction: @Composable () -> Unit = {
         WorkshopDetailDownloadActionButton(
             state = resolveWorkshopModDownloadState(
@@ -200,11 +215,19 @@ internal fun WorkshopDetailContent(
                 preparingDownloadIds = state.preparingDownloadIds,
             ),
             preparing = publishedFileId in state.preparingDownloadIds,
+            progress = downloadTaskProgresses[publishedFileId],
+            onOpenDownloadCenter = onOpenDownloadCenter,
             onClick = {
+                mainDownloadActionCenter?.let { center ->
+                    flightController?.recordOrigin(publishedFileId, center)
+                }
                 requestNotificationPermissionIfNeeded()
                 viewModel.download(context.applicationContext, downloadSummary)
             },
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .captureDownloadOrigin { mainDownloadActionCenter = it },
         )
     }
     val detailUpdate = state.detailUpdate?.takeIf { it.details.summary.publishedFileId == publishedFileId }
@@ -359,6 +382,15 @@ internal fun WorkshopDetailContent(
                                 )
                             }
                         }
+                        if (onOpenDownloadCenter != null) {
+                            WorkshopDownloadCenterActionButton(
+                                activeDownloadTaskCount = activeDownloadTaskCount,
+                                onClick = onOpenDownloadCenter,
+                                anchorKey = "workshop-detail-$publishedFileId",
+                                anchorActive = fullscreenGalleryStartIndex < 0,
+                                aggregateProgress = aggregateDownloadProgress,
+                            )
+                        }
                     },
                 )
             },
@@ -484,6 +516,9 @@ internal fun WorkshopDetailContent(
                         item(key = "workshop-detail-dependencies") {
                             DependencyCard(
                                 dependencies = dependencies,
+                                preparingDownloadIds = state.preparingDownloadIds,
+                                downloadTaskProgresses = downloadTaskProgresses,
+                                onOpenDownloadCenter = onOpenDownloadCenter,
                                 onDownloadDependency = { dependency ->
                                     requestNotificationPermissionIfNeeded()
                                     viewModel.download(context.applicationContext, dependency)
@@ -1829,6 +1864,9 @@ private fun DetailMetric(label: String, value: String, modifier: Modifier = Modi
 private fun DependencyCard(
     modifier: Modifier = Modifier,
     dependencies: List<WorkshopDependencyUiState>,
+    preparingDownloadIds: Set<ULong>,
+    downloadTaskProgresses: Map<ULong, Float>,
+    onOpenDownloadCenter: (() -> Unit)?,
     onDownloadDependency: (WorkshopItemSummary) -> Unit,
     onOpenDependency: (WorkshopItemSummary) -> Unit,
 ) {
@@ -1856,6 +1894,9 @@ private fun DependencyCard(
                 dependencies.forEach { dependency ->
                     DependencyItemCard(
                         dependency = dependency,
+                        preparing = dependency.item.publishedFileId in preparingDownloadIds,
+                        progress = downloadTaskProgresses[dependency.item.publishedFileId],
+                        onOpenDownloadCenter = onOpenDownloadCenter,
                         onDownload = { onDownloadDependency(dependency.item) },
                         onOpenDetails = { onOpenDependency(dependency.item) },
                     )
@@ -1868,9 +1909,14 @@ private fun DependencyCard(
 @Composable
 private fun DependencyItemCard(
     dependency: WorkshopDependencyUiState,
+    preparing: Boolean,
+    progress: Float?,
+    onOpenDownloadCenter: (() -> Unit)?,
     onDownload: () -> Unit,
     onOpenDetails: () -> Unit,
 ) {
+    val flightController = LocalWorkshopDownloadFlightController.current
+    var actionCenter by remember(dependency.item.publishedFileId) { mutableStateOf<Offset?>(null) }
     WorkshopDetailCard(
         onClick = onOpenDetails,
         modifier = Modifier
@@ -1912,8 +1958,17 @@ private fun DependencyItemCard(
             }
             WorkshopDownloadActionButton(
                 state = if (dependency.defaultInstalled) WorkshopModDownloadState.Downloaded else dependency.downloadState,
-                onClick = onDownload,
+                onClick = {
+                    actionCenter?.let { center ->
+                        flightController?.recordOrigin(dependency.item.publishedFileId, center)
+                    }
+                    onDownload()
+                },
+                modifier = Modifier.captureDownloadOrigin { actionCenter = it },
                 iconOnly = true,
+                preparing = preparing,
+                progress = progress,
+                onOpenDownloadCenter = onOpenDownloadCenter,
             )
         }
     }

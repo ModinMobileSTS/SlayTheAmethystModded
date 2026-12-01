@@ -58,4 +58,24 @@ class WorkshopDetailDownloadActionInstrumentedTest {
         composeRule.onNodeWithText(text(R.string.workshop_download_state_downloaded))
             .assertIsDisplayed().assertIsNotEnabled()
     }
+
+    @Test
+    fun activeDownloadStatesNavigateToDownloadCenterWhenHandlerProvided() {
+        var openedDownloadCenter = 0
+        composeRule.setContent {
+            MaterialTheme {
+                WorkshopDetailDownloadActionButton(
+                    state = WorkshopModDownloadState.Downloading,
+                    preparing = false,
+                    progress = 0.42f,
+                    onClick = { error("Downloading state must jump to Download Center instead of restarting") },
+                    onOpenDownloadCenter = { openedDownloadCenter++ },
+                )
+            }
+        }
+        composeRule.onNodeWithText(text(R.string.workshop_download_state_downloading))
+            .assertIsDisplayed().assertIsEnabled().performClick()
+        composeRule.onNodeWithText("42%").assertIsDisplayed()
+        composeRule.runOnIdle { assertEquals(1, openedDownloadCenter) }
+    }
 }

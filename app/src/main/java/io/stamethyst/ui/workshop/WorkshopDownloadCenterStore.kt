@@ -24,6 +24,7 @@ internal object WorkshopDownloadCenterStore {
 
     val tasks = mutableStateListOf<WorkshopDownloadTaskUi>()
     val taskStatuses = mutableStateMapOf<ULong, WorkshopDownloadTaskStatus>()
+    val taskProgresses = mutableStateMapOf<ULong, Float>()
     private val initLock = Any()
     private var store: WorkshopDownloadTaskStore? = null
     private var appContext: Context? = null
@@ -109,6 +110,50 @@ internal object WorkshopDownloadCenterStore {
                 taskStatuses[publishedFileId] = status
             }
         }
+        replaceTaskProgresses(loadedTasks)
+    }
+
+    private fun replaceTaskProgresses(loadedTasks: List<WorkshopDownloadTaskUi>) {
+        val loadedProgresses = mutableMapOf<ULong, Float>()
+        for (task in loadedTasks) {
+            val fraction = task.trackedProgressFraction() ?: continue
+            loadedProgresses[task.publishedFileId] = fraction
+        }
+        taskProgresses.keys.toList().forEach { publishedFileId ->
+            if (publishedFileId !in loadedProgresses) {
+                taskProgresses.remove(publishedFileId)
+            }
+        }
+        loadedProgresses.forEach { (publishedFileId, progress) ->
+            val current = taskProgresses[publishedFileId]
+            if (current == null || kotlin.math.abs(current - progress) >= 0.002f) {
+                taskProgresses[publishedFileId] = progress
+            }
+        }
+    }
+
+    private fun updateTaskProgressInMemory(task: WorkshopDownloadTaskUi) {
+        val fraction = task.trackedProgressFraction()
+        if (fraction == null) {
+            taskProgresses.remove(task.publishedFileId)
+        } else {
+            val current = taskProgresses[task.publishedFileId]
+            if (current == null || kotlin.math.abs(current - fraction) >= 0.002f) {
+                taskProgresses[task.publishedFileId] = fraction
+            }
+        }
+    }
+
+    fun aggregateActiveDownloadProgress(): Float? {
+        var sum = 0f
+        var count = 0
+        for ((publishedFileId, status) in taskStatuses) {
+            if (!status.isActiveDownload()) continue
+            val progress = taskProgresses[publishedFileId] ?: continue
+            sum += progress
+            count++
+        }
+        return if (count > 0) (sum / count).coerceIn(0f, 1f) else null
     }
 
     fun upsert(task: WorkshopDownloadTaskUi) {
@@ -122,6 +167,7 @@ internal object WorkshopDownloadCenterStore {
 
     fun upsertInMemory(task: WorkshopDownloadTaskUi) {
         taskStatuses[task.publishedFileId] = task.status
+        updateTaskProgressInMemory(task)
         val index = tasks.indexOfFirst { it.publishedFileId == task.publishedFileId }
         if (index >= 0 && tasks[index] == task) return
         if (index >= 0) tasks.removeAt(index)
@@ -142,6 +188,7 @@ internal object WorkshopDownloadCenterStore {
 
     fun removeInMemory(publishedFileId: ULong) {
         taskStatuses.remove(publishedFileId)
+        taskProgresses.remove(publishedFileId)
         tasks.removeAll { it.publishedFileId == publishedFileId }
     }
 
@@ -165,6 +212,26 @@ internal object WorkshopDownloadCenterStore {
 
     fun persistRemove(publishedFileId: ULong) {
         store?.remove(publishedFileId)
+    }
+
+    fun moveQueuedTaskToFrontInMemory(publishedFileId: ULong) {
+        val index = tasks.indexOfFirst {
+            it.publishedFileId == publishedFileId && it.status == WorkshopDownloadTaskStatus.Queued
+        }
+        if (index < 0) return
+        val minQueuedTimestamp = tasks
+            .asSequence()
+            .filter { it.status == WorkshopDownloadTaskStatus.Queued }
+            .minOfOrNull { it.updatedAtMillis }
+            ?: return
+        val target = tasks[index]
+        if (target.updatedAtMillis <= minQueuedTimestamp && tasks.count {
+                it.status == WorkshopDownloadTaskStatus.Queued && it.updatedAtMillis == minQueuedTimestamp
+            } == 1
+        ) {
+            return
+        }
+        upsertInMemory(target.copy(updatedAtMillis = minQueuedTimestamp - 1L))
     }
 
     fun moveQueuedTaskToFront(publishedFileId: ULong) {
@@ -357,6 +424,21 @@ internal data class WorkshopDownloadTaskUi(
     val writeTotalBytes: Long? = null,
     val forceAutoImport: Boolean = false,
 )
+
+internal fun WorkshopDownloadTaskUi.downloadProgressFraction(): Float? {
+    val knownTotal = totalBytes?.takeIf { it > 0L }
+    if (knownTotal != null) {
+        return (downloadedBytes.toDouble() / knownTotal.toDouble()).toFloat().coerceIn(0f, 1f)
+    }
+    return progressPercent?.let { (it / 100f).coerceIn(0f, 1f) }
+}
+
+private fun WorkshopDownloadTaskUi.trackedProgressFraction(): Float? = when (status) {
+    WorkshopDownloadTaskStatus.Downloading,
+    WorkshopDownloadTaskStatus.Pausing,
+    WorkshopDownloadTaskStatus.Paused -> downloadProgressFraction()
+    else -> null
+}
 
 private fun WorkshopDownloadTaskRecord.toUi(context: Context?): WorkshopDownloadTaskUi {
     val normalizedStatus = if (

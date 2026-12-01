@@ -78,6 +78,42 @@ class WorkshopDownloadCenterStoreTest {
         assertEquals(1uL, WorkshopDownloadCenterStore.nextQueuedTask()?.publishedFileId)
     }
 
+    @Test
+    fun taskProgressesTracksActiveAndPausedTasksAndComputesAggregate() {
+        WorkshopDownloadCenterStore.replaceInMemory(
+            listOf(
+                task(1u, 100, WorkshopDownloadTaskStatus.Downloading).copy(downloadedBytes = 200L, totalBytes = 1000L),
+                task(2u, 200, WorkshopDownloadTaskStatus.Downloading).copy(downloadedBytes = 600L, totalBytes = 1000L),
+                task(3u, 300, WorkshopDownloadTaskStatus.Paused).copy(downloadedBytes = 500L, totalBytes = 1000L),
+                task(4u, 400, WorkshopDownloadTaskStatus.Completed).copy(downloadedBytes = 1000L, totalBytes = 1000L),
+            ),
+        )
+
+        assertEquals(0.2f, WorkshopDownloadCenterStore.taskProgresses[1uL]!!, 0.001f)
+        assertEquals(0.6f, WorkshopDownloadCenterStore.taskProgresses[2uL]!!, 0.001f)
+        assertEquals(0.5f, WorkshopDownloadCenterStore.taskProgresses[3uL]!!, 0.001f)
+        assertEquals(null, WorkshopDownloadCenterStore.taskProgresses[4uL])
+        // Aggregate active download progress averages active (Downloading) tasks only: (0.2 + 0.6) / 2 = 0.4
+        assertEquals(0.4f, WorkshopDownloadCenterStore.aggregateActiveDownloadProgress()!!, 0.001f)
+    }
+
+    @Test
+    fun moveQueuedTaskToFrontInMemoryUpdatesQueueOrderImmediately() {
+        WorkshopDownloadCenterStore.replaceInMemory(
+            listOf(
+                task(1u, 100, WorkshopDownloadTaskStatus.Queued),
+                task(2u, 200, WorkshopDownloadTaskStatus.Queued),
+                task(3u, 300, WorkshopDownloadTaskStatus.Queued),
+            ),
+        )
+
+        WorkshopDownloadCenterStore.moveQueuedTaskToFrontInMemory(3uL)
+
+        assertEquals(3uL, WorkshopDownloadCenterStore.nextQueuedTask()?.publishedFileId)
+        val sections = downloadSections(WorkshopDownloadCenterStore.tasks)
+        assertEquals(listOf(3uL, 1uL, 2uL), sections.queue.map { it.publishedFileId })
+    }
+
     private fun assertOrder(vararg ids: ULong) {
         assertEquals(ids.toList(), WorkshopDownloadCenterStore.tasks.map { it.publishedFileId })
     }

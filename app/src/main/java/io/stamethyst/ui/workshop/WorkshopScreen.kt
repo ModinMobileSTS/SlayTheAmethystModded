@@ -5,9 +5,6 @@ package io.stamethyst.ui.workshop
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.ColorFilter
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffColorFilter
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,8 +44,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Surface
 import io.stamethyst.ui.LauncherAlertDialog as AlertDialog
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -59,7 +54,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -88,7 +82,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -123,6 +116,8 @@ import io.stamethyst.backend.workshop.WorkshopPreviewCacheStore
 import io.stamethyst.backend.workshop.isActiveDownload
 import io.stamethyst.ui.CollapsibleFloatingGlassHeader
 import io.stamethyst.ui.LauncherBannerTitleRow
+import io.stamethyst.ui.LauncherTransientNoticeBus
+import io.stamethyst.ui.UiText
 import io.stamethyst.ui.launcherBannerExpandedHeight
 import io.stamethyst.ui.LocalLauncherBannerPage
 import io.stamethyst.ui.LocalLauncherBannerCollapseFraction
@@ -133,13 +128,6 @@ import io.stamethyst.ui.icon.ArrowBack
 import io.stamethyst.ui.icon.KeyboardArrowUp
 import io.stamethyst.ui.rememberLoadingSkeletonStyle
 import io.stamethyst.ui.preferences.LauncherPreferences
-import com.airbnb.lottie.LottieProperty
-import com.airbnb.lottie.compose.LottieAnimation
-import com.airbnb.lottie.compose.LottieCompositionSpec
-import com.airbnb.lottie.compose.LottieConstants
-import com.airbnb.lottie.compose.rememberLottieComposition
-import com.airbnb.lottie.compose.rememberLottieDynamicProperties
-import com.airbnb.lottie.compose.rememberLottieDynamicProperty
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -227,8 +215,12 @@ internal fun WorkshopScreen(
     val refreshIndicatorTopInset = headerMeasuredHeight + 8.dp
     val pullToRefreshState = rememberPullToRefreshState()
     val downloadTaskStatuses = WorkshopDownloadCenterStore.taskStatuses
+    val downloadTaskProgresses = WorkshopDownloadCenterStore.taskProgresses
     val activeDownloadTaskCount by remember {
         derivedStateOf { downloadTaskStatuses.values.count { it.isActiveDownload() } }
+    }
+    val aggregateDownloadProgress by remember {
+        derivedStateOf { WorkshopDownloadCenterStore.aggregateActiveDownloadProgress() }
     }
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable {
@@ -274,11 +266,26 @@ internal fun WorkshopScreen(
         listState.animateScrollToItem(0)
     }
 
-    LaunchedEffect(active, state.downloadInProgress) {
-        if (!active || !state.downloadInProgress) return@LaunchedEffect
+    LaunchedEffect(active, state.downloadInProgress, activeDownloadTaskCount > 0) {
+        if (!active || (!state.downloadInProgress && activeDownloadTaskCount == 0)) return@LaunchedEffect
         while (true) {
             delay(WORKSHOP_DOWNLOAD_PROGRESS_REFRESH_INTERVAL_MS)
             viewModel.refreshDownloadTaskState(context.applicationContext)
+        }
+    }
+
+    if (initialListMode == WorkshopListMode.History) {
+        LaunchedEffect(viewModel) {
+            viewModel.downloadUiEvents.collect { event ->
+                if (event is WorkshopDownloadUiEvent.Enqueued) {
+                    val first = event.items.firstOrNull() ?: return@collect
+                    LauncherTransientNoticeBus.show(
+                        message = UiText.StringResource(R.string.workshop_status_added_to_queue_format, first.title),
+                        actionLabel = UiText.StringResource(R.string.workshop_download_center_title),
+                        onAction = onOpenDownloadCenter,
+                    )
+                }
+            }
         }
     }
 
@@ -445,6 +452,9 @@ internal fun WorkshopScreen(
                                 modifier = workshopListPlacementAnimation(enabled = !useFloatingHeader),
                                 item = item,
                                 downloadState = downloadState,
+                                preparing = item.publishedFileId in state.preparingDownloadIds,
+                                progress = downloadTaskProgresses[item.publishedFileId],
+                                onOpenDownloadCenter = onOpenDownloadCenter,
                                 onClick = { onOpenDetails(item) },
                                 onDownload = {
                                     requestNotificationPermissionIfNeeded()
@@ -473,11 +483,18 @@ internal fun WorkshopScreen(
                     }, active = active && aiMode, titleInset = titleHeight, haze = headerHazeState) { item ->
                     val downloadState = resolveWorkshopModDownloadState(item, state.installedMods,
                         downloadTaskStatuses, state.preparingDownloadIds)
-                    WorkshopItemCard(item = item, downloadState = downloadState,
-                        onClick = { onOpenDetails(item) }, onDownload = {
+                    WorkshopItemCard(
+                        item = item,
+                        downloadState = downloadState,
+                        preparing = item.publishedFileId in state.preparingDownloadIds,
+                        progress = downloadTaskProgresses[item.publishedFileId],
+                        onOpenDownloadCenter = onOpenDownloadCenter,
+                        onClick = { onOpenDetails(item) },
+                        onDownload = {
                             requestNotificationPermissionIfNeeded()
                             viewModel.download(context.applicationContext, item)
-                        })
+                        },
+                    )
                 }
             }
         }
@@ -508,6 +525,9 @@ internal fun WorkshopScreen(
                             onOpenSubscriptions = onOpenSubscriptions,
                             onOpenBrowseHistory = onOpenBrowseHistory,
                             onOpenDownloadCenter = onOpenDownloadCenter,
+                            downloadCenterAnchorKey = "workshop-market-header",
+                            downloadCenterAnchorActive = active,
+                            aggregateDownloadProgress = aggregateDownloadProgress,
                         )
                     }
                 },
@@ -600,6 +620,9 @@ internal fun WorkshopScreen(
                     onClearHistory = if (initialListMode == WorkshopListMode.History && state.items.isNotEmpty()) {
                         { confirmClearHistory = true }
                     } else null,
+                    downloadCenterAnchorKey = "workshop-standard-${initialListMode.name}",
+                    downloadCenterAnchorActive = active,
+                    aggregateDownloadProgress = aggregateDownloadProgress,
                 )
             },
         ) { padding ->
@@ -705,12 +728,10 @@ internal fun WorkshopHeaderPinnedContent(
     onOpenBrowseHistory: () -> Unit,
     onOpenDownloadCenter: () -> Unit,
     modeTabs: (@Composable () -> Unit)?,
+    downloadCenterAnchorKey: String = "workshop-header-download-center",
+    downloadCenterAnchorActive: Boolean = true,
+    aggregateDownloadProgress: Float? = null,
 ) {
-    val downloadCenterDescription = if (activeDownloadTaskCount > 0) {
-        stringResource(R.string.workshop_download_center_with_active_tasks, activeDownloadTaskCount)
-    } else {
-        stringResource(R.string.workshop_download_center_title)
-    }
     val actions: @Composable () -> Unit = {
         Row(verticalAlignment = Alignment.CenterVertically) {
             modeTabs?.invoke()
@@ -722,23 +743,13 @@ internal fun WorkshopHeaderPinnedContent(
                     )
                 }
             }
-            IconButton(
+            WorkshopDownloadCenterActionButton(
+                activeDownloadTaskCount = activeDownloadTaskCount,
                 onClick = onOpenDownloadCenter,
-                modifier = Modifier.size(48.dp),
-            ) {
-                BadgedBox(
-                    badge = {
-                        if (activeDownloadTaskCount > 0) {
-                            Badge { Text(if (activeDownloadTaskCount > 99) "99+" else activeDownloadTaskCount.toString()) }
-                        }
-                    },
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_workshop_download),
-                        contentDescription = downloadCenterDescription,
-                    )
-                }
-            }
+                anchorKey = downloadCenterAnchorKey,
+                anchorActive = downloadCenterAnchorActive,
+                aggregateProgress = aggregateDownloadProgress,
+            )
             if (showActionsMenu) {
                 WorkshopActionsMenu(showSubscriptions, onOpenSubscriptions, onOpenBrowseHistory)
             }
@@ -813,12 +824,10 @@ internal fun WorkshopStandardTopBar(
     onBack: () -> Unit,
     onOpenDownloadCenter: (() -> Unit)?,
     onClearHistory: (() -> Unit)? = null,
+    downloadCenterAnchorKey: String = "workshop-standard-download-center",
+    downloadCenterAnchorActive: Boolean = true,
+    aggregateDownloadProgress: Float? = null,
 ) {
-    val downloadCenterDescription = if (activeDownloadTaskCount > 0) {
-        stringResource(R.string.workshop_download_center_with_active_tasks, activeDownloadTaskCount)
-    } else {
-        stringResource(R.string.workshop_download_center_title)
-    }
     LauncherTopAppBar(
         title = {
             Column {
@@ -854,21 +863,14 @@ internal fun WorkshopStandardTopBar(
                     Icon(painterResource(R.drawable.ic_delete), stringResource(R.string.workshop_history_clear))
                 }
             }
-            if (onOpenDownloadCenter != null) IconButton(onClick = onOpenDownloadCenter) {
-                BadgedBox(
-                    badge = {
-                        if (activeDownloadTaskCount > 0) {
-                            Badge {
-                                Text(if (activeDownloadTaskCount > 99) "99+" else activeDownloadTaskCount.toString())
-                            }
-                        }
-                    },
-                ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_workshop_download),
-                        contentDescription = downloadCenterDescription,
-                    )
-                }
+            if (onOpenDownloadCenter != null) {
+                WorkshopDownloadCenterActionButton(
+                    activeDownloadTaskCount = activeDownloadTaskCount,
+                    onClick = onOpenDownloadCenter,
+                    anchorKey = downloadCenterAnchorKey,
+                    anchorActive = downloadCenterAnchorActive,
+                    aggregateProgress = aggregateDownloadProgress,
+                )
             }
         },
     )
@@ -1268,12 +1270,17 @@ internal fun WorkshopItemCard(
     onDownload: () -> Unit,
     localPreviewImagePath: String? = null,
     downloadEnabled: Boolean = true,
+    preparing: Boolean = false,
+    progress: Float? = null,
+    onOpenDownloadCenter: (() -> Unit)? = null,
     showDescriptionFallback: Boolean = true,
     authorLoading: Boolean = false,
     ratingLoading: Boolean = false,
     downloadCountLoading: Boolean = false,
     useCachedPreviewWhenUrlMissing: Boolean = false,
 ) {
+    val flightController = LocalWorkshopDownloadFlightController.current
+    var actionCenter by remember(item.publishedFileId) { mutableStateOf<Offset?>(null) }
     WorkshopSummaryCard(
         modifier = modifier,
         publishedFileId = item.publishedFileId,
@@ -1326,9 +1333,18 @@ internal fun WorkshopItemCard(
         trailingContent = {
             WorkshopDownloadActionButton(
                 state = downloadState,
-                onClick = onDownload,
+                onClick = {
+                    actionCenter?.let { center ->
+                        flightController?.recordOrigin(item.publishedFileId, center)
+                    }
+                    onDownload()
+                },
+                modifier = Modifier.captureDownloadOrigin { actionCenter = it },
                 iconOnly = true,
                 enabled = downloadEnabled && downloadState.canStartDownload,
+                preparing = preparing,
+                progress = progress,
+                onOpenDownloadCenter = onOpenDownloadCenter,
             )
         },
     )
@@ -1591,94 +1607,6 @@ private const val WorkshopRatingStarInteriorPathData =
     "M512,150.25664c7.1424,0 20.224,2.2272 27.59168,17.152l81.24416,164.61312a82.0224,82.0224 0,0 0,61.78816,44.91264l181.69344,26.40384c16.46592,2.39104 22.6304,14.14656 24.83712,20.9408 2.20672,6.79424 4.13184,19.92192 -7.7824,31.5392l-131.48672,128.16384a82.03776,82.03776 0,0 0,-23.58272,72.61184l31.03744,180.96128c1.6128,9.41568 -0.54272,17.72032 -6.40512,24.6784 -6.08256,7.21408 -15.01696,11.52 -23.90016,11.52 -4.83328,0 -9.5232,-1.2288 -14.336,-3.7632l-162.49856,-85.43232a82.35008,82.35008 0,0 0,-38.19008,-9.43104c-13.25056,0 -26.45504,3.26144 -38.17984,9.42592L311.31648,869.9904c-4.75136,2.49856 -9.5744,3.7632 -14.336,3.7632 -8.88832,0 -17.8176,-4.30592 -23.90016,-11.51488 -5.8624,-6.95808 -8.01792,-15.26272 -6.40512,-24.6784l31.03744,-180.95104a82.03264,82.03264 0,0 0,-23.59808,-72.6272l-131.4816,-128.16896c-11.91424,-11.61728 -9.99424,-24.74496 -7.7824,-31.5392 2.20672,-6.79424 8.36608,-18.54464 24.83712,-20.9408l181.69344,-26.39872a81.9968,81.9968 0,0 0,61.7728,-44.88192l81.25952,-164.64384c7.36256,-14.9248 20.44416,-17.152 27.58656,-17.152z"
 
 @Composable
-internal fun WorkshopDownloadActionButton(
-    state: WorkshopModDownloadState,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    iconOnly: Boolean = false,
-    enabled: Boolean = state.canStartDownload,
-) {
-    if (iconOnly) {
-        IconButton(
-            modifier = modifier.size(48.dp),
-            enabled = enabled,
-            onClick = onClick,
-        ) {
-            val contentDescription = stringResource(state.actionLabelResId)
-            if (state == WorkshopModDownloadState.Downloading) {
-                WorkshopDownloadingAnimatedIcon(contentDescription = contentDescription)
-            } else {
-                Icon(
-                    painter = painterResource(state.actionIconRes),
-                    contentDescription = contentDescription,
-                )
-            }
-        }
-        return
-    }
-    when (state) {
-        WorkshopModDownloadState.Downloaded,
-        WorkshopModDownloadState.UpdatePendingInstall -> OutlinedButton(
-            modifier = modifier,
-            enabled = false,
-            onClick = onClick,
-        ) { Text(stringResource(state.actionLabelResId)) }
-        WorkshopModDownloadState.NotDownloaded -> Button(
-            modifier = modifier,
-            enabled = enabled,
-            onClick = onClick,
-        ) { Text(stringResource(state.actionLabelResId)) }
-        WorkshopModDownloadState.UpdateAvailable -> Button(
-            modifier = modifier,
-            enabled = enabled,
-            onClick = onClick,
-        ) { Text(stringResource(state.actionLabelResId)) }
-        WorkshopModDownloadState.Paused -> Button(
-            modifier = modifier,
-            enabled = enabled,
-            onClick = onClick,
-        ) { Text(stringResource(state.actionLabelResId)) }
-        WorkshopModDownloadState.DownloadFailed -> Button(
-            modifier = modifier,
-            enabled = enabled,
-            onClick = onClick,
-        ) { Text(stringResource(state.actionLabelResId)) }
-        WorkshopModDownloadState.Queued,
-        WorkshopModDownloadState.Cancelling,
-        WorkshopModDownloadState.Downloading,
-        WorkshopModDownloadState.Unavailable -> OutlinedButton(
-            modifier = modifier,
-            enabled = false,
-            onClick = onClick,
-        ) { Text(stringResource(state.actionLabelResId)) }
-    }
-}
-
-@Composable
-private fun WorkshopDownloadingAnimatedIcon(
-    contentDescription: String,
-    modifier: Modifier = Modifier,
-) {
-    val composition by rememberLottieComposition(LottieCompositionSpec.RawRes(R.raw.workshop_downloading))
-    val tint = LocalContentColor.current
-    val colorFilter: ColorFilter = remember(tint) {
-        PorterDuffColorFilter(tint.toArgb(), PorterDuff.Mode.SRC_IN)
-    }
-    val dynamicProperties = rememberLottieDynamicProperties(
-        rememberLottieDynamicProperty(LottieProperty.COLOR_FILTER, colorFilter, "**"),
-    )
-    LottieAnimation(
-        composition = composition,
-        modifier = modifier
-            .size(48.dp)
-            .semantics { this.contentDescription = contentDescription },
-        iterations = LottieConstants.IterateForever,
-        dynamicProperties = dynamicProperties,
-        safeMode = true,
-    )
-}
-
-@Composable
 internal fun MissingWorkshopDependenciesDialog(
     modTitle: String,
     missingDependencies: List<WorkshopItemSummary>,
@@ -1704,20 +1632,6 @@ internal fun MissingWorkshopDependenciesDialog(
         dismissButton = { TextButton(onClick = onDownloadCurrentOnly) { Text(stringResource(R.string.workshop_action_download_without_dependencies)) } },
     )
 }
-
-private val WorkshopModDownloadState.actionIconRes: Int
-    get() = when (this) {
-        WorkshopModDownloadState.Downloaded -> R.drawable.ic_workshop_installed
-        WorkshopModDownloadState.UpdatePendingInstall -> R.drawable.ic_workshop_installed
-        WorkshopModDownloadState.NotDownloaded -> R.drawable.ic_workshop_download
-        WorkshopModDownloadState.UpdateAvailable -> R.drawable.ic_workshop_update
-        WorkshopModDownloadState.Queued -> R.drawable.ic_workshop_queue
-        WorkshopModDownloadState.Downloading -> R.drawable.ic_workshop_downloading
-        WorkshopModDownloadState.Paused -> R.drawable.ic_workshop_paused
-        WorkshopModDownloadState.Cancelling -> R.drawable.ic_workshop_cancelling
-        WorkshopModDownloadState.DownloadFailed -> R.drawable.ic_workshop_retry
-        WorkshopModDownloadState.Unavailable -> R.drawable.ic_workshop_installed
-    }
 
 @Composable
 internal fun WorkshopPreviewImage(
