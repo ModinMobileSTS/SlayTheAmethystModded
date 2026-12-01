@@ -18,10 +18,13 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -64,6 +67,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -105,6 +109,7 @@ import io.stamethyst.ui.LauncherSwitch as Switch
 import io.stamethyst.ui.RemoteBitmapCacheStore
 import io.stamethyst.ui.icon.Download
 import io.stamethyst.ui.resolve
+import io.stamethyst.ui.workshop.WorkshopAnimatedDownloadArrow
 import io.stamethyst.ui.workshop.WorkshopDownloadHaptics
 import io.stamethyst.ui.workshop.WorkshopDownloadMotion
 import io.stamethyst.ui.workshop.formatTransferBytes
@@ -286,6 +291,11 @@ internal fun GameJarTransferCard(
                     }
                 }
             }
+            val compactHeaderMinHeight by animateDpAsState(
+                targetValue = if (mode == GameJarCardMode.TRANSFER) 104.dp else 94.dp,
+                animationSpec = tween(260, easing = FastOutSlowInEasing),
+                label = "gameJarCompactHeaderMinHeight",
+            )
             if (wide) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     headerTitle(Modifier.weight(0.44f).heightIn(min = 140.dp))
@@ -293,7 +303,7 @@ internal fun GameJarTransferCard(
                 }
             } else {
                 Column {
-                    headerTitle(Modifier.fillMaxWidth().heightIn(min = if (mode == GameJarCardMode.TRANSFER) 104.dp else 94.dp))
+                    headerTitle(Modifier.fillMaxWidth().heightIn(min = compactHeaderMinHeight))
                     readout(Modifier.fillMaxWidth())
                 }
             }
@@ -678,40 +688,54 @@ private fun GameJarTransferRail(
         knownTotal == null -> formatTransferBytes(bytes)
         else -> "${formatTransferBytes(bytes)} / ${formatTransferBytes(knownTotal)} · ${((fraction ?: 0.0) * 100).toInt()}%"
     }
+    val railState = when {
+        fraction != null -> 2
+        indeterminateWhenUnknown -> 1
+        else -> 0
+    }
+    val displayed by animateFloatAsState(
+        targetValue = (fraction ?: 0.0).toFloat(),
+        animationSpec = tween(360, easing = LinearOutSlowInEasing),
+        label = "gameJarTransferRail",
+    )
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         Text(stringResource(label), style = MaterialTheme.typography.labelSmall)
         Text(detail, style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"))
     }
-    if (fraction != null) {
-        val displayed by animateFloatAsState(
-            targetValue = fraction.toFloat(),
-            animationSpec = tween(360, easing = LinearOutSlowInEasing),
-            label = "gameJarTransferRail",
-        )
-        LinearProgressIndicator(
-            progress = { displayed },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(5.dp)
-                .clip(RoundedCornerShape(4.dp)),
-            color = color,
-        )
-    } else if (indeterminateWhenUnknown) {
-        LinearProgressIndicator(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(5.dp)
-                .clip(RoundedCornerShape(4.dp)),
-            color = color.copy(alpha = 0.78f),
-            trackColor = MaterialTheme.colorScheme.outlineVariant,
-        )
-    } else {
-        Spacer(
-            Modifier
-                .fillMaxWidth()
-                .height(5.dp)
-                .background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)),
-        )
+    AnimatedContent(
+        targetState = railState,
+        transitionSpec = {
+            fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
+                fadeOut(tween(140, easing = FastOutSlowInEasing))
+        },
+        label = "gameJarTransferRailMode",
+    ) { modeState ->
+        when (modeState) {
+            2 -> LinearProgressIndicator(
+                progress = { displayed },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(4.dp)),
+                color = color,
+            )
+
+            1 -> LinearProgressIndicator(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(4.dp)),
+                color = color.copy(alpha = 0.78f),
+                trackColor = MaterialTheme.colorScheme.outlineVariant,
+            )
+
+            else -> Spacer(
+                Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(4.dp)),
+            )
+        }
     }
 }
 
@@ -803,59 +827,89 @@ internal fun GameJarDownloadTaskSheet(
                     }
                 }
 
-                if (snapshot.isFailed) {
-                    Surface(shape = RoundedCornerShape(16.dp), color = colors.errorContainer) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(stringResource(R.string.workshop_detail_error), style = type.labelMedium)
-                            Text(
-                                text = snapshot.errorMessage?.resolve()
-                                    ?: stringResource(R.string.workshop_download_task_message_failed),
-                                style = type.bodyMedium,
-                            )
-                        }
-                    }
-                } else {
-                    Surface(shape = RoundedCornerShape(16.dp), color = colors.surfaceContainer) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth().padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(7.dp),
-                        ) {
-                            GameJarProgressRails(snapshot)
-                            val latestSpeed = snapshot.trace.samples.lastOrNull()?.networkBytesPerSecond
-                                ?.takeIf { snapshot.status == GameJarDownloadStatus.DOWNLOADING }
-                            if (latestSpeed != null) {
-                                GameJarSheetFact(
-                                    label = stringResource(R.string.transfer_network),
-                                    value = stringResource(
-                                        R.string.workshop_download_speed_format,
-                                        formatTransferBytes(latestSpeed),
-                                    ),
+                AnimatedContent(
+                    targetState = snapshot.isFailed,
+                    transitionSpec = {
+                        (fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(150, easing = FastOutSlowInEasing)))
+                            .using(SizeTransform(clip = false) { _, _ -> WorkshopDownloadMotion.cardSizeSpring })
+                    },
+                    label = "gameJarSheetBodyMode",
+                ) { isFailed ->
+                    if (isFailed) {
+                        Surface(shape = RoundedCornerShape(16.dp), color = colors.errorContainer) {
+                            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(stringResource(R.string.workshop_detail_error), style = type.labelMedium)
+                                Text(
+                                    text = snapshot.errorMessage?.resolve()
+                                        ?: stringResource(R.string.workshop_download_task_message_failed),
+                                    style = type.bodyMedium,
                                 )
                             }
-                            Row(
+                        }
+                    } else {
+                        val latestSpeed = snapshot.trace.samples.lastOrNull()?.networkBytesPerSecond
+                            ?.takeIf { snapshot.status == GameJarDownloadStatus.DOWNLOADING }
+                        var lastSpeed by remember { mutableStateOf(latestSpeed) }
+                        SideEffect {
+                            if (latestSpeed != null) lastSpeed = latestSpeed
+                        }
+                        Surface(shape = RoundedCornerShape(16.dp), color = colors.surfaceContainer) {
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    .animateContentSize(animationSpec = WorkshopDownloadMotion.cardSizeSpring)
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(7.dp),
                             ) {
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = stringResource(R.string.quick_start_steam_acceleration_enabled_title),
-                                        style = type.titleSmall,
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.quick_start_steam_acceleration_desc),
-                                        style = type.bodySmall,
-                                        color = colors.onSurfaceVariant,
+                                GameJarProgressRails(snapshot)
+                                AnimatedVisibility(
+                                    visible = latestSpeed != null,
+                                    enter = fadeIn(tween(200)) + expandVertically(
+                                        animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                                        expandFrom = Alignment.Top,
+                                    ),
+                                    exit = fadeOut(tween(140)) + shrinkVertically(
+                                        animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                                        shrinkTowards = Alignment.Top,
+                                    ),
+                                    label = "gameJarSheetLatestSpeedVisibility",
+                                ) {
+                                    (latestSpeed ?: lastSpeed)?.let { speed ->
+                                        GameJarSheetFact(
+                                            label = stringResource(R.string.transfer_network),
+                                            value = stringResource(
+                                                R.string.workshop_download_speed_format,
+                                                formatTransferBytes(speed),
+                                            ),
+                                        )
+                                    }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = stringResource(R.string.quick_start_steam_acceleration_enabled_title),
+                                            style = type.titleSmall,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.quick_start_steam_acceleration_desc),
+                                            style = type.bodySmall,
+                                            color = colors.onSurfaceVariant,
+                                        )
+                                    }
+                                    Switch(
+                                        checked = snapshot.wattAccelerationEnabled,
+                                        enabled = snapshot.accelerationSwitchEnabled && !snapshot.isPaused &&
+                                            snapshot.status != GameJarDownloadStatus.IMPORTING,
+                                        onCheckedChange = { enabled -> pendingAccelerationEnabled = enabled },
                                     )
                                 }
-                                Switch(
-                                    checked = snapshot.wattAccelerationEnabled,
-                                    enabled = snapshot.accelerationSwitchEnabled && !snapshot.isPaused &&
-                                        snapshot.status != GameJarDownloadStatus.IMPORTING,
-                                    onCheckedChange = { enabled -> pendingAccelerationEnabled = enabled },
-                                )
                             }
                         }
                     }
@@ -949,11 +1003,22 @@ internal fun GameJarDownloadTaskSheet(
                 }
             }
 
+            val primarySheetAction = when {
+                snapshot.isFailed -> 0
+                snapshot.isPaused -> 1
+                snapshot.canPauseOrResume -> 2
+                else -> 3
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (snapshot.isActive || snapshot.isFailed) {
+                AnimatedVisibility(
+                    visible = snapshot.isActive || snapshot.isFailed,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(140)),
+                    label = "gameJarSheetCancelActionVisibility",
+                ) {
                     TextButton(
                         onClick = {
                             WorkshopDownloadHaptics.onActionTap(view)
@@ -966,33 +1031,46 @@ internal fun GameJarDownloadTaskSheet(
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                when {
-                    snapshot.isFailed -> Button(
-                        onClick = {
-                            WorkshopDownloadHaptics.onActionTap(view)
-                            onRetry()
-                        },
-                    ) {
-                        Text(stringResource(R.string.workshop_action_retry))
-                    }
-                    snapshot.isPaused -> Button(
-                        onClick = {
-                            WorkshopDownloadHaptics.onActionTap(view)
-                            onResume()
-                        },
-                    ) {
-                        Text(stringResource(R.string.workshop_action_continue))
-                    }
-                    snapshot.canPauseOrResume -> Button(
-                        onClick = {
-                            WorkshopDownloadHaptics.onActionTap(view)
-                            onPause()
-                        },
-                    ) {
-                        Text(stringResource(R.string.workshop_action_pause))
-                    }
-                    else -> FilledTonalButton(onClick = onDismiss) {
-                        Text(stringResource(R.string.common_action_close))
+                AnimatedContent(
+                    targetState = primarySheetAction,
+                    transitionSpec = {
+                        fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(130, easing = FastOutSlowInEasing)) using
+                            SizeTransform(clip = false)
+                    },
+                    label = "gameJarSheetPrimaryAction",
+                ) { action ->
+                    when (action) {
+                        0 -> Button(
+                            onClick = {
+                                WorkshopDownloadHaptics.onActionTap(view)
+                                onRetry()
+                            },
+                        ) {
+                            Text(stringResource(R.string.workshop_action_retry))
+                        }
+
+                        1 -> Button(
+                            onClick = {
+                                WorkshopDownloadHaptics.onActionTap(view)
+                                onResume()
+                            },
+                        ) {
+                            Text(stringResource(R.string.workshop_action_continue))
+                        }
+
+                        2 -> Button(
+                            onClick = {
+                                WorkshopDownloadHaptics.onActionTap(view)
+                                onPause()
+                            },
+                        ) {
+                            Text(stringResource(R.string.workshop_action_pause))
+                        }
+
+                        else -> FilledTonalButton(onClick = onDismiss) {
+                            Text(stringResource(R.string.common_action_close))
+                        }
                     }
                 }
             }
@@ -1200,6 +1278,51 @@ internal fun GameJarBackgroundMiniBar(
     val percent = if (importing) snapshot.importProgressPercent else snapshot.progressPercent
     val total = snapshot.totalBytes?.takeIf { it > 0L }
     val latestSpeed = snapshot.trace.samples.lastOrNull()?.networkBytesPerSecond
+    val containerColor by animateColorAsState(
+        targetValue = if (paused) {
+            lerp(scheme.surfaceContainerHigh, scheme.surfaceContainerHighest, 0.35f)
+        } else {
+            lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.35f)
+        },
+        animationSpec = WorkshopDownloadMotion.colorSpec,
+        label = "gameJarMiniBarContainerColor",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (paused) scheme.outlineVariant else scheme.primary.copy(alpha = 0.4f),
+        animationSpec = WorkshopDownloadMotion.colorSpec,
+        label = "gameJarMiniBarBorderColor",
+    )
+    val leadingTint by animateColorAsState(
+        targetValue = if (paused) scheme.onSurfaceVariant else scheme.primary,
+        animationSpec = WorkshopDownloadMotion.colorSpec,
+        label = "gameJarMiniBarLeadingTint",
+    )
+    val actionTint by animateColorAsState(
+        targetValue = if (paused) scheme.primary else scheme.onSurfaceVariant,
+        animationSpec = WorkshopDownloadMotion.colorSpec,
+        label = "gameJarMiniBarActionTint",
+    )
+    val progressColor by animateColorAsState(
+        targetValue = if (paused) scheme.outline else scheme.primary,
+        animationSpec = WorkshopDownloadMotion.colorSpec,
+        label = "gameJarMiniBarProgressColor",
+    )
+    val hasDeterminateProgress = percent != null && (total != null || importing)
+    val animatedProgress by animateFloatAsState(
+        targetValue = ((percent ?: 0).coerceIn(0, 100) / 100f),
+        animationSpec = WorkshopDownloadMotion.progressSpec,
+        label = "gameJarMiniBarProgress",
+    )
+    val progressRailMode = when {
+        hasDeterminateProgress -> 2
+        !paused -> 1
+        else -> 0
+    }
+    val leadingIconMode = when {
+        importing -> 2
+        paused -> 0
+        else -> 1
+    }
 
     Surface(
         modifier = modifier
@@ -1207,33 +1330,48 @@ internal fun GameJarBackgroundMiniBar(
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
-        color = if (paused) {
-            lerp(scheme.surfaceContainerHigh, scheme.surfaceContainerHighest, 0.35f)
-        } else {
-            lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.35f)
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (paused) scheme.outlineVariant else scheme.primary.copy(alpha = 0.4f),
-        ),
+        color = containerColor,
+        border = BorderStroke(width = 1.dp, color = borderColor),
         shadowElevation = 6.dp,
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier
+                .animateContentSize(animationSpec = WorkshopDownloadMotion.cardSizeSpring)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Download,
-                    contentDescription = null,
-                    tint = if (paused) scheme.onSurfaceVariant else scheme.primary,
-                    modifier = Modifier.size(18.dp),
-                )
+                AnimatedContent(
+                    targetState = leadingIconMode,
+                    transitionSpec = { WorkshopDownloadMotion.iconSwapTransition() },
+                    label = "gameJarMiniBarLeadingIcon",
+                ) { iconMode ->
+                    when (iconMode) {
+                        2 -> CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = leadingTint,
+                        )
+
+                        1 -> WorkshopAnimatedDownloadArrow(
+                            color = leadingTint,
+                            size = 18.dp,
+                            animating = true,
+                        )
+
+                        else -> Icon(
+                            imageVector = Icons.Download,
+                            contentDescription = null,
+                            tint = leadingTint,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(
+                    SlidingTextSwap(
                         text = when {
                             importing -> stringResource(R.string.game_jar_mini_bar_importing_title)
                             paused -> stringResource(R.string.game_jar_mini_bar_paused_title)
@@ -1272,39 +1410,66 @@ internal fun GameJarBackgroundMiniBar(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (snapshot.canPauseOrResume) {
+                AnimatedVisibility(
+                    visible = snapshot.canPauseOrResume,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(120)),
+                    label = "gameJarMiniBarActionVisibility",
+                ) {
                     IconButton(
                         onClick = { if (paused) onResume() else onPause() },
                         modifier = Modifier.size(34.dp),
                     ) {
-                        Icon(
-                            painter = painterResource(if (paused) R.drawable.ic_play_arrow else R.drawable.ic_pause),
-                            contentDescription = stringResource(
-                                if (paused) R.string.workshop_action_continue else R.string.workshop_action_pause,
-                            ),
-                            tint = if (paused) scheme.primary else scheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
+                        AnimatedContent(
+                            targetState = paused,
+                            transitionSpec = { WorkshopDownloadMotion.iconSwapTransition() },
+                            label = "gameJarMiniBarActionIcon",
+                        ) { isPaused ->
+                            Icon(
+                                painter = painterResource(if (isPaused) R.drawable.ic_play_arrow else R.drawable.ic_pause),
+                                contentDescription = stringResource(
+                                    if (isPaused) R.string.workshop_action_continue else R.string.workshop_action_pause,
+                                ),
+                                tint = actionTint,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
-            if (percent != null && total != null) {
-                LinearProgressIndicator(
-                    progress = { (percent.coerceIn(0, 100) / 100f) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(999.dp)),
-                    color = if (paused) scheme.outline else scheme.primary,
-                )
-            } else if (!paused) {
-                LinearProgressIndicator(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(999.dp)),
-                    color = scheme.primary,
-                )
+            AnimatedContent(
+                targetState = progressRailMode,
+                transitionSpec = {
+                    fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(140, easing = FastOutSlowInEasing))
+                },
+                label = "gameJarMiniBarProgressRailMode",
+            ) { railMode ->
+                when (railMode) {
+                    2 -> LinearProgressIndicator(
+                        progress = { animatedProgress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = progressColor,
+                    )
+
+                    1 -> LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(RoundedCornerShape(999.dp)),
+                        color = progressColor,
+                    )
+
+                    else -> Spacer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .background(scheme.outlineVariant.copy(alpha = 0.55f), RoundedCornerShape(999.dp)),
+                    )
+                }
             }
         }
     }

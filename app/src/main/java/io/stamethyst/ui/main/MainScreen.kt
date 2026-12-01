@@ -88,6 +88,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import io.stamethyst.ui.LauncherPanelDialog
 import androidx.compose.material3.OutlinedTextField
@@ -103,6 +104,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -208,7 +210,9 @@ import io.stamethyst.ui.preferences.LauncherPreferences
 import io.stamethyst.ui.LauncherNavigationRequestBus
 import io.stamethyst.ui.workshop.WorkshopDownloadCenterStore
 import io.stamethyst.ui.workshop.WORKSHOP_DOWNLOAD_PROGRESS_REFRESH_INTERVAL_MS
+import io.stamethyst.ui.workshop.WorkshopAnimatedDownloadArrow
 import io.stamethyst.ui.workshop.WorkshopDownloadActionButton
+import io.stamethyst.ui.workshop.WorkshopDownloadMotion
 import io.stamethyst.ui.workshop.WorkshopDetailScreen
 import io.stamethyst.ui.workshop.WorkshopItemCard
 import io.stamethyst.ui.workshop.WorkshopListSkeletonCard
@@ -300,13 +304,14 @@ private fun LauncherGamePage(
     var showRefreshRateDetector by remember {
         mutableStateOf(LauncherPreferences.isRefreshRateDetectorEnabled(context))
     }
-    var showOptionalFirstRunSetup by remember {
+    var showOptionalFirstRunSetup by remember(context) {
         mutableStateOf(!LauncherPreferences.isFirstRunSetupCompleted(context))
     }
-    LaunchedEffect(lifecycleOwner) {
-        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            showOptionalFirstRunSetup = !LauncherPreferences.isFirstRunSetupCompleted(context)
+    DisposableEffect(context) {
+        val unregister = LauncherPreferences.observeFirstRunSetupCompleted(context) { completed ->
+            showOptionalFirstRunSetup = !completed
         }
+        onDispose { unregister() }
     }
     fun isGameCardVisible(card: GamePageCard): Boolean = card.storageId !in hiddenGameCards
     fun toggleGameCardVisibility(storageId: String) {
@@ -354,23 +359,69 @@ private fun LauncherGamePage(
         ) {
             Spacer(modifier = Modifier.height(gameHeaderContentTopInset))
 
-            if (uiState.busy && !uiState.busyOperation.locksInteraction(uiState.busy)) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                uiState.busyMessage?.let { message ->
-                    SlidingTextSwap(
-                        text = message.resolve(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            val showNonBlockingBusy = uiState.busy && !uiState.busyOperation.locksInteraction(uiState.busy)
+            var lastBusyMessage by remember { mutableStateOf(uiState.busyMessage) }
+            SideEffect {
+                if (uiState.busyMessage != null) {
+                    lastBusyMessage = uiState.busyMessage
+                }
+            }
+            AnimatedVisibility(
+                visible = showNonBlockingBusy,
+                enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                    expandVertically(
+                        animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                        expandFrom = Alignment.Top,
+                    ),
+                exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                    shrinkVertically(
+                        animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                        shrinkTowards = Alignment.Top,
+                    ),
+                label = "gamePageBusyIndicatorVisibility",
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    (uiState.busyMessage ?: lastBusyMessage)?.let { message ->
+                        SlidingTextSwap(
+                            text = message.resolve(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
 
-            uiState.storageIssue?.let { issue ->
-                StorageIssueCard(
-                    issue = issue,
-                    retryEnabled = actions.isHostAvailable && !uiState.busy,
-                    onRetry = actions.onRetryStorageCheck,
-                )
+            var lastStorageIssue by remember { mutableStateOf(uiState.storageIssue) }
+            SideEffect {
+                if (uiState.storageIssue != null) {
+                    lastStorageIssue = uiState.storageIssue
+                }
+            }
+            AnimatedVisibility(
+                visible = uiState.storageIssue != null,
+                enter = fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                    expandVertically(
+                        animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                        expandFrom = Alignment.Top,
+                    ),
+                exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                    shrinkVertically(
+                        animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                        shrinkTowards = Alignment.Top,
+                    ),
+                label = "gamePageStorageIssueVisibility",
+            ) {
+                (uiState.storageIssue ?: lastStorageIssue)?.let { issue ->
+                    StorageIssueCard(
+                        issue = issue,
+                        retryEnabled = actions.isHostAvailable && !uiState.busy,
+                        onRetry = actions.onRetryStorageCheck,
+                    )
+                }
             }
 
             Column(
@@ -528,12 +579,19 @@ private fun LauncherGamePage(
                         ),
                     label = "installedGameCardsVisibility",
                 ) {
+                    var lastUpdateNotice by remember { mutableStateOf(updateNotice) }
+                    SideEffect {
+                        if (updateNotice != null) {
+                            lastUpdateNotice = updateNotice
+                        }
+                    }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
-                        if ((feedbackUnreadCount > 0 || feedbackActiveIssueCount > 0) &&
-                            isGameCardVisible(GamePageCard.FEEDBACK)
+                        AnimatedGameCardSlot(
+                            visible = (feedbackUnreadCount > 0 || feedbackActiveIssueCount > 0) &&
+                                isGameCardVisible(GamePageCard.FEEDBACK),
+                            label = "gameFeedbackCardVisibility",
                         ) {
                             FeedbackReplyUpdateCard(
                                 unreadCount = feedbackUnreadCount,
@@ -542,8 +600,11 @@ private fun LauncherGamePage(
                             )
                         }
 
-                        if (isGameCardVisible(GamePageCard.UPDATE)) {
-                            updateNotice?.let { notice ->
+                        AnimatedGameCardSlot(
+                            visible = updateNotice != null && isGameCardVisible(GamePageCard.UPDATE),
+                            label = "gameUpdateCardVisibility",
+                        ) {
+                            (updateNotice ?: lastUpdateNotice)?.let { notice ->
                                 LauncherUpdateNoticeCard(
                                     notice = notice,
                                     onClick = onUpdateNoticeClick,
@@ -551,14 +612,20 @@ private fun LauncherGamePage(
                             }
                         }
 
-                        if (isGameCardVisible(GamePageCard.STEAM_CLOUD)) {
+                        AnimatedGameCardSlot(
+                            visible = isGameCardVisible(GamePageCard.STEAM_CLOUD),
+                            label = "gameSteamCloudCardVisibility",
+                        ) {
                             SteamCloudStatusCard(
                                 state = steamCloudIndicator,
                                 onClick = onSteamCloudClick,
                             )
                         }
 
-                        if (isGameCardVisible(GamePageCard.EASY_TIER)) {
+                        AnimatedGameCardSlot(
+                            visible = isGameCardVisible(GamePageCard.EASY_TIER),
+                            label = "gameEasyTierCardVisibility",
+                        ) {
                             EasyTierOverviewCard(
                                 indicator = easyTierIndicator,
                                 onClick = onEasyTierClick,
@@ -566,14 +633,20 @@ private fun LauncherGamePage(
                             )
                         }
 
-                        if (isGameCardVisible(GamePageCard.ACHIEVEMENTS)) {
+                        AnimatedGameCardSlot(
+                            visible = isGameCardVisible(GamePageCard.ACHIEVEMENTS),
+                            label = "gameAchievementsCardVisibility",
+                        ) {
                             SteamAchievementOverviewCard(
                                 state = uiState.steamAchievements,
                                 onClick = onSteamAchievementsClick,
                             )
                         }
 
-                        if (isGameCardVisible(GamePageCard.RENDERER)) {
+                        AnimatedGameCardSlot(
+                            visible = isGameCardVisible(GamePageCard.RENDERER),
+                            label = "gameRendererCardVisibility",
+                        ) {
                             RendererQuickSwitchCard(
                                 currentBackend = uiState.effectiveRendererBackend,
                                 mobileGluesAvailable = uiState.mobileGluesRendererAvailable,
@@ -584,7 +657,11 @@ private fun LauncherGamePage(
                                 onSelect = actions.onSetQuickRenderer,
                             )
                         }
-                        if (showRefreshRateDetector && refreshRateSnapshot.shouldShowMismatch) {
+
+                        AnimatedGameCardSlot(
+                            visible = showRefreshRateDetector && refreshRateSnapshot.shouldShowMismatch,
+                            label = "gameRefreshRateCardVisibility",
+                        ) {
                             RefreshRateMismatchCard(
                                 snapshot = refreshRateSnapshot,
                                 onClick = { showRefreshRateSettingsDialog = true },
@@ -793,6 +870,48 @@ private fun GameInfoChip(text: String) {
 }
 
 @Composable
+private fun AnimatedGameCardSlot(
+    visible: Boolean,
+    label: String,
+    content: @Composable () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+            expandVertically(
+                animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                expandFrom = Alignment.Top,
+            ),
+        exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
+            shrinkVertically(
+                animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                shrinkTowards = Alignment.Top,
+            ),
+        label = label,
+    ) {
+        Box(modifier = Modifier.padding(bottom = 16.dp)) {
+            content()
+        }
+    }
+}
+
+private enum class GameLaunchActionMode {
+    INSTALL,
+    DOWNLOADING,
+    PAUSED,
+    IMPORTING,
+    RESTART,
+    LAUNCH,
+}
+
+private enum class GameLaunchActionIcon {
+    DOWNLOAD_IDLE,
+    DOWNLOAD_ACTIVE,
+    IMPORTING,
+    GAME,
+}
+
+@Composable
 private fun GameLaunchActionBar(
     modifier: Modifier = Modifier,
     enabled: Boolean,
@@ -802,26 +921,28 @@ private fun GameLaunchActionBar(
     onLaunch: () -> Unit,
 ) {
     val activeDownload = gameJarDownloadSnapshot.isActive
-    val actionLabel = when {
-        gameJarDownloadSnapshot.status == GameJarDownloadStatus.IMPORTING ->
-            stringResource(R.string.game_jar_fab_importing)
-        gameJarDownloadSnapshot.isPaused -> gameJarDownloadSnapshot.progressPercent?.let {
-            stringResource(R.string.game_jar_fab_paused_format, it)
-        } ?: stringResource(R.string.game_jar_fab_paused)
-        activeDownload -> gameJarDownloadSnapshot.progressPercent?.let {
-            stringResource(R.string.game_jar_fab_downloading_format, it)
-        } ?: stringResource(R.string.game_jar_fab_downloading)
-        !hasImportedStsJar -> stringResource(R.string.game_jar_fab_install)
-        gameRunning -> stringResource(R.string.main_restart_game)
-        else -> stringResource(R.string.main_launch_game)
+    val actionMode = when {
+        gameJarDownloadSnapshot.status == GameJarDownloadStatus.IMPORTING -> GameLaunchActionMode.IMPORTING
+        gameJarDownloadSnapshot.isPaused -> GameLaunchActionMode.PAUSED
+        activeDownload -> GameLaunchActionMode.DOWNLOADING
+        !hasImportedStsJar -> GameLaunchActionMode.INSTALL
+        gameRunning -> GameLaunchActionMode.RESTART
+        else -> GameLaunchActionMode.LAUNCH
     }
-    val useDownloadIcon = activeDownload || !hasImportedStsJar
+    val iconMode = when (actionMode) {
+        GameLaunchActionMode.IMPORTING -> GameLaunchActionIcon.IMPORTING
+        GameLaunchActionMode.DOWNLOADING -> GameLaunchActionIcon.DOWNLOAD_ACTIVE
+        GameLaunchActionMode.PAUSED, GameLaunchActionMode.INSTALL -> GameLaunchActionIcon.DOWNLOAD_IDLE
+        GameLaunchActionMode.RESTART, GameLaunchActionMode.LAUNCH -> GameLaunchActionIcon.GAME
+    }
+    val progressPercent = gameJarDownloadSnapshot.progressPercent
     Button(
         onClick = onLaunch,
         enabled = enabled,
         shape = RoundedCornerShape(18.dp),
         modifier = modifier
-            .height(56.dp),
+            .height(56.dp)
+            .animateContentSize(animationSpec = WorkshopDownloadMotion.cardSizeSpring),
         elevation = ButtonDefaults.buttonElevation(
             defaultElevation = 6.dp,
             pressedElevation = 1.dp,
@@ -829,27 +950,80 @@ private fun GameLaunchActionBar(
         ),
         contentPadding = PaddingValues(horizontal = 22.dp),
     ) {
-        if (useDownloadIcon) {
-            Icon(
-                imageVector = Icons.Download,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-            )
-        } else {
-            Icon(
-                painter = painterResource(R.drawable.ic_dock_game),
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-            )
+        AnimatedContent(
+            targetState = iconMode,
+            transitionSpec = { WorkshopDownloadMotion.iconSwapTransition() },
+            label = "gameLaunchActionIcon",
+        ) { targetIcon ->
+            val iconTint = LocalContentColor.current
+            when (targetIcon) {
+                GameLaunchActionIcon.IMPORTING -> {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = iconTint,
+                    )
+                }
+
+                GameLaunchActionIcon.DOWNLOAD_ACTIVE -> {
+                    WorkshopAnimatedDownloadArrow(
+                        color = iconTint,
+                        size = 20.dp,
+                        animating = true,
+                    )
+                }
+
+                GameLaunchActionIcon.DOWNLOAD_IDLE -> {
+                    Icon(
+                        imageVector = Icons.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+
+                GameLaunchActionIcon.GAME -> {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_dock_game),
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
         }
         Spacer(modifier = Modifier.width(8.dp))
-        SlidingTextSwap(
-            text = actionLabel,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        AnimatedContent(
+            targetState = actionMode,
+            transitionSpec = {
+                (
+                    fadeIn(animationSpec = tween(durationMillis = 200)) +
+                        slideInVertically(animationSpec = tween(durationMillis = 220)) { height -> height / 2 }
+                    ) togetherWith (
+                    fadeOut(animationSpec = tween(durationMillis = 140)) +
+                        slideOutVertically(animationSpec = tween(durationMillis = 220)) { height -> -height / 2 }
+                    ) using SizeTransform(clip = false) { _, _ -> WorkshopDownloadMotion.cardSizeSpring }
+            },
+            label = "gameLaunchActionLabel",
+        ) { targetMode ->
+            val label = when (targetMode) {
+                GameLaunchActionMode.IMPORTING -> stringResource(R.string.game_jar_fab_importing)
+                GameLaunchActionMode.PAUSED -> progressPercent?.let {
+                    stringResource(R.string.game_jar_fab_paused_format, it)
+                } ?: stringResource(R.string.game_jar_fab_paused)
+                GameLaunchActionMode.DOWNLOADING -> progressPercent?.let {
+                    stringResource(R.string.game_jar_fab_downloading_format, it)
+                } ?: stringResource(R.string.game_jar_fab_downloading)
+                GameLaunchActionMode.INSTALL -> stringResource(R.string.game_jar_fab_install)
+                GameLaunchActionMode.RESTART -> stringResource(R.string.main_restart_game)
+                GameLaunchActionMode.LAUNCH -> stringResource(R.string.main_launch_game)
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

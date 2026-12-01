@@ -182,6 +182,7 @@ import io.stamethyst.ui.settings.core.StsJarIntegrityDialogHost
 import io.stamethyst.ui.preferences.LauncherPreferences
 import io.stamethyst.ui.resources.LauncherResourceGate
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
@@ -508,6 +509,8 @@ fun LauncherContent(
         if (whatsNewRelease != null && !whatsNewDismissedThisSession &&
             LauncherPreferences.lastSeenWhatsNewVersion(activity) != whatsNewRelease.id
         ) {
+            // Let the resource-gate -> launcher entrance animation settle before raising a dialog.
+            delay(380L)
             showWhatsNew = true
         }
     }

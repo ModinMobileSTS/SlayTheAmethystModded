@@ -10,16 +10,28 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.graphicsLayer
+import io.stamethyst.ui.main.SlidingTextSwap
+import io.stamethyst.ui.workshop.WorkshopDownloadMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -307,7 +319,8 @@ private fun ResourcePreparationScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .widthIn(max = 520.dp)
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(rememberScrollState())
+                        .animateContentSize(animationSpec = WorkshopDownloadMotion.cardSizeSpring),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     ResourcePreparationContent(
@@ -322,7 +335,20 @@ private fun ResourcePreparationScreen(
                         onSlowDownloadMirrorSwitch = onSlowDownloadMirrorSwitch,
                         onRetry = onRetry,
                     )
-                    if (failed != null) {
+                    AnimatedVisibility(
+                        visible = failed != null,
+                        enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                            expandVertically(
+                                animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                                expandFrom = Alignment.Top,
+                            ),
+                        exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                            shrinkVertically(
+                                animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                                shrinkTowards = Alignment.Top,
+                            ),
+                        label = "resourceGateFallbackVisibility",
+                    ) {
                         Text(
                             text = stringResource(R.string.resource_gate_full_release_fallback),
                             style = MaterialTheme.typography.bodyMedium,
@@ -420,31 +446,90 @@ internal fun ResourcePreparationContent(
         ResourcePackMirrorLatencyProber.findRecommendedFasterMirror(selectedMirror, sampleSnapshot)
     }
 
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+    var lastKnownProgress by remember { mutableIntStateOf(progress ?: 0) }
+    var lastKnownMessage by remember { mutableStateOf(message) }
+    var lastKnownFailure by remember { mutableStateOf(failure.orEmpty()) }
+    SideEffect {
         if (progress != null) {
-            if (progress < 0) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            } else {
-                val percent = progress.coerceIn(0, 100)
-                val animatedProgress by animateFloatAsState(
-                    targetValue = percent / 100f,
-                    animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
-                    label = "resource-gate-progress",
-                )
-                LinearProgressIndicator(progress = { animatedProgress }, modifier = Modifier.fillMaxWidth())
-                Text(
-                    stringResource(R.string.resource_gate_progress_percent, percent),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
+            lastKnownProgress = progress
+        }
+        if (message.isNotEmpty()) {
+            lastKnownMessage = message
+        }
+        if (!failure.isNullOrEmpty()) {
+            lastKnownFailure = failure
+        }
+    }
+    val displayProgress = progress ?: lastKnownProgress
+    val displayMessage = message.ifEmpty { lastKnownMessage }
+    val displayFailure = failure ?: lastKnownFailure
+
+    Column(
+        modifier = modifier.animateContentSize(animationSpec = WorkshopDownloadMotion.cardSizeSpring),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+        AnimatedVisibility(
+            visible = progress != null,
+            enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                expandVertically(
+                    animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                    expandFrom = Alignment.Top,
+                ),
+            exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                shrinkVertically(
+                    animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                    shrinkTowards = Alignment.Top,
+                ),
+            label = "resourceGateProgressSectionVisibility",
+        ) {
+            val isIndeterminate = displayProgress < 0
+            val percent = displayProgress.coerceIn(0, 100)
+            val animatedProgress by animateFloatAsState(
+                targetValue = percent / 100f,
+                animationSpec = tween(durationMillis = 450, easing = FastOutSlowInEasing),
+                label = "resource-gate-progress",
+            )
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                AnimatedContent(
+                    targetState = isIndeterminate,
+                    transitionSpec = {
+                        fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
+                            fadeOut(tween(140, easing = FastOutSlowInEasing))
+                    },
+                    label = "resourceGateProgressBarMode",
+                ) { indeterminate ->
+                    if (indeterminate) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    } else {
+                        LinearProgressIndicator(
+                            progress = { animatedProgress },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = !isIndeterminate,
+                    enter = fadeIn(tween(180)) + expandVertically(expandFrom = Alignment.Top),
+                    exit = fadeOut(tween(140)) + shrinkVertically(shrinkTowards = Alignment.Top),
+                    label = "resourceGatePercentLabelVisibility",
+                ) {
+                    Text(
+                        stringResource(R.string.resource_gate_progress_percent, percent),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                SlidingTextSwap(
+                    text = displayMessage,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 )
             }
-            Text(
-                message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-            )
         }
         if (availableMirrors.size > 1) {
             MirrorLatencyCapsuleSection(
@@ -473,17 +558,39 @@ internal fun ResourcePreparationContent(
                 onClick = {},
             )
         }
-        if (failure != null) {
-            Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(R.string.resource_gate_retry))
-            }
-            Text(
-                stringResource(R.string.resource_gate_failure_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.error,
-            )
-            SelectionContainer {
-                Text(failure, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        AnimatedVisibility(
+            visible = failure != null,
+            enter = fadeIn(tween(240, easing = FastOutSlowInEasing)) +
+                expandVertically(
+                    animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                    expandFrom = Alignment.Top,
+                ),
+            exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                shrinkVertically(
+                    animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                    shrinkTowards = Alignment.Top,
+                ),
+            label = "resourceGateFailureSectionVisibility",
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Button(onClick = onRetry, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.resource_gate_retry))
+                }
+                Text(
+                    stringResource(R.string.resource_gate_failure_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                SelectionContainer {
+                    Text(
+                        displayFailure,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -512,6 +619,7 @@ private fun MirrorLatencyCapsuleSection(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .animateContentSize(animationSpec = WorkshopDownloadMotion.cardSizeSpring)
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -532,23 +640,40 @@ private fun MirrorLatencyCapsuleSection(
                     enabled = !isProbing,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                 ) {
-                    if (isProbing) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(13.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        Spacer(Modifier.width(6.dp))
+                    AnimatedVisibility(
+                        visible = isProbing,
+                        enter = fadeIn(tween(180)) + expandHorizontally(expandFrom = Alignment.Start),
+                        exit = fadeOut(tween(140)) + shrinkHorizontally(shrinkTowards = Alignment.Start),
+                        label = "mirrorRetestSpinnerVisibility",
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(13.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
                     }
-                    Text(
-                        text = stringResource(
-                            if (isProbing) {
-                                R.string.resource_gate_mirror_probe_testing
-                            } else {
-                                R.string.resource_gate_mirror_probe_retest
-                            },
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
+                    AnimatedContent(
+                        targetState = isProbing,
+                        transitionSpec = {
+                            fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                                fadeOut(tween(120, easing = FastOutSlowInEasing)) using
+                                SizeTransform(clip = false)
+                        },
+                        label = "mirrorRetestButtonLabel",
+                    ) { probingNow ->
+                        Text(
+                            text = stringResource(
+                                if (probingNow) {
+                                    R.string.resource_gate_mirror_probe_testing
+                                } else {
+                                    R.string.resource_gate_mirror_probe_retest
+                                },
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
                 }
             }
 
@@ -569,10 +694,33 @@ private fun MirrorLatencyCapsuleSection(
 
             val showSlowBanner = slowDownloadSwitch != null
             val showFasterBanner = !showSlowBanner && recommendedFasterMirror != null
+            val currentBannerText = when {
+                showSlowBanner -> stringResource(R.string.resource_gate_slow_download_switch_mirror)
+                recommendedFasterMirror?.latencyMs != null -> stringResource(
+                    R.string.resource_gate_mirror_probe_recommend_banner,
+                    recommendedFasterMirror.source.displayName,
+                    recommendedFasterMirror.latencyMs,
+                )
+                else -> ""
+            }
+            var lastBannerText by remember { mutableStateOf(currentBannerText) }
+            SideEffect {
+                if (currentBannerText.isNotEmpty()) {
+                    lastBannerText = currentBannerText
+                }
+            }
             AnimatedVisibility(
                 visible = showSlowBanner || showFasterBanner,
-                enter = fadeIn(tween(220)) + expandVertically(),
-                exit = fadeOut(tween(160)) + shrinkVertically(),
+                enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                    expandVertically(
+                        animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                        expandFrom = Alignment.Top,
+                    ),
+                exit = fadeOut(tween(160, easing = FastOutSlowInEasing)) +
+                    shrinkVertically(
+                        animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                        shrinkTowards = Alignment.Top,
+                    ),
                 label = "mirrorFastestSwitchBanner",
             ) {
                 Surface(
@@ -588,17 +736,8 @@ private fun MirrorLatencyCapsuleSection(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val bannerText = when {
-                            showSlowBanner -> stringResource(R.string.resource_gate_slow_download_switch_mirror)
-                            recommendedFasterMirror?.latencyMs != null -> stringResource(
-                                R.string.resource_gate_mirror_probe_recommend_banner,
-                                recommendedFasterMirror.source.displayName,
-                                recommendedFasterMirror.latencyMs,
-                            )
-                            else -> ""
-                        }
-                        Text(
-                            text = bannerText,
+                        SlidingTextSwap(
+                            text = currentBannerText.ifEmpty { lastBannerText },
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = scheme.onSurface,
@@ -653,6 +792,20 @@ private fun MirrorLatencyCapsule(
         animationSpec = tween(240, easing = FastOutSlowInEasing),
         label = "mirrorCapsuleDotColor",
     )
+    val probingDotAlpha = if (probing) {
+        val pulseTransition = rememberInfiniteTransition(label = "mirrorCapsuleDotPulse")
+        pulseTransition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 760, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "mirrorCapsuleDotPulseAlpha",
+        ).value
+    } else {
+        1f
+    }
     val containerColor by animateColorAsState(
         targetValue = if (selected) {
             lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.65f)
@@ -667,6 +820,25 @@ private fun MirrorLatencyCapsule(
         animationSpec = tween(220, easing = FastOutSlowInEasing),
         label = "mirrorCapsuleBorderColor",
     )
+    val borderWidth by animateDpAsState(
+        targetValue = if (selected) 1.5.dp else 1.dp,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "mirrorCapsuleBorderWidth",
+    )
+    val labelColor by animateColorAsState(
+        targetValue = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        label = "mirrorCapsuleLabelColor",
+    )
+    val latencyColor by animateColorAsState(
+        targetValue = when {
+            probing -> scheme.onSurfaceVariant
+            tier == MirrorLatencyTier.UNAVAILABLE -> scheme.error
+            else -> dotColor
+        },
+        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        label = "mirrorCapsuleLatencyColor",
+    )
     val latencyText = when {
         probing -> "…"
         sample?.latencyMs != null -> stringResource(R.string.resource_gate_mirror_probe_latency_ms, sample.latencyMs)
@@ -679,16 +851,19 @@ private fun MirrorLatencyCapsule(
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(999.dp),
         color = containerColor,
-        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+        border = BorderStroke(borderWidth, borderColor),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+            modifier = Modifier
+                .animateContentSize(animationSpec = WorkshopDownloadMotion.cardSizeSpring)
+                .padding(horizontal = 11.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Box(
                 modifier = Modifier
                     .size(8.dp)
+                    .graphicsLayer { alpha = probingDotAlpha }
                     .clip(CircleShape)
                     .background(dotColor),
             )
@@ -696,20 +871,26 @@ private fun MirrorLatencyCapsule(
                 text = source.displayName,
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+                color = labelColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = latencyText,
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = when {
-                    probing -> scheme.onSurfaceVariant
-                    tier == MirrorLatencyTier.UNAVAILABLE -> scheme.error
-                    else -> dotColor
+            AnimatedContent(
+                targetState = latencyText,
+                transitionSpec = {
+                    fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(120, easing = FastOutSlowInEasing)) using
+                        SizeTransform(clip = false)
                 },
-                maxLines = 1,
-            )
+                label = "mirrorCapsuleLatencyText",
+            ) { displayLatency ->
+                Text(
+                    text = displayLatency,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = latencyColor,
+                    maxLines = 1,
+                )
+            }
         }
     }
 }

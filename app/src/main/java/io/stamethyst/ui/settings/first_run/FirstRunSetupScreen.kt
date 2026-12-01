@@ -16,6 +16,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,7 +25,13 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.lerp
+import io.stamethyst.ui.main.SlidingTextSwap
+import io.stamethyst.ui.workshop.WorkshopDownloadMotion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -191,12 +199,21 @@ fun LauncherFirstRunSetupScreen(
     val previousRoute = navigator.backStack.getOrNull(navigator.backStack.lastIndex - 1)
     val canExitToPreviousRoute =
         navigator.backStack.lastIndex > 0 &&
-            (previousRoute == Route.Settings || previousRoute == Route.SettingsLauncher)
+            (previousRoute == Route.Main ||
+                previousRoute == Route.Settings ||
+                previousRoute == Route.SettingsLauncher)
     var pendingPlayerName by rememberSaveable { mutableStateOf(uiState.playerName) }
     var pendingPlayerNameDirty by rememberSaveable { mutableStateOf(false) }
+    val scrollState = rememberScrollState()
 
     LaunchedEffect(activity) {
         viewModel.bind(activity)
+    }
+
+    LaunchedEffect(currentStepIndex) {
+        if (scrollState.value > 0) {
+            scrollState.animateScrollTo(0)
+        }
     }
 
     LaunchedEffect(uiState.playerName) {
@@ -296,14 +313,15 @@ fun LauncherFirstRunSetupScreen(
                             uiState.loadState(SettingsLoadDomain.CONFIGURATION) == SettingsLoadState.READY,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(
-                            stringResource(
+                        SlidingTextSwap(
+                            text = stringResource(
                                 if (currentStepIndex == steps.lastIndex) {
                                     R.string.settings_first_run_action_finish
                                 } else {
                                     R.string.settings_first_run_action_next
                                 }
-                            )
+                            ),
+                            maxLines = 1,
                         )
                     }
                 }
@@ -314,30 +332,34 @@ fun LauncherFirstRunSetupScreen(
             modifier = modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             SettingsBusyIndicator(uiState = uiState)
             SettingsDependencyContent(uiState, SettingsLoadDomain.CONFIGURATION) {
+                FirstRunSetupProgressBar(
+                    currentStepIndex = currentStepIndex,
+                    totalSteps = steps.size,
+                )
                 AnimatedContent(
                     targetState = currentStepIndex,
                     transitionSpec = {
                         val isForward = targetState > initialState
                         (
                             slideInHorizontally(
-                                animationSpec = tween(durationMillis = 320),
+                                animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
                                 initialOffsetX = { fullWidth ->
                                     if (isForward) fullWidth / 3 else -fullWidth / 3
                                 }
-                            ) + fadeIn(animationSpec = tween(durationMillis = 320))
+                            ) + fadeIn(animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing))
                             ).togetherWith(
                             slideOutHorizontally(
-                                animationSpec = tween(durationMillis = 260),
+                                animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
                                 targetOffsetX = { fullWidth ->
                                     if (isForward) -fullWidth / 4 else fullWidth / 4
                                 }
-                            ) + fadeOut(animationSpec = tween(durationMillis = 220))
+                            ) + fadeOut(animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing))
                         ).using(SizeTransform(clip = false))
                     },
                     label = "firstRunSetupStepTransition",
@@ -347,11 +369,7 @@ fun LauncherFirstRunSetupScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
-                        FirstRunSetupHeader(
-                            currentStepIndex = stepIndex,
-                            totalSteps = steps.size,
-                            step = animatedStep,
-                        )
+                        FirstRunSetupHeader(step = animatedStep)
                         when (animatedStep) {
                             FirstRunSetupStep.APPEARANCE -> {
                                 FirstRunAppearanceStep(
@@ -442,9 +460,37 @@ fun LauncherFirstRunSetupScreen(
 }
 
 @Composable
-private fun FirstRunSetupHeader(
+private fun FirstRunSetupProgressBar(
     currentStepIndex: Int,
     totalSteps: Int,
+) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = (currentStepIndex + 1) / totalSteps.toFloat(),
+        animationSpec = tween(durationMillis = 340, easing = FastOutSlowInEasing),
+        label = "firstRunSetupProgress",
+    )
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SlidingTextSwap(
+            text = stringResource(
+                R.string.settings_first_run_progress,
+                currentStepIndex + 1,
+                totalSteps,
+            ),
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.primary,
+        )
+        LinearProgressIndicator(
+            progress = { animatedProgress },
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun FirstRunSetupHeader(
     step: FirstRunSetupStep,
 ) {
     val titleRes = when (step) {
@@ -464,17 +510,8 @@ private fun FirstRunSetupHeader(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(
-            text = stringResource(
-                R.string.settings_first_run_progress,
-                currentStepIndex + 1,
-                totalSteps
-            ),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary
-        )
         Text(
             text = stringResource(titleRes),
             style = MaterialTheme.typography.headlineSmall
@@ -483,10 +520,6 @@ private fun FirstRunSetupHeader(
             text = stringResource(descriptionRes),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        LinearProgressIndicator(
-            progress = { (currentStepIndex + 1) / totalSteps.toFloat() },
-            modifier = Modifier.fillMaxWidth()
         )
     }
 }
@@ -521,18 +554,33 @@ private fun FirstRunThemeColorOption(
     onSelect: () -> Unit,
 ) {
     val shape = RoundedCornerShape(12.dp)
-    val borderColor = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
-    }
+    val scheme = MaterialTheme.colorScheme
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) scheme.primary else scheme.outline.copy(alpha = 0.4f),
+        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        label = "firstRunThemeOptionBorderColor",
+    )
+    val borderWidth by animateDpAsState(
+        targetValue = if (selected) 1.5.dp else 1.dp,
+        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        label = "firstRunThemeOptionBorderWidth",
+    )
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) {
+            lerp(scheme.surfaceContainerHigh, scheme.primaryContainer, 0.32f)
+        } else {
+            scheme.surfaceContainerHigh
+        },
+        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        label = "firstRunThemeOptionContainerColor",
+    )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .border(width = 1.dp, color = borderColor, shape = shape)
+            .background(containerColor)
+            .border(width = borderWidth, color = borderColor, shape = shape)
             .clickable(enabled = settingsControlEnabled(enabled), onClick = onSelect)
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -767,7 +815,20 @@ private fun FirstRunUpdatesStep(
             onOptionSelected = onPreferredUpdateMirrorChanged,
         )
 
-        if (uiState.updateCheckInProgress || uiState.releaseHistoryLoading) {
+        AnimatedVisibility(
+            visible = uiState.updateCheckInProgress || uiState.releaseHistoryLoading,
+            enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                expandVertically(
+                    animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                    expandFrom = Alignment.Top,
+                ),
+            exit = fadeOut(tween(140, easing = FastOutSlowInEasing)) +
+                shrinkVertically(
+                    animationSpec = WorkshopDownloadMotion.cardSizeSpring,
+                    shrinkTowards = Alignment.Top,
+                ),
+            label = "firstRunUpdatesProgressVisibility",
+        ) {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
 
@@ -964,17 +1025,29 @@ private fun FirstRunSteamCloudAccountCard(
     onLogin: () -> Unit,
     onLogout: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
     val avatarText = if (loggedIn) {
         accountName.take(1).ifBlank { "S" }
     } else {
         "S"
     }
+    val avatarContainerColor by animateColorAsState(
+        targetValue = if (loggedIn) scheme.primaryContainer else scheme.surfaceContainerHighest,
+        animationSpec = tween(240, easing = FastOutSlowInEasing),
+        label = "firstRunSteamAvatarContainer",
+    )
+    val avatarTextColor by animateColorAsState(
+        targetValue = if (loggedIn) scheme.onPrimaryContainer else scheme.onSurfaceVariant,
+        animationSpec = tween(240, easing = FastOutSlowInEasing),
+        label = "firstRunSteamAvatarText",
+    )
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(scheme.surfaceContainerHigh)
+            .animateContentSize(animationSpec = WorkshopDownloadMotion.cardSizeSpring)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -983,30 +1056,21 @@ private fun FirstRunSteamCloudAccountCard(
             modifier = Modifier
                 .size(44.dp)
                 .clip(CircleShape)
-                .background(
-                    if (loggedIn) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerHighest
-                    }
-                ),
+                .background(avatarContainerColor),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
+            SlidingTextSwap(
                 text = avatarText,
                 style = MaterialTheme.typography.titleMedium,
-                color = if (loggedIn) {
-                    MaterialTheme.colorScheme.onPrimaryContainer
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
+                color = avatarTextColor,
+                maxLines = 1,
             )
         }
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(
+            SlidingTextSwap(
                 text = if (!settingsControlEnabled()) "" else if (loggedIn) {
                     accountName
                 } else {
@@ -1017,19 +1081,29 @@ private fun FirstRunSteamCloudAccountCard(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (loggedIn) {
-            TextButton(
-                enabled = settingsControlEnabled(!busy),
-                onClick = onLogout,
-            ) {
-                Text(stringResource(R.string.settings_steam_cloud_logout_action))
-            }
-        } else {
-            Button(
-                enabled = settingsControlEnabled(!busy),
-                onClick = onLogin,
-            ) {
-                Text(stringResource(R.string.settings_steam_cloud_login_action))
+        AnimatedContent(
+            targetState = loggedIn,
+            transitionSpec = {
+                fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
+                    fadeOut(tween(130, easing = FastOutSlowInEasing)) using
+                    SizeTransform(clip = false)
+            },
+            label = "firstRunSteamAccountAction",
+        ) { isLoggedIn ->
+            if (isLoggedIn) {
+                TextButton(
+                    enabled = settingsControlEnabled(!busy),
+                    onClick = onLogout,
+                ) {
+                    Text(stringResource(R.string.settings_steam_cloud_logout_action))
+                }
+            } else {
+                Button(
+                    enabled = settingsControlEnabled(!busy),
+                    onClick = onLogin,
+                ) {
+                    Text(stringResource(R.string.settings_steam_cloud_login_action))
+                }
             }
         }
     }
