@@ -177,15 +177,9 @@ class LauncherActivity : AppCompatActivity() {
 
         val hasImportedStsJar = StsJarValidator.isValid(RuntimePaths.importedStsJar(this))
         launchedWithoutImportedStsJar = !hasImportedStsJar
-        val initialRoute = if (hasImportedStsJar) {
-            aiEditorRouteFromIntent(intent) ?: if (LauncherPreferences.isFirstRunSetupCompleted(this)) {
-                Route.Main
-            } else {
-                Route.FirstRunSetup
-            }
-        } else {
-            Route.QuickStart
-        }
+        // Always enter the full launcher after dependencies are ready so new players can
+        // explore mods and the Workshop before downloading desktop-1.0.jar.
+        val initialRoute = aiEditorRouteFromIntent(intent) ?: Route.Main
 
         settingsViewModel.syncThemeAppearance(this)
         setContent {
@@ -835,13 +829,10 @@ class LauncherActivity : AppCompatActivity() {
                 finishPendingJarIntentFlow()
                 return@onJarPicked
             }
-            if (launchedWithoutImportedStsJar) {
-                intent.putExtra(EXTRA_EXTERNAL_STS_IMPORT_NOTICE, true)
-                intent.putExtra(EXTRA_EXTERNAL_STS_IMPORT_FILE_NAME, target.displayName)
-                recreate()
-                return@onJarPicked
-            }
+            launchedWithoutImportedStsJar = false
+            io.stamethyst.backend.steam.GameJarDownloadCoordinator.markInstalledExternally(this)
             mainViewModel.refresh(this)
+            settingsViewModel.refreshStatus(this)
             showExternalStsImportNoticeDialog(target.displayName)
         }
     }

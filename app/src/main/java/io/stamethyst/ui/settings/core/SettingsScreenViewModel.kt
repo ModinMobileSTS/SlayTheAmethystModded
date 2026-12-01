@@ -555,6 +555,7 @@ class SettingsScreenViewModel : ViewModel() {
         val steamAchievementSyncEnabled: Boolean = false,
         val achievementUnlockNotificationEnabled: Boolean =
             LauncherPreferences.DEFAULT_ACHIEVEMENT_UNLOCK_NOTIFICATION_ENABLED,
+        val steamLeaderboardUploadEnabled: Boolean = false,
         val workshopMaxConcurrentDownloads: Int =
             LauncherPreferences.DEFAULT_WORKSHOP_MAX_CONCURRENT_DOWNLOADS,
         val workshopDownloadThreads: Int = LauncherPreferences.DEFAULT_WORKSHOP_DOWNLOAD_THREADS,
@@ -2034,6 +2035,13 @@ class SettingsScreenViewModel : ViewModel() {
                     )
                 }
                 io.stamethyst.backend.steamcloud.SteamFriendsSyncService.syncIfStaleAsync(host, force = true)
+                cancellationHandle.throwIfCancellationRequested()
+                val ownershipCheck = io.stamethyst.backend.steam.SteamStsOwnershipService
+                    .checkCurrentAccountOwnershipBlocking(host)
+                loginDiagnosticsExtraLines += "Slay the Spire (646570) ownership check: ${ownershipCheck.status}" +
+                    (ownershipCheck.failureDetail?.let { " ($it)" } ?: "")
+                val accountDoesNotOwnGame =
+                    ownershipCheck.status == io.stamethyst.backend.steam.SteamStsOwnershipStatus.NOT_OWNED
                 runCatching {
                     SteamCloudDiagnosticsStore.writeSummary(
                         context = host,
@@ -2047,7 +2055,8 @@ class SettingsScreenViewModel : ViewModel() {
                     )
                 }
                 val shouldPromptSteamCloudSaveModeSwitch =
-                    LauncherPreferences.readSteamCloudSaveMode(host) != SteamCloudSaveMode.STEAM_CLOUD
+                    !accountDoesNotOwnGame &&
+                        LauncherPreferences.readSteamCloudSaveMode(host) != SteamCloudSaveMode.STEAM_CLOUD
                 host.runOnUiThread {
                     if (steamCloudLoginGeneration != loginGeneration) {
                         return@runOnUiThread
@@ -2063,7 +2072,10 @@ class SettingsScreenViewModel : ViewModel() {
                     dismissSteamCloudUploadPlanDialog()
                     dismissSteamCloudPushConfirmDialog()
                     setBusy(false, null)
-                    if (shouldPromptSteamCloudSaveModeSwitch) {
+                    if (accountDoesNotOwnGame) {
+                        io.stamethyst.backend.steam.SteamStsOwnershipService
+                            .notifyUnownedForCurrentAccountIfNeeded(host)
+                    } else if (shouldPromptSteamCloudSaveModeSwitch) {
                         showSteamCloudSwitchPromptAfterLoginDialog(host, authResult.accountName)
                     } else {
                         showToast(
@@ -2511,6 +2523,12 @@ class SettingsScreenViewModel : ViewModel() {
     fun onAchievementUnlockNotificationChanged(host: Activity, enabled: Boolean) {
         LauncherPreferences.setAchievementUnlockNotificationEnabled(host, enabled)
         uiState = uiState.copy(achievementUnlockNotificationEnabled = enabled)
+        refreshConfiguration(host, clearBusy = false)
+    }
+
+    fun onSteamLeaderboardUploadChanged(host: Activity, enabled: Boolean) {
+        LauncherPreferences.setSteamLeaderboardUploadEnabled(host, enabled)
+        uiState = uiState.copy(steamLeaderboardUploadEnabled = enabled)
         refreshConfiguration(host, clearBusy = false)
     }
 
@@ -4940,6 +4958,7 @@ class SettingsScreenViewModel : ViewModel() {
             richPresenceDisplayPreferences = snapshot.steam.richPresenceDisplayPreferences,
             steamAchievementSyncEnabled = snapshot.steam.achievementSyncEnabled,
             achievementUnlockNotificationEnabled = snapshot.steam.achievementUnlockNotificationEnabled,
+            steamLeaderboardUploadEnabled = snapshot.steam.leaderboardUploadEnabled,
         )
     }
 

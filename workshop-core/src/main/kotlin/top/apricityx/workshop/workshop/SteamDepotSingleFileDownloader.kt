@@ -46,6 +46,9 @@ data class SteamDepotFileDownloadProgress(
     val totalBytes: Long,
     val completedChunks: Int,
     val totalChunks: Int,
+    val receivedBytes: Long = writtenBytes,
+    val diskWriteBytes: Long = writtenBytes,
+    val writeProgressBytes: Long = writtenBytes,
 ) {
     val progressPercent: Int
         get() = if (totalBytes <= 0L) {
@@ -297,6 +300,8 @@ class SteamDepotSingleFileDownloader(
     ) = coroutineScope {
         val semaphore = Semaphore(maxConcurrentChunks.coerceAtLeast(1))
         val writtenBytes = AtomicLong(0L)
+        val receivedBytes = AtomicLong(0L)
+        val diskWriteBytes = AtomicLong(0L)
         val completedChunks = AtomicInteger(0)
         val emitMutex = Mutex()
 
@@ -305,7 +310,7 @@ class SteamDepotSingleFileDownloader(
                 semaphore.withPermit {
                     currentCoroutineContext().ensureActive()
                     waitIfPaused()
-                    val processed = downloadChunkWithRetries(
+                    val downloadedChunk = downloadChunkWithRetries(
                         request = request,
                         serverSelector = serverSelector,
                         proxyServer = proxyServer,
@@ -316,9 +321,11 @@ class SteamDepotSingleFileDownloader(
                         waitIfPaused = waitIfPaused,
                         serverStartOffset = index,
                     )
-                    writeAtomically(chunkStageFile(stageDir, index, chunk), processed)
+                    val totalReceived = receivedBytes.addAndGet(downloadedChunk.rawSize)
+                    writeAtomically(chunkStageFile(stageDir, index, chunk), downloadedChunk.processed)
+                    val totalDiskWritten = diskWriteBytes.addAndGet(downloadedChunk.processed.size.toLong())
                     emitMutex.withLock {
-                        val downloaded = writtenBytes.addAndGet(processed.size.toLong())
+                        val downloaded = writtenBytes.addAndGet(downloadedChunk.processed.size.toLong())
                         val completed = completedChunks.incrementAndGet()
                         emitProgress(
                             SteamDepotFileDownloadProgress(
@@ -326,6 +333,9 @@ class SteamDepotSingleFileDownloader(
                                 totalBytes = manifestFile.size,
                                 completedChunks = completed,
                                 totalChunks = chunks.size,
+                                receivedBytes = totalReceived,
+                                diskWriteBytes = totalDiskWritten,
+                                writeProgressBytes = totalDiskWritten,
                             ),
                         )
                     }
@@ -363,6 +373,11 @@ class SteamDepotSingleFileDownloader(
         }
     }
 
+    private class DownloadedChunkData(
+        val rawSize: Long,
+        val processed: ByteArray,
+    )
+
     private suspend fun downloadChunkWithRetries(
         request: SteamDepotFileDownloadRequest,
         serverSelector: SteamCdnServerSelector,
@@ -373,7 +388,7 @@ class SteamDepotSingleFileDownloader(
         chunk: ManifestChunk,
         waitIfPaused: suspend () -> Unit,
         serverStartOffset: Int = 0,
-    ): ByteArray {
+    ): DownloadedChunkData {
         var lastError: Throwable? = null
         for (attempt in 1..MAX_CHUNK_DOWNLOAD_ATTEMPTS) {
             val triedHosts = mutableSetOf<String>()
@@ -401,7 +416,10 @@ class SteamDepotSingleFileDownloader(
                     )
                     val processed = ChunkProcessor.process(raw, chunk, request.depotKey)
                     lease.succeeded(raw.size)
-                    return processed
+                    return DownloadedChunkData(
+                        rawSize = raw.size.toLong(),
+                        processed = processed,
+                    )
                 } catch (error: Throwable) {
                     if (error is CancellationException || error is InterruptedException) {
                         lease.cancelled()

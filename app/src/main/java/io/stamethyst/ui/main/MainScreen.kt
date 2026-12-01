@@ -15,13 +15,18 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
@@ -165,6 +170,8 @@ import io.stamethyst.backend.render.RendererBackendResolver
 import io.stamethyst.backend.render.RendererBackend
 import io.stamethyst.backend.render.RendererSelectionMode
 import io.stamethyst.backend.render.DisplayRefreshRatePolicy
+import io.stamethyst.backend.steam.GameJarDownloadSnapshot
+import io.stamethyst.backend.steam.GameJarDownloadStatus
 import io.stamethyst.backend.steamcloud.SteamCloudSyncDirection
 import io.stamethyst.backend.update.LauncherUpdateVersioning
 import io.stamethyst.backend.workshop.WorkshopUpdateCheckCoordinator
@@ -172,6 +179,7 @@ import io.stamethyst.backend.workshop.WorkshopUpdateCheckUiState
 import io.stamethyst.backend.workshop.WorkshopItemSummary
 import io.stamethyst.backend.workshop.WorkshopService
 import io.stamethyst.backend.workshop.isActiveDownload
+import io.stamethyst.config.RuntimePaths
 import io.stamethyst.ui.CollapsibleFloatingGlassHeader
 import io.stamethyst.ui.FloatingGlassHeader
 import io.stamethyst.ui.LauncherBannerTitleRow
@@ -192,6 +200,7 @@ import io.stamethyst.ui.resolve
 import io.stamethyst.ui.rememberLoadingSkeletonStyle
 import io.stamethyst.ui.icon.ArrowBack
 import io.stamethyst.ui.icon.Close
+import io.stamethyst.ui.icon.Download
 import io.stamethyst.ui.icon.PlayArrow
 import io.stamethyst.ui.icon.Settings
 import io.stamethyst.ui.modimport.ModImportRequestBus
@@ -250,6 +259,15 @@ private fun LauncherGamePage(
     updateNotice: LauncherUpdateNoticeUiState?,
     feedbackUnreadCount: Int,
     feedbackActiveIssueCount: Int,
+    gameJarDownloadSnapshot: GameJarDownloadSnapshot = GameJarDownloadSnapshot(),
+    onOpenGameJarImportPicker: () -> Unit = {},
+    onOpenGameJarTaskSheet: () -> Unit = {},
+    onPauseGameJarDownload: () -> Unit = {},
+    onResumeGameJarDownload: () -> Unit = {},
+    onRetryGameJarDownload: () -> Unit = {},
+    onStartSteamLoginGameJarDownload: () -> Unit = {},
+    onImportLocalGameJar: () -> Unit = {},
+    onOpenFirstRunSetup: () -> Unit = {},
     onOpenFeedbackUpdates: () -> Unit,
     onOpenFeedbackSubscriptions: () -> Unit,
     onUpdateNoticeClick: () -> Unit,
@@ -282,6 +300,14 @@ private fun LauncherGamePage(
     var showRefreshRateDetector by remember {
         mutableStateOf(LauncherPreferences.isRefreshRateDetectorEnabled(context))
     }
+    var showOptionalFirstRunSetup by remember {
+        mutableStateOf(!LauncherPreferences.isFirstRunSetupCompleted(context))
+    }
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            showOptionalFirstRunSetup = !LauncherPreferences.isFirstRunSetupCompleted(context)
+        }
+    }
     fun isGameCardVisible(card: GamePageCard): Boolean = card.storageId !in hiddenGameCards
     fun toggleGameCardVisibility(storageId: String) {
         val updated = if (storageId in hiddenGameCards) {
@@ -304,6 +330,12 @@ private fun LauncherGamePage(
         !uiState.launchInFlight
     val headerActionsEnabled = !uiState.busy &&
         !steamCloudIndicator.operationInFlight
+    val initialGameJarExists = remember(context) {
+        RuntimePaths.importedStsJar(context).isFile
+    }
+    val hasGameJar = if (uiState.initializing) initialGameJarExists else uiState.hasImportedStsJar
+    val showGameJarCard = !hasGameJar || gameJarDownloadSnapshot.isActiveOrFailed
+    val showInstalledGameCards = hasGameJar
     val gameHeaderHazeState = rememberHazeState()
     val scrollState = rememberScrollState()
     val gameHeaderContentTopInset = launcherBannerExpandedHeight(104.dp)
@@ -342,77 +374,223 @@ private fun LauncherGamePage(
             }
 
             Column(
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                if (isGameCardVisible(GamePageCard.OVERVIEW)) {
-                    GameStatusHeroCard(
-                        enabledModCount = enabledMods.size,
-                        totalModCount = uiState.optionalMods.size,
-                        enabledModBytes = enabledModBytes,
-                        gameRunning = uiState.gameProcessRunning,
-                        hasStorageIssue = uiState.storageIssue != null,
-                        onEnabledModsClick = onEnabledModsClick,
-                        onModSizeClick = onModSizeClick,
-                    )
-                }
-
-                if ((feedbackUnreadCount > 0 || feedbackActiveIssueCount > 0) &&
-                    isGameCardVisible(GamePageCard.FEEDBACK)
+                AnimatedVisibility(
+                    visible = showGameJarCard,
+                    enter = fadeIn(tween(durationMillis = 280, easing = FastOutSlowInEasing)) +
+                        expandVertically(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                            expandFrom = Alignment.Top,
+                        ) +
+                        scaleIn(
+                            initialScale = 0.96f,
+                            animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
+                        ),
+                    exit = fadeOut(tween(durationMillis = 220, easing = FastOutSlowInEasing)) +
+                        shrinkVertically(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                            shrinkTowards = Alignment.Top,
+                        ) +
+                        scaleOut(
+                            targetScale = 0.96f,
+                            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                        ),
+                    label = "gameJarTransferCardVisibility",
                 ) {
-                    FeedbackReplyUpdateCard(
-                        unreadCount = feedbackUnreadCount,
-                        activeIssueCount = feedbackActiveIssueCount,
-                        onView = onOpenFeedbackSubscriptions,
-                    )
-                }
-
-                if (isGameCardVisible(GamePageCard.UPDATE)) {
-                    updateNotice?.let { notice ->
-                        LauncherUpdateNoticeCard(
-                            notice = notice,
-                            onClick = onUpdateNoticeClick,
+                    Box(modifier = Modifier.padding(bottom = 16.dp)) {
+                        GameJarTransferCard(
+                            snapshot = gameJarDownloadSnapshot,
+                            onOpenImportPicker = onOpenGameJarImportPicker,
+                            onOpenTaskSheet = onOpenGameJarTaskSheet,
+                            onPause = onPauseGameJarDownload,
+                            onResume = onResumeGameJarDownload,
+                            onRetry = onRetryGameJarDownload,
+                            onOpenSteamLoginDownload = onStartSteamLoginGameJarDownload,
+                            onImportLocalFile = onImportLocalGameJar,
                         )
                     }
                 }
 
-                if (isGameCardVisible(GamePageCard.STEAM_CLOUD)) {
-                    SteamCloudStatusCard(
-                        state = steamCloudIndicator,
-                        onClick = onSteamCloudClick,
-                    )
+                AnimatedVisibility(
+                    visible = showInstalledGameCards && isGameCardVisible(GamePageCard.OVERVIEW),
+                    enter = fadeIn(
+                        tween(
+                            durationMillis = 320,
+                            delayMillis = 70,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    ) +
+                        expandVertically(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                            expandFrom = Alignment.Top,
+                        ) +
+                        slideInVertically(
+                            animationSpec = tween(
+                                durationMillis = 340,
+                                delayMillis = 70,
+                                easing = FastOutSlowInEasing,
+                            ),
+                            initialOffsetY = { fullHeight ->
+                                (fullHeight * 0.12f).toInt().coerceAtMost(36)
+                            },
+                        ),
+                    exit = fadeOut(tween(durationMillis = 200, easing = FastOutSlowInEasing)) +
+                        shrinkVertically(
+                            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                            shrinkTowards = Alignment.Top,
+                        ),
+                    label = "gameOverviewCardVisibility",
+                ) {
+                    Box(modifier = Modifier.padding(bottom = 16.dp)) {
+                        GameStatusHeroCard(
+                            enabledModCount = enabledMods.size,
+                            totalModCount = uiState.optionalMods.size,
+                            enabledModBytes = enabledModBytes,
+                            gameRunning = uiState.gameProcessRunning,
+                            hasStorageIssue = uiState.storageIssue != null,
+                            onEnabledModsClick = onEnabledModsClick,
+                            onModSizeClick = onModSizeClick,
+                        )
+                    }
                 }
 
-                if (isGameCardVisible(GamePageCard.EASY_TIER)) {
-                    EasyTierOverviewCard(
-                        indicator = easyTierIndicator,
-                        onClick = onEasyTierClick,
-                        onReinstallResourcePack = actions.onReinstallResourcePack,
-                    )
+                AnimatedVisibility(
+                    visible = showOptionalFirstRunSetup,
+                    enter = fadeIn(tween(durationMillis = 260, easing = FastOutSlowInEasing)) +
+                        expandVertically(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                            expandFrom = Alignment.Top,
+                        ),
+                    exit = fadeOut(tween(durationMillis = 200, easing = FastOutSlowInEasing)) +
+                        shrinkVertically(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                            shrinkTowards = Alignment.Top,
+                        ),
+                    label = "optionalFirstRunSetupCardVisibility",
+                ) {
+                    Box(modifier = Modifier.padding(bottom = 16.dp)) {
+                        OptionalFirstRunSetupCard(
+                            onOpenWizard = onOpenFirstRunSetup,
+                            onDismiss = {
+                                LauncherPreferences.setFirstRunSetupCompleted(context, true)
+                                showOptionalFirstRunSetup = false
+                            },
+                        )
+                    }
                 }
 
-                if (isGameCardVisible(GamePageCard.ACHIEVEMENTS)) {
-                    SteamAchievementOverviewCard(
-                        state = uiState.steamAchievements,
-                        onClick = onSteamAchievementsClick,
-                    )
-                }
+                AnimatedVisibility(
+                    visible = showInstalledGameCards,
+                    enter = fadeIn(
+                        tween(
+                            durationMillis = 340,
+                            delayMillis = 110,
+                            easing = FastOutSlowInEasing,
+                        ),
+                    ) +
+                        expandVertically(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMediumLow,
+                            ),
+                            expandFrom = Alignment.Top,
+                        ) +
+                        slideInVertically(
+                            animationSpec = tween(
+                                durationMillis = 360,
+                                delayMillis = 110,
+                                easing = FastOutSlowInEasing,
+                            ),
+                            initialOffsetY = { fullHeight ->
+                                (fullHeight * 0.06f).toInt().coerceAtMost(48)
+                            },
+                        ),
+                    exit = fadeOut(tween(durationMillis = 200, easing = FastOutSlowInEasing)) +
+                        shrinkVertically(
+                            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+                            shrinkTowards = Alignment.Top,
+                        ),
+                    label = "installedGameCardsVisibility",
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        if ((feedbackUnreadCount > 0 || feedbackActiveIssueCount > 0) &&
+                            isGameCardVisible(GamePageCard.FEEDBACK)
+                        ) {
+                            FeedbackReplyUpdateCard(
+                                unreadCount = feedbackUnreadCount,
+                                activeIssueCount = feedbackActiveIssueCount,
+                                onView = onOpenFeedbackSubscriptions,
+                            )
+                        }
 
-                if (isGameCardVisible(GamePageCard.RENDERER)) {
-                    RendererQuickSwitchCard(
-                        currentBackend = uiState.effectiveRendererBackend,
-                        mobileGluesAvailable = uiState.mobileGluesRendererAvailable,
-                        enabled = actions.isHostAvailable &&
-                            !uiState.busy &&
-                            !uiState.gameProcessRunning &&
-                            !uiState.launchInFlight,
-                        onSelect = actions.onSetQuickRenderer,
-                    )
-                }
-                if (showRefreshRateDetector && refreshRateSnapshot.shouldShowMismatch) {
-                    RefreshRateMismatchCard(
-                        snapshot = refreshRateSnapshot,
-                        onClick = { showRefreshRateSettingsDialog = true },
-                    )
+                        if (isGameCardVisible(GamePageCard.UPDATE)) {
+                            updateNotice?.let { notice ->
+                                LauncherUpdateNoticeCard(
+                                    notice = notice,
+                                    onClick = onUpdateNoticeClick,
+                                )
+                            }
+                        }
+
+                        if (isGameCardVisible(GamePageCard.STEAM_CLOUD)) {
+                            SteamCloudStatusCard(
+                                state = steamCloudIndicator,
+                                onClick = onSteamCloudClick,
+                            )
+                        }
+
+                        if (isGameCardVisible(GamePageCard.EASY_TIER)) {
+                            EasyTierOverviewCard(
+                                indicator = easyTierIndicator,
+                                onClick = onEasyTierClick,
+                                onReinstallResourcePack = actions.onReinstallResourcePack,
+                            )
+                        }
+
+                        if (isGameCardVisible(GamePageCard.ACHIEVEMENTS)) {
+                            SteamAchievementOverviewCard(
+                                state = uiState.steamAchievements,
+                                onClick = onSteamAchievementsClick,
+                            )
+                        }
+
+                        if (isGameCardVisible(GamePageCard.RENDERER)) {
+                            RendererQuickSwitchCard(
+                                currentBackend = uiState.effectiveRendererBackend,
+                                mobileGluesAvailable = uiState.mobileGluesRendererAvailable,
+                                enabled = actions.isHostAvailable &&
+                                    !uiState.busy &&
+                                    !uiState.gameProcessRunning &&
+                                    !uiState.launchInFlight,
+                                onSelect = actions.onSetQuickRenderer,
+                            )
+                        }
+                        if (showRefreshRateDetector && refreshRateSnapshot.shouldShowMismatch) {
+                            RefreshRateMismatchCard(
+                                snapshot = refreshRateSnapshot,
+                                onClick = { showRefreshRateSettingsDialog = true },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -423,7 +601,15 @@ private fun LauncherGamePage(
                 .padding(end = 28.dp, bottom = 120.dp),
             enabled = launchEnabled,
             gameRunning = uiState.gameProcessRunning,
-            onLaunch = onLaunch,
+            hasImportedStsJar = hasGameJar,
+            gameJarDownloadSnapshot = gameJarDownloadSnapshot,
+            onLaunch = {
+                when {
+                    gameJarDownloadSnapshot.isActive -> onOpenGameJarTaskSheet()
+                    !hasGameJar -> onOpenGameJarImportPicker()
+                    else -> onLaunch()
+                }
+            },
         )
 
         CollapsibleFloatingGlassHeader(
@@ -611,8 +797,25 @@ private fun GameLaunchActionBar(
     modifier: Modifier = Modifier,
     enabled: Boolean,
     gameRunning: Boolean,
+    hasImportedStsJar: Boolean = true,
+    gameJarDownloadSnapshot: GameJarDownloadSnapshot = GameJarDownloadSnapshot(),
     onLaunch: () -> Unit,
 ) {
+    val activeDownload = gameJarDownloadSnapshot.isActive
+    val actionLabel = when {
+        gameJarDownloadSnapshot.status == GameJarDownloadStatus.IMPORTING ->
+            stringResource(R.string.game_jar_fab_importing)
+        gameJarDownloadSnapshot.isPaused -> gameJarDownloadSnapshot.progressPercent?.let {
+            stringResource(R.string.game_jar_fab_paused_format, it)
+        } ?: stringResource(R.string.game_jar_fab_paused)
+        activeDownload -> gameJarDownloadSnapshot.progressPercent?.let {
+            stringResource(R.string.game_jar_fab_downloading_format, it)
+        } ?: stringResource(R.string.game_jar_fab_downloading)
+        !hasImportedStsJar -> stringResource(R.string.game_jar_fab_install)
+        gameRunning -> stringResource(R.string.main_restart_game)
+        else -> stringResource(R.string.main_launch_game)
+    }
+    val useDownloadIcon = activeDownload || !hasImportedStsJar
     Button(
         onClick = onLaunch,
         enabled = enabled,
@@ -626,18 +829,22 @@ private fun GameLaunchActionBar(
         ),
         contentPadding = PaddingValues(horizontal = 22.dp),
     ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_dock_game),
-            contentDescription = null,
-            modifier = Modifier.size(20.dp),
-        )
+        if (useDownloadIcon) {
+            Icon(
+                imageVector = Icons.Download,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+        } else {
+            Icon(
+                painter = painterResource(R.drawable.ic_dock_game),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+            )
+        }
         Spacer(modifier = Modifier.width(8.dp))
         SlidingTextSwap(
-            text = if (gameRunning) {
-                stringResource(R.string.main_restart_game)
-            } else {
-                stringResource(R.string.main_launch_game)
-            },
+            text = actionLabel,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -2761,6 +2968,7 @@ private fun EasyTierTutorialPanel(
                         state = downloadStateFor(togetherInSpire),
                         onClick = { onDownload(togetherInSpire) },
                         iconOnly = true,
+                        progress = WorkshopDownloadCenterStore.taskProgresses[togetherInSpire.publishedFileId],
                     )
                 },
             )
@@ -2783,6 +2991,7 @@ private fun EasyTierTutorialPanel(
                         state = downloadStateFor(chinesePatch),
                         onClick = { onDownload(chinesePatch) },
                         iconOnly = true,
+                        progress = WorkshopDownloadCenterStore.taskProgresses[chinesePatch.publishedFileId],
                     )
                 },
             )
@@ -4859,6 +5068,7 @@ internal fun LauncherGameScreenContent(
     uiState: MainScreenViewModel.UiState,
     actions: MainScreenActions = MainScreenActions(isHostAvailable = false),
     onOpenFeedback: () -> Unit = {},
+    onOpenWorkshop: () -> Unit = {},
     updateNotice: LauncherUpdateNoticeUiState? = null,
     feedbackUnreadCount: Int = 0,
     feedbackActiveIssueCount: Int = 0,
@@ -4866,6 +5076,15 @@ internal fun LauncherGameScreenContent(
     onOpenFeedbackSubscriptions: () -> Unit = {},
     onUpdateNoticeClick: () -> Unit = {},
     onEasyTierCompatibilityUpdateClick: () -> Unit = {},
+    gameJarDownloadSnapshot: GameJarDownloadSnapshot = GameJarDownloadSnapshot(),
+    onOpenGameJarImportPicker: () -> Unit = {},
+    onOpenGameJarTaskSheet: () -> Unit = {},
+    onPauseGameJarDownload: () -> Unit = {},
+    onResumeGameJarDownload: () -> Unit = {},
+    onRetryGameJarDownload: () -> Unit = {},
+    onStartSteamLoginGameJarDownload: () -> Unit = {},
+    onImportLocalGameJar: () -> Unit = {},
+    onOpenFirstRunSetup: () -> Unit = {},
     showSteamCloudBottomSheetHost: Boolean = true,
     tutorialWorkshopDownloadState: (WorkshopItemSummary) -> WorkshopModDownloadState = {
         WorkshopModDownloadState.NotDownloaded
@@ -4879,6 +5098,7 @@ internal fun LauncherGameScreenContent(
         actions = actions,
         contentMode = LauncherMainContentMode.GAME,
         onOpenFeedback = onOpenFeedback,
+        onOpenWorkshop = onOpenWorkshop,
         updateNotice = updateNotice,
         feedbackUnreadCount = feedbackUnreadCount,
         feedbackActiveIssueCount = feedbackActiveIssueCount,
@@ -4886,6 +5106,15 @@ internal fun LauncherGameScreenContent(
         onOpenFeedbackSubscriptions = onOpenFeedbackSubscriptions,
         onUpdateNoticeClick = onUpdateNoticeClick,
         onEasyTierCompatibilityUpdateClick = onEasyTierCompatibilityUpdateClick,
+        gameJarDownloadSnapshot = gameJarDownloadSnapshot,
+        onOpenGameJarImportPicker = onOpenGameJarImportPicker,
+        onOpenGameJarTaskSheet = onOpenGameJarTaskSheet,
+        onPauseGameJarDownload = onPauseGameJarDownload,
+        onResumeGameJarDownload = onResumeGameJarDownload,
+        onRetryGameJarDownload = onRetryGameJarDownload,
+        onStartSteamLoginGameJarDownload = onStartSteamLoginGameJarDownload,
+        onImportLocalGameJar = onImportLocalGameJar,
+        onOpenFirstRunSetup = onOpenFirstRunSetup,
         showSteamCloudBottomSheetHost = showSteamCloudBottomSheetHost,
         tutorialWorkshopDownloadState = tutorialWorkshopDownloadState,
         onOpenTutorialWorkshopDetails = onOpenTutorialWorkshopDetails,
@@ -4905,6 +5134,9 @@ internal fun LauncherModsScreenContent(
     workshopUpdateCheckState: WorkshopUpdateCheckUiState = WorkshopUpdateCheckUiState(),
     onBatchSelectionModeChange: (Boolean) -> Unit = {},
     onCheckWorkshopUpdates: () -> Unit = {},
+    gameJarDownloadSnapshot: GameJarDownloadSnapshot = GameJarDownloadSnapshot(),
+    onOpenGameJarImportPicker: () -> Unit = {},
+    onOpenGameJarTaskSheet: () -> Unit = {},
     showSteamCloudBottomSheetHost: Boolean = true,
     onOpenCommunityPatches: () -> Unit = {},
 ) {
@@ -4921,6 +5153,9 @@ internal fun LauncherModsScreenContent(
         workshopUpdateCheckState = workshopUpdateCheckState,
         onBatchSelectionModeChange = onBatchSelectionModeChange,
         onCheckWorkshopUpdates = onCheckWorkshopUpdates,
+        gameJarDownloadSnapshot = gameJarDownloadSnapshot,
+        onOpenGameJarImportPicker = onOpenGameJarImportPicker,
+        onOpenGameJarTaskSheet = onOpenGameJarTaskSheet,
         showSteamCloudBottomSheetHost = showSteamCloudBottomSheetHost,
     )
 }
@@ -4941,6 +5176,15 @@ private fun LauncherMainScreenContent(
     onOpenFeedbackSubscriptions: () -> Unit = {},
     onUpdateNoticeClick: () -> Unit = {},
     onEasyTierCompatibilityUpdateClick: () -> Unit = {},
+    gameJarDownloadSnapshot: GameJarDownloadSnapshot = GameJarDownloadSnapshot(),
+    onOpenGameJarImportPicker: () -> Unit = {},
+    onOpenGameJarTaskSheet: () -> Unit = {},
+    onPauseGameJarDownload: () -> Unit = {},
+    onResumeGameJarDownload: () -> Unit = {},
+    onRetryGameJarDownload: () -> Unit = {},
+    onStartSteamLoginGameJarDownload: () -> Unit = {},
+    onImportLocalGameJar: () -> Unit = {},
+    onOpenFirstRunSetup: () -> Unit = {},
     workshopUpdateCheckState: WorkshopUpdateCheckUiState = WorkshopUpdateCheckUiState(),
     onBatchSelectionModeChange: (Boolean) -> Unit = {},
     onCheckWorkshopUpdates: () -> Unit = {},
@@ -5218,6 +5462,15 @@ private fun LauncherMainScreenContent(
                             updateNotice = updateNotice,
                             feedbackUnreadCount = feedbackUnreadCount,
                             feedbackActiveIssueCount = feedbackActiveIssueCount,
+                            gameJarDownloadSnapshot = gameJarDownloadSnapshot,
+                            onOpenGameJarImportPicker = onOpenGameJarImportPicker,
+                            onOpenGameJarTaskSheet = onOpenGameJarTaskSheet,
+                            onPauseGameJarDownload = onPauseGameJarDownload,
+                            onResumeGameJarDownload = onResumeGameJarDownload,
+                            onRetryGameJarDownload = onRetryGameJarDownload,
+                            onStartSteamLoginGameJarDownload = onStartSteamLoginGameJarDownload,
+                            onImportLocalGameJar = onImportLocalGameJar,
+                            onOpenFirstRunSetup = onOpenFirstRunSetup,
                             onOpenFeedbackUpdates = onOpenFeedbackUpdates,
                             onOpenFeedbackSubscriptions = onOpenFeedbackSubscriptions,
                             onUpdateNoticeClick = onUpdateNoticeClick,
@@ -5238,8 +5491,10 @@ private fun LauncherMainScreenContent(
                                  showSteamAchievementsBottomSheet = true
                              },
                             onLaunch = {
-                                if (actions.onLaunch() == LaunchRequestAction.OPEN_STEAM_CLOUD_SHEET) {
-                                    showSteamCloudBottomSheet = true
+                                when (actions.onLaunch()) {
+                                    LaunchRequestAction.OPEN_STEAM_CLOUD_SHEET -> showSteamCloudBottomSheet = true
+                                    LaunchRequestAction.REQUIRE_GAME_JAR -> onOpenGameJarImportPicker()
+                                    LaunchRequestAction.NONE -> Unit
                                 }
                             },
                         )
@@ -5351,6 +5606,9 @@ private fun LauncherMainScreenContent(
                                         showEnabledModsOnly = showEnabledModsOnly,
                                         showUpdateAvailableModsOnly = showUpdateAvailableModsOnly,
                                         onBatchEditBarStateChange = { batchEditBarState = it },
+                                        gameJarDownloadSnapshot = gameJarDownloadSnapshot,
+                                        onOpenGameJarImportPicker = onOpenGameJarImportPicker,
+                                        onOpenGameJarTaskSheet = onOpenGameJarTaskSheet,
                                         actions = actions
                                     )
                                 }
@@ -5480,6 +5738,7 @@ private fun LauncherMainScreenContent(
             actions = actions,
             controlsEnabled = actions.isHostAvailable && !uiState.busy && !uiState.launchInFlight,
             onDismiss = { showSteamCloudBottomSheet = false },
+            onRequireGameJar = onOpenGameJarImportPicker,
         )
     }
 
@@ -6601,6 +6860,9 @@ private fun ColumnScope.MainContentSwitcher(
     showEnabledModsOnly: Boolean,
     showUpdateAvailableModsOnly: Boolean,
     onBatchEditBarStateChange: (BatchEditBarState?) -> Unit,
+    gameJarDownloadSnapshot: GameJarDownloadSnapshot = GameJarDownloadSnapshot(),
+    onOpenGameJarImportPicker: () -> Unit = {},
+    onOpenGameJarTaskSheet: () -> Unit = {},
     actions: MainScreenActions
 ) {
     DisposableEffect(Unit) {

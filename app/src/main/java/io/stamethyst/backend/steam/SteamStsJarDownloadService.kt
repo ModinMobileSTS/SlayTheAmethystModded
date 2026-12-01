@@ -39,6 +39,12 @@ data class SteamStsJarDownloadProgress(
     val progressPercent: Int? = null,
     val downloadedBytes: Long = 0L,
     val totalBytes: Long? = null,
+    val receivedBytes: Long? = null,
+    val diskWriteBytes: Long? = null,
+    val writeProgressBytes: Long? = null,
+    val completedChunks: Int? = null,
+    val totalChunks: Int? = null,
+    val depotId: UInt? = null,
 )
 
 internal data class SteamStsDepotCandidate(
@@ -73,11 +79,23 @@ internal class SteamStsJarDownloadService(
     fun downloadDesktopJar(
         onProgress: (SteamStsJarDownloadProgress) -> Unit,
         waitIfPaused: suspend () -> Unit = {},
+        onFallbackToAnonymousDueToUnowned: () -> Unit = {},
     ): File = runBlocking {
+        val cachedOwnership = SteamStsOwnershipService.cachedResultForCurrentAccount(context)
+        if (cachedOwnership?.status == SteamStsOwnershipStatus.NOT_OWNED) {
+            SteamStsOwnershipService.notifyUnownedForCurrentAccountIfNeeded(context)
+            onFallbackToAnonymousDueToUnowned()
+            return@runBlocking downloadDesktopJarInternal(
+                authenticated = false,
+                onProgress = onProgress,
+                waitIfPaused = waitIfPaused,
+            )
+        }
         downloadDesktopJarInternal(
             authenticated = true,
             onProgress = onProgress,
             waitIfPaused = waitIfPaused,
+            onFallbackToAnonymousDueToUnowned = onFallbackToAnonymousDueToUnowned,
         )
     }
 
@@ -96,24 +114,61 @@ internal class SteamStsJarDownloadService(
         authenticated: Boolean,
         onProgress: (SteamStsJarDownloadProgress) -> Unit,
         waitIfPaused: suspend () -> Unit,
+        onFallbackToAnonymousDueToUnowned: () -> Unit = {},
     ): File {
         waitIfPaused()
         onProgress(SteamStsJarDownloadProgress(phase = SteamStsJarDownloadPhase.CONNECTING, progressPercent = 0))
         val identity = WorkshopSteamClientIdentity(context)
-        val account = if (authenticated) readSteamAccountSession(identity) else null
+        val authMaterial = if (authenticated) readSteamAuthMaterial() else null
+        val account = authMaterial?.let { toSteamAccountSession(it, identity) }
+        val accountEpoch = if (authenticated) SteamCmAccountEpoch.read(context) else ""
         // Directory lookups are plain HTTPS to api.steampowered.com and gate every
         // download, so they use the accelerated client. CM websocket sessions use
         // it too, allowing WATT to route steamserver.net endpoints.
         val directoryClient = SteamDirectoryClient(client)
         val outputFile = prepareOutputFile()
 
-        SharedSteamCmSessions.forProcess(context).asCmSession().use { session ->
+        var fallbackToAnonymous = false
+        var verifiedPrimaryDepotKey: ByteArray? = null
+
+        val sessionProvider: () -> SteamCmSession = {
+            if (authenticated) {
+                SharedSteamCmSessions.forProcess(context).asCmSession()
+            } else {
+                // Always use an isolated anonymous CM transport so a logged-in account
+                // in SharedSteamCmSessions never hijacks anonymous downloads.
+                identity.createSession(client)
+            }
+        }
+
+        val downloadedFile: File? = sessionProvider().use { session ->
             waitIfPaused()
             val cmServers = directoryClient.loadServers()
             waitIfPaused()
             connectSession(session, cmServers, account)
             waitIfPaused()
             onProgress(SteamStsJarDownloadProgress(phase = SteamStsJarDownloadPhase.RESOLVING, progressPercent = 0))
+            if (authenticated && authMaterial != null) {
+                val ownership = SteamStsOwnershipService.checkOwnershipOnConnectedSession(
+                    session = session,
+                    steamId64 = authMaterial.steamId64,
+                    credentialRevision = authMaterial.credentialRevision,
+                    cmAccountEpoch = accountEpoch,
+                )
+                if (ownership.status == SteamStsOwnershipStatus.NOT_OWNED) {
+                    SteamStsOwnershipService.notifyUnownedIfNeeded(
+                        accountName = authMaterial.accountName,
+                        steamId64 = authMaterial.steamId64,
+                        credentialRevision = authMaterial.credentialRevision,
+                        cmAccountEpoch = accountEpoch,
+                    )
+                    fallbackToAnonymous = true
+                    return@use null
+                }
+                if (ownership.status == SteamStsOwnershipStatus.OWNED) {
+                    verifiedPrimaryDepotKey = ownership.depotKey
+                }
+            }
             val appInfo = parseAppInfo(session.requestAppProductInfo(STS_APP_ID))
             val depotKeys = SteamStsDepotKeyResolver(
                 currentSettings = CloudControlConfig::current,
@@ -138,7 +193,13 @@ internal class SteamStsJarDownloadService(
             val downloader = SteamDepotSingleFileDownloader(
                 client = client,
                 directoryClient = directoryClient,
-                sessionFactory = { SharedSteamCmSessions.forProcess(context).asCmSession() },
+                sessionFactory = {
+                    if (authenticated) {
+                        SharedSteamCmSessions.forProcess(context).asCmSession()
+                    } else {
+                        NonClosingAnonymousCmSession(session)
+                    }
+                },
                 sessionConnector = { downloadSession, servers ->
                     connectSession(downloadSession, servers, account)
                 },
@@ -146,13 +207,22 @@ internal class SteamStsJarDownloadService(
             )
             var lastError: Throwable? = null
             var anonymousAccessError: Throwable? = null
+            var authenticatedAccessDenied = false
             for (candidate in candidates) {
                 var depotKeyError: Throwable? = null
                 try {
                     waitIfPaused()
                     outputFile.delete()
-                    return depotKeys.withCloudKey(candidate) { cloudKey ->
-                        val depotKey = cloudKey
+                    return@use depotKeys.withCloudKey(candidate) { cloudKey ->
+                        val preloadedKey = if (candidate.appId == STS_APP_ID &&
+                            candidate.depotId == SteamStsOwnershipService.STS_PRIMARY_DEPOT_ID
+                        ) {
+                            verifiedPrimaryDepotKey
+                        } else {
+                            null
+                        }
+                        val depotKey = preloadedKey
+                            ?: cloudKey
                             ?: runCatching {
                                 session.requestDepotDecryptionKey(
                                     appId = candidate.appId,
@@ -173,7 +243,7 @@ internal class SteamStsJarDownloadService(
                                 depotKey = depotKey,
                             ),
                             emitProgress = { progress ->
-                                onProgress(progress.toStsJarProgress())
+                                onProgress(progress.toStsJarProgress(candidate.depotId))
                             },
                             waitIfPaused = waitIfPaused,
                             cmServers = cmServers,
@@ -185,8 +255,23 @@ internal class SteamStsJarDownloadService(
                     lastError = candidateFailure
                     if (!authenticated && isAnonymousDepotAccessFailure(depotKeyError, error)) {
                         anonymousAccessError = candidateFailure
+                    } else if (authenticated &&
+                        (depotKeyError?.let(SteamStsOwnershipService::isOwnershipAccessDeniedError) == true ||
+                            SteamStsOwnershipService.isOwnershipAccessDeniedError(error))
+                    ) {
+                        authenticatedAccessDenied = true
                     }
                 }
+            }
+            if (authenticated && authenticatedAccessDenied && authMaterial != null) {
+                SteamStsOwnershipService.notifyUnownedIfNeeded(
+                    accountName = authMaterial.accountName,
+                    steamId64 = authMaterial.steamId64,
+                    credentialRevision = authMaterial.credentialRevision,
+                    cmAccountEpoch = accountEpoch,
+                )
+                fallbackToAnonymous = true
+                return@use null
             }
             anonymousAccessError?.let { error ->
                 throw SteamAnonymousDepotAccessException(
@@ -200,6 +285,19 @@ internal class SteamStsJarDownloadService(
                 lastError,
             )
         }
+
+        if (downloadedFile != null) {
+            return downloadedFile
+        }
+        if (fallbackToAnonymous) {
+            onFallbackToAnonymousDueToUnowned()
+            return downloadDesktopJarInternal(
+                authenticated = false,
+                onProgress = onProgress,
+                waitIfPaused = waitIfPaused,
+            )
+        }
+        throw IOException("Failed to download $STS_DESKTOP_JAR_FILE_NAME from Steam depots")
     }
 
     private fun buildCandidateFailure(
@@ -249,9 +347,14 @@ internal class SteamStsJarDownloadService(
         }
     }
 
-    private fun readSteamAccountSession(identity: WorkshopSteamClientIdentity): SteamAccountSession {
-        val auth = SteamCloudAuthStore.readCmAuthMaterial(context)
+    private fun readSteamAuthMaterial(): SteamCloudAuthStore.SavedAuthMaterial =
+        SteamCloudAuthStore.readCmAuthMaterial(context)
             ?: throw IOException("Steam account is not logged in")
+
+    private fun toSteamAccountSession(
+        auth: SteamCloudAuthStore.SavedAuthMaterial,
+        identity: WorkshopSteamClientIdentity,
+    ): SteamAccountSession {
         val steamId = auth.steamId64.toLongOrNull() ?: 0L
         if (steamId <= 0L) {
             throw IOException("Steam account session is missing SteamID64")
@@ -262,6 +365,21 @@ internal class SteamStsJarDownloadService(
             refreshToken = auth.refreshToken,
             machineName = identity.machineName,
         )
+    }
+
+    private class NonClosingAnonymousCmSession(
+        private val delegate: SteamCmSession,
+    ) : SteamCmSession by delegate {
+        override suspend fun connect(servers: List<CmServer>) {
+            if (delegate.currentSession.value == null) {
+                delegate.connectAnonymous(servers)
+            }
+        }
+
+        override suspend fun connectAnonymous(servers: List<CmServer>): SessionContext =
+            delegate.currentSession.value ?: delegate.connectAnonymous(servers)
+
+        override fun close() = Unit
     }
 
     private fun prepareOutputFile(): File {
@@ -333,12 +451,20 @@ internal class SteamStsJarDownloadService(
         return candidates
     }
 
-    private fun SteamDepotFileDownloadProgress.toStsJarProgress(): SteamStsJarDownloadProgress =
+    private fun SteamDepotFileDownloadProgress.toStsJarProgress(
+        depotId: UInt? = null,
+    ): SteamStsJarDownloadProgress =
         SteamStsJarDownloadProgress(
             phase = SteamStsJarDownloadPhase.DOWNLOADING,
             progressPercent = progressPercent,
             downloadedBytes = writtenBytes,
             totalBytes = totalBytes,
+            receivedBytes = receivedBytes,
+            diskWriteBytes = diskWriteBytes,
+            writeProgressBytes = writeProgressBytes,
+            completedChunks = completedChunks,
+            totalChunks = totalChunks,
+            depotId = depotId,
         )
 
     private fun KeyValue.child(name: String): KeyValue? = get(name).takeIf { it != KeyValue.INVALID }

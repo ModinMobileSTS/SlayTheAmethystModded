@@ -168,6 +168,7 @@ internal fun SteamCloudStatusSheet(
     actions: MainScreenActions,
     controlsEnabled: Boolean,
     onDismiss: () -> Unit,
+    onRequireGameJar: () -> Unit = {},
 ) {
     var confirmation by remember(state.state, state.plan) { mutableStateOf<CloudIntent.Resolve?>(null) }
     var networkIntent by remember(state.state, state.plan) { mutableStateOf<CloudIntent?>(null) }
@@ -209,7 +210,13 @@ internal fun SteamCloudStatusSheet(
             },
             onResolve = { local -> confirmation = CloudIntent.Resolve(local, state.plan) },
             onSkip = { confirmSkip = true },
-            onLaunch = { if (actions.onLaunch() != LaunchRequestAction.OPEN_STEAM_CLOUD_SHEET) dismiss() },
+            onLaunch = {
+                when (actions.onLaunch()) {
+                    LaunchRequestAction.OPEN_STEAM_CLOUD_SHEET -> Unit
+                    LaunchRequestAction.REQUIRE_GAME_JAR -> dismiss(onRequireGameJar)
+                    LaunchRequestAction.NONE -> dismiss()
+                }
+            },
             onBackgroundSync = {
                 // Explicit immediate launch must not be held behind a cloud-network mode prompt.
                 execute(CloudIntent.Background)

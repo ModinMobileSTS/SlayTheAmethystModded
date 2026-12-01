@@ -356,6 +356,7 @@ class MainScreenViewModel : ViewModel() {
 
     data class UiState(
         val initializing: Boolean = true,
+        val hasImportedStsJar: Boolean = true,
         val busy: Boolean = false,
         val busyOperation: UiBusyOperation = UiBusyOperation.NONE,
         val busyMessage: UiText? = null,
@@ -1982,6 +1983,9 @@ class MainScreenViewModel : ViewModel() {
     internal fun onLaunchRequested(host: Activity): LaunchRequestAction {
         if (uiState.initializing || uiState.busy || launchInFlight) {
             return LaunchRequestAction.NONE
+        }
+        if (!uiState.hasImportedStsJar && !StsJarValidator.isValid(RuntimePaths.importedStsJar(host))) {
+            return LaunchRequestAction.REQUIRE_GAME_JAR
         }
         if (steamCloudCheckInFlight || steamCloudSyncInFlight) {
             pendingSteamCloudAutoLaunchAfterSync =
@@ -5655,6 +5659,7 @@ class MainScreenViewModel : ViewModel() {
         val gameProcessRunning = GameLaunchReturnTracker.isGameProcessRunning(host)
         uiState = uiState.copy(
             initializing = false,
+            hasImportedStsJar = hasJar,
             hasLoadedModSnapshot = hasLoadedModSnapshot,
             busy = currentBusy,
             busyOperation = if (currentBusy) currentBusyOperation else UiBusyOperation.NONE,

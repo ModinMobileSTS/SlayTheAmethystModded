@@ -313,6 +313,7 @@ internal object SteamCloudAuthStore {
                     ),
                 )
                 runCatching { SteamCmLoginFailureNotice.clear(context) }
+                runCatching { io.stamethyst.backend.steam.SteamStsOwnershipService.clear() }
             }
         }
         // A successful explicit login starts a new borrowing lifetime, even when

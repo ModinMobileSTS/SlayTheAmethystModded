@@ -14,6 +14,7 @@ import io.stamethyst.ui.LauncherNavigationRequestBus
 internal enum class LaunchRequestAction {
     NONE,
     OPEN_STEAM_CLOUD_SHEET,
+    REQUIRE_GAME_JAR,
 }
 
 internal data class MainScreenActions(

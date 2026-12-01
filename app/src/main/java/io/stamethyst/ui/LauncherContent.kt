@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.animateFloatAsState
@@ -52,6 +53,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
@@ -103,6 +105,14 @@ import io.stamethyst.navigation.Route
 import io.stamethyst.navigation.rememberAppNavigator
 import io.stamethyst.backend.feedback.FeedbackInboxCoordinator
 import io.stamethyst.backend.presence.GamePresenceReporter
+import io.stamethyst.backend.steam.GameJarDownloadCoordinator
+import io.stamethyst.backend.steam.GameJarDownloadEvent
+import io.stamethyst.backend.steam.GameJarDownloadMode
+import io.stamethyst.backend.steam.GameJarDownloadSnapshot
+import io.stamethyst.ui.main.GameJarBackgroundMiniBar
+import io.stamethyst.ui.main.GameJarDownloadTaskSheet
+import io.stamethyst.ui.main.GameJarImportPickerSheet
+import io.stamethyst.ui.main.LaunchRequestAction
 import io.stamethyst.ui.compatibility.LauncherCompatibilityScreen
 import io.stamethyst.ui.feedback.LauncherFeedbackScreen
 import io.stamethyst.ui.feedback.LauncherFeedbackConversationScreen
@@ -119,11 +129,16 @@ import io.stamethyst.ui.main.LauncherModsScreenContent
 import io.stamethyst.ui.main.LauncherUpdateNoticeUiState
 import io.stamethyst.ui.main.MainScreenViewModel
 import io.stamethyst.ui.modimport.ModImportHost
+import io.stamethyst.ui.workshop.LocalWorkshopDownloadFlightController
 import io.stamethyst.ui.workshop.WorkshopScreen
 import io.stamethyst.ui.workshop.WorkshopDownloadCenterScreen
 import io.stamethyst.ui.workshop.WorkshopDownloadCenterStore
+import io.stamethyst.ui.workshop.WorkshopDownloadFlightController
+import io.stamethyst.ui.workshop.WorkshopDownloadFlightOverlay
+import io.stamethyst.ui.workshop.WorkshopDownloadUiEvent
 import io.stamethyst.ui.workshop.WorkshopDetailScreen
 import io.stamethyst.ui.workshop.resolveWorkshopModDownloadState
+import io.stamethyst.ui.workshop.rememberDownloadAnimationsEnabled
 import io.stamethyst.ui.workshop.WorkshopSubscriptionsScreen
 import io.stamethyst.ui.workshop.WorkshopBrowseHistoryScreen
 import io.stamethyst.ui.workshop.WorkshopViewModel
@@ -244,6 +259,10 @@ fun LauncherContent(
         mutableStateOf<FeedbackSubmissionNotice?>(null)
     }
     val feedbackInboxState by FeedbackInboxCoordinator.uiState.collectAsState()
+    val gameJarDownloadSnapshot by GameJarDownloadCoordinator.state.collectAsState()
+    var showGameJarImportPicker by rememberSaveable { mutableStateOf(false) }
+    var showGameJarTaskSheet by rememberSaveable { mutableStateOf(false) }
+    var pendingAuthenticatedGameJarDownload by rememberSaveable { mutableStateOf(false) }
     val mainUiState = mainViewModel.uiState
     val settingsUiState = settingsViewModel.uiState
     val chromeBackgroundOpacity = settingsUiState.chromeBackgroundOpacity
@@ -364,8 +383,32 @@ fun LauncherContent(
         workshopSubscriptionsViewModel.refreshSteamAuth(appContext)
     }
 
+    fun startGameJarBackgroundDownload(mode: GameJarDownloadMode) {
+        if (mode == GameJarDownloadMode.AUTHENTICATED && !settingsUiState.steamCloudRefreshTokenConfigured) {
+            pendingAuthenticatedGameJarDownload = true
+            navigator.push(Route.SteamCloudLogin)
+            return
+        }
+        GameJarDownloadCoordinator.startDownload(activity, mode)
+    }
+
     fun handleSteamCloudLoginCompleted() {
         refreshWorkshopSteamAuth()
+        if (pendingAuthenticatedGameJarDownload) {
+            pendingAuthenticatedGameJarDownload = false
+            selectDockRoute(Route.Main)
+            val ownership = io.stamethyst.backend.steam.SteamStsOwnershipService
+                .cachedResultForCurrentAccount(activity)
+            val downloadMode = if (ownership?.status == io.stamethyst.backend.steam.SteamStsOwnershipStatus.NOT_OWNED) {
+                io.stamethyst.backend.steam.SteamStsOwnershipService
+                    .notifyUnownedForCurrentAccountIfNeeded(activity)
+                GameJarDownloadMode.ANONYMOUS
+            } else {
+                GameJarDownloadMode.AUTHENTICATED
+            }
+            GameJarDownloadCoordinator.startDownload(activity, downloadMode)
+            return
+        }
         if (!navigator.popTo(Route.WorkshopSubscriptions) &&
             !navigator.popTo(Route.Workshop) &&
             !navigator.popTo(Route.SettingsMarketCloud) &&
@@ -560,23 +603,69 @@ fun LauncherContent(
         }
     }
 
+    val downloadFlightController = remember { WorkshopDownloadFlightController() }
+    val downloadAnimationsEnabled = rememberDownloadAnimationsEnabled()
+    val latestCurrentRoute by rememberUpdatedState(currentRoute)
+    val latestDownloadAnimationsEnabled by rememberUpdatedState(downloadAnimationsEnabled)
+
     CompositionLocalProvider(
         LocalNavigator provides navigator,
         LocalChromeBackgroundOpacity provides chromeBackgroundOpacity,
         LocalLauncherBlurDisabled provides settingsUiState.launcherBlurDisabled,
         io.stamethyst.ui.main.LocalModPageLayout provides settingsUiState.modPageLayout,
         LocalLauncherBannerState provides launcherBannerState,
+        LocalWorkshopDownloadFlightController provides downloadFlightController,
         io.stamethyst.ui.settings.common.LocalSettingsLoadRetry provides { domain ->
             settingsViewModel.retrySettingsLoad(activity, domain)
         },
     ) {
         SettingsEffectsHandler(
             viewModel = settingsViewModel,
-            onGameJarImported = { mainViewModel.refresh(activity) },
+            onGameJarImported = {
+                GameJarDownloadCoordinator.markInstalledExternally(activity)
+                mainViewModel.refresh(activity)
+            },
         )
         LaunchedEffect(activity) {
+            GameJarDownloadCoordinator.syncPreferences(activity)
             FeedbackInboxCoordinator.bind(activity.applicationContext)
             FeedbackInboxCoordinator.syncOnLauncherStart(activity.applicationContext)
+        }
+        LaunchedEffect(activity) {
+            GameJarDownloadCoordinator.events.collect { event ->
+                when (event) {
+                    is GameJarDownloadEvent.Completed -> {
+                        showGameJarTaskSheet = false
+                        mainViewModel.refresh(activity)
+                        settingsViewModel.refreshStatus(activity)
+                        event.warmupWarning?.let { warning ->
+                            Toast.makeText(activity, warning, Toast.LENGTH_LONG).show()
+                        }
+                        LauncherTransientNoticeBus.show(
+                            message = UiText.StringResource(R.string.game_jar_notice_ready),
+                            actionLabel = UiText.StringResource(R.string.game_jar_notice_launch_now),
+                            duration = LauncherTransientNoticeDuration.LONG,
+                            onAction = {
+                                selectDockRoute(Route.Main)
+                                if (mainViewModel.onLaunchRequested(activity) == LaunchRequestAction.REQUIRE_GAME_JAR) {
+                                    showGameJarImportPicker = true
+                                }
+                            },
+                        )
+                    }
+
+                    is GameJarDownloadEvent.Failed -> {
+                        if (latestCurrentRoute != Route.Main) {
+                            LauncherTransientNoticeBus.show(
+                                message = event.message,
+                                actionLabel = UiText.StringResource(R.string.game_jar_card_badge_details),
+                                duration = LauncherTransientNoticeDuration.LONG,
+                                onAction = { selectDockRoute(Route.Main) },
+                            )
+                        }
+                    }
+                }
+            }
         }
         LaunchedEffect(activity, currentRoute) {
             if (currentRoute == Route.Main) {
@@ -604,6 +693,29 @@ fun LauncherContent(
                     UiText.DynamicString(completion.toNoticeMessage())
                 )
             }
+        }
+        LaunchedEffect(workshopViewModel, workshopSubscriptionsViewModel, downloadFlightController) {
+            fun handleDownloadUiEvent(event: WorkshopDownloadUiEvent) {
+                if (event !is WorkshopDownloadUiEvent.Enqueued) return
+                if (latestCurrentRoute == Route.WorkshopDownloadCenter) return
+                val launched = downloadFlightController.launchFlights(
+                    items = event.items,
+                    animationsEnabled = latestDownloadAnimationsEnabled,
+                )
+                if (!launched) {
+                    val first = event.items.firstOrNull() ?: return
+                    LauncherTransientNoticeBus.show(
+                        message = UiText.StringResource(
+                            R.string.workshop_status_added_to_queue_format,
+                            first.title,
+                        ),
+                        actionLabel = UiText.StringResource(R.string.workshop_download_center_title),
+                        onAction = { navigator.push(Route.WorkshopDownloadCenter) },
+                    )
+                }
+            }
+            launch { workshopViewModel.downloadUiEvents.collect(::handleDownloadUiEvent) }
+            launch { workshopSubscriptionsViewModel.downloadUiEvents.collect(::handleDownloadUiEvent) }
         }
         BackHandler(enabled = isBlockingBusyInteractionLocked) {
             // Keep system back from dismissing the launcher while a blocking operation owns input.
@@ -647,6 +759,17 @@ fun LauncherContent(
                              onOpenAiEditor = ::openAiModEditor,
                             onMarketLlmSettings = { navigator.push(Route.SettingsLlm) },
                             onCheckEasyTierCompatibilityUpdate = ::checkForEasyTierCompatibilityUpdate,
+                            gameJarDownloadSnapshot = gameJarDownloadSnapshot,
+                            onOpenGameJarImportPicker = { showGameJarImportPicker = true },
+                            onOpenGameJarTaskSheet = { showGameJarTaskSheet = true },
+                            onPauseGameJarDownload = GameJarDownloadCoordinator::pause,
+                            onResumeGameJarDownload = GameJarDownloadCoordinator::resume,
+                            onRetryGameJarDownload = { GameJarDownloadCoordinator.retry(activity) },
+                            onStartSteamLoginGameJarDownload = {
+                                startGameJarBackgroundDownload(GameJarDownloadMode.AUTHENTICATED)
+                            },
+                            onImportLocalGameJar = { settingsViewModel.onImportJar() },
+                            onOpenFirstRunSetup = { navigator.push(Route.FirstRunSetup) },
                             onBatchSelectionModeChange = { modsBatchSelectionMode = it },
                             userScrollEnabled = !modsBatchSelectionMode && !showOverlayNav,
                             handleMainEffects = !showOverlayNav,
@@ -1034,6 +1157,7 @@ fun LauncherContent(
                                     navigator.push(Route.BaiduTranslationCredentials(notice))
                                 },
                                 onOpenDetails = ::openWorkshopItemDetails,
+                                onOpenDownloadCenter = { navigator.push(Route.WorkshopDownloadCenter) },
                             )
                         }
 
@@ -1207,6 +1331,10 @@ fun LauncherContent(
                     navigationDepth = navigator.stackSize,
                     modifier = Modifier.align(Alignment.TopCenter),
                 )
+                WorkshopDownloadFlightOverlay(
+                    controller = downloadFlightController,
+                    modifier = Modifier.fillMaxSize(),
+                )
                 AnimatedVisibility(
                     visible = showAnimatedLauncherDock,
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -1220,11 +1348,30 @@ fun LauncherContent(
                     ) + fadeOut(animationSpec = tween(durationMillis = DOCK_VISIBILITY_ANIMATION_MS)),
                     label = "launcherDockVisibility"
                 ) {
-                    LauncherDockBar(
-                        hazeState = launcherDockHazeState,
-                        currentRoute = dockPageRoute,
-                        onSelectRoute = { route -> selectDockRoute(route) },
-                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        AnimatedVisibility(
+                            visible = dockPageRoute != Route.Main && gameJarDownloadSnapshot.isActive,
+                            enter = slideInVertically(initialOffsetY = { it / 2 }) + fadeIn(),
+                            exit = slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut(),
+                            label = "gameJarMiniBarVisibility",
+                        ) {
+                            GameJarBackgroundMiniBar(
+                                snapshot = gameJarDownloadSnapshot,
+                                onClick = { showGameJarTaskSheet = true },
+                                onPause = GameJarDownloadCoordinator::pause,
+                                onResume = GameJarDownloadCoordinator::resume,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                        LauncherDockBar(
+                            hazeState = launcherDockHazeState,
+                            currentRoute = dockPageRoute,
+                            onSelectRoute = { route -> selectDockRoute(route) },
+                        )
+                    }
                 }
                 AnimatedVisibility(
                     visible = shouldShowBlockingBusyWindow,
@@ -1255,6 +1402,33 @@ fun LauncherContent(
                         settingsViewModel.refreshStatus(activity)
                     }
                 )
+                if (showGameJarImportPicker) {
+                    GameJarImportPickerSheet(
+                        steamLoggedIn = settingsUiState.steamCloudRefreshTokenConfigured,
+                        onDismiss = { showGameJarImportPicker = false },
+                        onStartAutoDownload = {
+                            startGameJarBackgroundDownload(GameJarDownloadMode.ANONYMOUS)
+                        },
+                        onStartSteamDownload = {
+                            startGameJarBackgroundDownload(GameJarDownloadMode.AUTHENTICATED)
+                        },
+                        onImportLocalFile = { settingsViewModel.onImportJar() },
+                    )
+                }
+                if (showGameJarTaskSheet && gameJarDownloadSnapshot.isActiveOrFailed) {
+                    GameJarDownloadTaskSheet(
+                        snapshot = gameJarDownloadSnapshot,
+                        onDismiss = { showGameJarTaskSheet = false },
+                        onPause = GameJarDownloadCoordinator::pause,
+                        onResume = GameJarDownloadCoordinator::resume,
+                        onCancel = { GameJarDownloadCoordinator.cancel(activity) },
+                        onRetry = { GameJarDownloadCoordinator.retry(activity) },
+                        onSetWattAcceleration = { enabled ->
+                            GameJarDownloadCoordinator.setWattAccelerationEnabled(activity, enabled)
+                            settingsViewModel.refreshStatus(activity)
+                        },
+                    )
+                }
                 SnackbarHost(
                     hostState = transientNoticeHostState,
                     snackbar = { snackbarData ->
@@ -1422,6 +1596,7 @@ fun LauncherContent(
                     )
                 }
             SteamCmLoginFailureDialog(onLogin = { navigator.push(Route.SteamCloudLogin) })
+            SteamUnownedGameWarningDialog()
             feedbackInboxState.pendingNotice?.let { notice ->
                 AlertDialog(
                     onDismissRequest = FeedbackInboxCoordinator::dismissUnreadNotice,
@@ -1528,6 +1703,15 @@ private fun LauncherDockPager(
     onOpenAiEditor: (ModItemUi) -> Unit,
     onMarketLlmSettings: () -> Unit,
     onCheckEasyTierCompatibilityUpdate: () -> Unit,
+    gameJarDownloadSnapshot: GameJarDownloadSnapshot = GameJarDownloadSnapshot(),
+    onOpenGameJarImportPicker: () -> Unit = {},
+    onOpenGameJarTaskSheet: () -> Unit = {},
+    onPauseGameJarDownload: () -> Unit = {},
+    onResumeGameJarDownload: () -> Unit = {},
+    onRetryGameJarDownload: () -> Unit = {},
+    onStartSteamLoginGameJarDownload: () -> Unit = {},
+    onImportLocalGameJar: () -> Unit = {},
+    onOpenFirstRunSetup: () -> Unit = {},
     onBatchSelectionModeChange: (Boolean) -> Unit,
     userScrollEnabled: Boolean,
     handleMainEffects: Boolean,
@@ -1580,12 +1764,22 @@ private fun LauncherDockPager(
                         actions = actions,
                         updateNotice = updateNotice,
                         onOpenFeedback = onOpenFeedback,
+                        onOpenWorkshop = onOpenWorkshop,
                         feedbackUnreadCount = feedbackUnreadCount,
                         feedbackActiveIssueCount = feedbackActiveIssueCount,
                         onOpenFeedbackUpdates = onOpenFeedbackUpdates,
                         onOpenFeedbackSubscriptions = onOpenFeedbackSubscriptions,
                         onUpdateNoticeClick = settingsViewModel::showUpdatePrompt,
                         onEasyTierCompatibilityUpdateClick = onCheckEasyTierCompatibilityUpdate,
+                        gameJarDownloadSnapshot = gameJarDownloadSnapshot,
+                        onOpenGameJarImportPicker = onOpenGameJarImportPicker,
+                        onOpenGameJarTaskSheet = onOpenGameJarTaskSheet,
+                        onPauseGameJarDownload = onPauseGameJarDownload,
+                        onResumeGameJarDownload = onResumeGameJarDownload,
+                        onRetryGameJarDownload = onRetryGameJarDownload,
+                        onStartSteamLoginGameJarDownload = onStartSteamLoginGameJarDownload,
+                        onImportLocalGameJar = onImportLocalGameJar,
+                        onOpenFirstRunSetup = onOpenFirstRunSetup,
                         showSteamCloudBottomSheetHost = currentDockRoute == Route.Main,
                         tutorialWorkshopDownloadState = { item ->
                             resolveWorkshopModDownloadState(
@@ -1614,6 +1808,9 @@ private fun LauncherDockPager(
                         onOpenCommunityPatches = onOpenCommunityPatches,
                         workshopUpdateCheckState = workshopUpdateCheckState,
                         onBatchSelectionModeChange = onBatchSelectionModeChange,
+                        gameJarDownloadSnapshot = gameJarDownloadSnapshot,
+                        onOpenGameJarImportPicker = onOpenGameJarImportPicker,
+                        onOpenGameJarTaskSheet = onOpenGameJarTaskSheet,
                         showSteamCloudBottomSheetHost = currentDockRoute == Route.Mods,
                         onCheckWorkshopUpdates = {
                             WorkshopUpdateCheckCoordinator.requestCheck(
