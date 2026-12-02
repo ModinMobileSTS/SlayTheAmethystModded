@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "harness": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/server.mjs", "--suite", "harness"]
+    },
+    "workshop": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/server.mjs", "--suite", "workshop"]
+    }
+  }
+}
