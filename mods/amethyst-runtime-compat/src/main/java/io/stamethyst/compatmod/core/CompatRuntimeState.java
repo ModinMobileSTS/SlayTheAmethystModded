@@ -17,6 +17,7 @@ import java.util.WeakHashMap;
 
 public final class CompatRuntimeState {
     private static final String FIRST_PERSON_VIEW_MOD_ID = "FirstPerson";
+    private static final String PORTRAIT_MOD_ID = "sts1portrait";
     private static final String RUNTIME_COMPAT_DEBUG_PROP =
         "amethyst.runtime_compat.debug";
     private static final String FONT_SCALE_PROP = "amethyst.font_scale";
@@ -293,11 +294,19 @@ public final class CompatRuntimeState {
     }
 
     public static boolean isFirstPersonViewEnabled() {
+        return isModLoadedIgnoreCase(FIRST_PERSON_VIEW_MOD_ID);
+    }
+
+    public static boolean isPortraitModLoaded() {
+        return isModLoadedIgnoreCase(PORTRAIT_MOD_ID);
+    }
+
+    private static boolean isModLoadedIgnoreCase(String modId) {
         if (Loader.MODINFOS == null) {
             return false;
         }
         for (ModInfo modInfo : Loader.MODINFOS) {
-            if (modInfo != null && FIRST_PERSON_VIEW_MOD_ID.equalsIgnoreCase(modInfo.ID)) {
+            if (modInfo != null && modId.equalsIgnoreCase(modInfo.ID)) {
                 return true;
             }
         }
