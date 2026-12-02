@@ -110,11 +110,19 @@ is distinguishable from a previous success. Neither of these exported summaries
 needs save contents, filenames, raw exception messages or credentials.
 
 If the remote result matches a pending ordinary write, recover its verified
-baseline without re-uploading. Otherwise stop and require an explicit choice.
-If a live worker is cancelled after journaling but before it invokes the first
+baseline without re-uploading. If an interrupted ordinary merge/upload (not a
+forced `LOCAL_WINS` overwrite, alternate-profile install, or failed finalizer)
+leaves every remote file matching either its pre-upload remote listing or this
+operation's own expected listing — proving no other device mutated Steam Cloud —
+reconcile any already-committed files into the baseline, clear the journal, and
+continue ordinary merge for the remaining files. Otherwise stop and require an
+explicit choice (with both Recheck and Local/Cloud actions available).
+When a live worker is cancelled while holding an idle batch ID between file
+RPCs, it issues a bounded best-effort batch abort so Steam does not keep an open
+upload batch. If cancelled after journaling but before it invokes the first
 write RPC, it can prove nothing was sent and retract **its own** pending record.
-Once that call has been entered, or after process death, the outcome still needs
-verification: a missing batch ID does not establish that no request reached Steam.
+Once a forced write has been entered, or if another device diverged, the outcome
+still requires explicit verification.
 Switching accounts does not resolve the previous account's journal. A failure to
 persist or remove a journal is reported as a recovery error even if the worker
 was also cancelled; it is not reported as a clean cancellation.
@@ -128,7 +136,8 @@ deduplication gate. The latest snapshot is persisted in the app's internal
 files directory as `steam-cloud-service-state-v2.json` for reattachment. The
 reattaching UI subscribes before reading the snapshot, so a racing completion
 cannot be lost between those two steps. Snapshots are scoped to the Steam account.
-A dead worker becomes an interrupted state, not a replayed destructive intent.
+A dead worker becomes an interrupted/cancelled state, not a fake conflict or
+replayed destructive intent.
 
 ## Game-page status card
 
@@ -155,26 +164,30 @@ checked (lease/defer explanation in details), and uncertain writes present as
 Save conflict (recovery explanation in details). No fake file counts are shown.
 Local/cloud overwrite and skip-sync confirmations retain their scope warnings.
 
-The **Background sync** button requests **immediate game launch with cloud upload continuing
-in the foreground service**. It is visible for not-checked, checking, transfer,
-cancelling, and cancelled states (disabled during cleanup), never for conflict,
-connection failure, recovery, or directly launchable states. It starts/reuses the
-existing operation and dismisses the sheet only when accepted. This explicit
-launch request does not depend on the automatic-launch preference. It launches
-with the current local saves without waiting for cloud checking, downloading,
-uploading, or a network-mode prompt. A cloud service start rejection does not gate
-this local launch. No forced local-wins resolution is implied by this button.
+The **Background sync** button requests **immediate game launch while a verified
+conflict-free pure upload continues from its frozen snapshot in the foreground
+service**. It is shown only after the worker has inspected a conflict-free
+upload-only plan (`remoteOnlyChanges.isEmpty()`), never during unchecked,
+checking, download, mixed, cancelling, cancelled, conflict, connection failure,
+recovery, or directly launchable states. Launching without waiting when cloud
+status is unchecked/cancelled/failed uses the explicit warning-gated skip-sync
+action instead. This explicit background-upload launch does not depend on the
+automatic-launch preference and never implies a forced local-wins resolution.
 
-The launch intent is recorded before starting/reusing the worker. Merge operations
-that would change live saves (including cloud deletions) defer before downloads,
-before a mixed remote write batch, and again under the control lock at local commit.
+The launch intent is recorded before starting the game. Merge operations that
+would change live saves (including cloud deletions) defer before downloads,
+before and after each individual file download, before a mixed remote write
+batch (also aborting before remote writes if local saves already changed during
+download), and again under the control lock at local commit.
 The cross-process game lease remains the last guard against racing live writes.
-Deferred operations are rechecked from current contents after game return, not
-blindly replayed. If the game obtains its lease before a new worker can freeze
-local saves, that worker also defers until return; it never copies live game writes
-without the lease. Pure uploads from an existing frozen snapshot continue normally.
-Cloud conflicts/failures discovered after launch are reported without relaunching
-the game or replacing local saves. This choice can start with older local progress.
+Deferred operations — and stale-snapshot merge failures caused by a game session
+that already returned while a download was in flight — are rechecked from
+current contents after game return, not blindly replayed or dropped. If the game
+obtains its lease before a new worker can freeze local saves, that worker also
+defers until return; it never copies live game writes without the lease. Pure
+uploads from an existing frozen snapshot continue normally. Cloud
+conflicts/failures discovered after launch are reported without relaunching the
+game or replacing local saves.
 
 A clean game return hands the service the launch marker and expected Steam account,
 even when an older operation is active. Reattaching the Activity to the old operation

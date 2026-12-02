@@ -2055,7 +2055,7 @@ class MainScreenViewModel : ViewModel() {
         onBackgroundSteamCloudSyncAndLaunch(host)
     }
 
-    /** Launch now with the current local saves; cloud checks/transfers are not a launch gate. */
+    /** Launch now only when a conflict-free pure upload from a frozen snapshot is already underway. */
     fun onBackgroundSteamCloudSyncAndLaunch(host: Activity): Boolean {
         val indicator = uiState.steamCloudIndicator
         if (uiState.initializing || uiState.busy || launchInFlight || steamCloudSyncCancelRequested) return false

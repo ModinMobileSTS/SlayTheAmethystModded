@@ -406,16 +406,25 @@ private fun CloudSheetActions(state: CloudState, enabled: Boolean, onRefresh: ()
                     CloudActionLabel(R.drawable.ic_cloud_sync, stringResource(R.string.cloud_card_background))
                 }
             }
-            canResolveSteamCloudCard(state) -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { onResolve(true) }, enabled = enabled, shape = buttonShape, contentPadding = buttonPadding,
-                    colors = outlineColors, border = outlineBorder,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("steam-cloud-local")) {
-                    CloudActionLabel(R.drawable.ic_inventory, stringResource(R.string.cloud_card_local_title))
+            canResolveSteamCloudCard(state) -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { onResolve(true) }, enabled = enabled, shape = buttonShape, contentPadding = buttonPadding,
+                        colors = outlineColors, border = outlineBorder,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("steam-cloud-local")) {
+                        CloudActionLabel(R.drawable.ic_inventory, stringResource(R.string.cloud_card_local_title))
+                    }
+                    OutlinedButton(onClick = { onResolve(false) }, enabled = enabled, shape = buttonShape, contentPadding = buttonPadding,
+                        colors = outlineColors, border = outlineBorder,
+                        modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("steam-cloud-remote")) {
+                        CloudActionLabel(R.drawable.ic_cloud_queue, stringResource(R.string.cloud_card_cloud_title))
+                    }
                 }
-                OutlinedButton(onClick = { onResolve(false) }, enabled = enabled, shape = buttonShape, contentPadding = buttonPadding,
-                    colors = outlineColors, border = outlineBorder,
-                    modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("steam-cloud-remote")) {
-                    CloudActionLabel(R.drawable.ic_cloud_queue, stringResource(R.string.cloud_card_cloud_title))
+                if (state.state == Status.RECOVERY_REQUIRED && canRefreshSteamCloudCard(state)) {
+                    FilledTonalButton(onClick = onRefresh, enabled = enabled, shape = buttonShape, colors = tonalColors,
+                        contentPadding = buttonPadding,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("steam-cloud-refresh")) {
+                        CloudActionLabel(R.drawable.ic_refresh, stringResource(R.string.cloud_card_check))
+                    }
                 }
             }
             state.state == Status.UP_TO_DATE -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -444,15 +453,10 @@ private fun CloudSheetActions(state: CloudState, enabled: Boolean, onRefresh: ()
                     }))
             }
         }
-        if (!state.operationInFlight && state.state in setOf(Status.CONNECTION_FAILED, Status.CANCELLED, Status.CONFLICT, Status.RECOVERY_REQUIRED)) {
+        if (!state.operationInFlight && state.state in setOf(Status.HIDDEN, Status.CONNECTION_FAILED, Status.CANCELLED, Status.CONFLICT, Status.RECOVERY_REQUIRED)) {
             TextButton(onClick = onSkip, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("steam-cloud-skip")) {
                 CloudActionLabel(R.drawable.ic_play_arrow, stringResource(R.string.cloud_card_skip))
             }
-        }
-        if (!state.operationInFlight && shouldShowSteamCloudBackgroundSyncAction(state)) FilledTonalButton(onClick = onBackground,
-            enabled = enabled && state.state != Status.CANCELLING, shape = buttonShape, colors = tonalColors, contentPadding = buttonPadding,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("steam-cloud-background")) {
-            CloudActionLabel(R.drawable.ic_cloud_sync, stringResource(R.string.cloud_card_background))
         }
         if (canResolveSteamCloudCard(state)) Text(stringResource(R.string.cloud_card_overwrite_note),
             modifier = Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.labelSmall,
