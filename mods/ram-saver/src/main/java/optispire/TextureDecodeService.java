@@ -53,6 +53,10 @@ public final class TextureDecodeService {
             png = new PngTextureDecoder(file, RamSaverFeatures.ASYNC_CARD_ART);
         }
         public long probe() throws Exception { return png.probe(); }
+        public long retainedBytes(PngTextureDecoder.Pixels pixels, long probedBytes) {
+            // Once stageNative drops the Java byte[], only the single native RGBA/RGB page remains.
+            return Math.min(probedBytes, pixels.pixelBytes());
+        }
         public void cancel() { canceled = true; png.cancel(); }
         public PngTextureDecoder.Pixels decode() throws Exception {
             PngTextureDecoder.Pixels pixels = png.decode();
@@ -120,6 +124,7 @@ public final class TextureDecodeService {
     public static void cancel(String key) { if (decoder != null) decoder.cancel(key); }
     public static void cancel(String key, int scope) { if (decoder != null) decoder.cancel(key, scope); }
     public static void cancelScope(int scope) { if (decoder != null) decoder.cancelScope(scope); }
+    public static void cancelPendingScope(int scope) { if (decoder != null) decoder.cancelPendingScope(scope); }
     public static void cancelAll() { if (decoder != null) decoder.cancelAll(); }
     public static long reservedBytes() { return decoder == null ? 0L : decoder.reservedBytes(); }
     public static void shutdown() {

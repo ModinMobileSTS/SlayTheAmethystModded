@@ -12,9 +12,9 @@ import java.util.ArrayList
 import java.util.zip.ZipFile
 
 object ModJarSupport {
-    private const val EXPECTED_AMETHYST_RUNTIME_COMPAT_VERSION = "1.0.44"
+    private const val EXPECTED_AMETHYST_RUNTIME_COMPAT_VERSION = "1.0.45"
     private const val EXPECTED_AMETHYST_FLOATING_TOOLS_VERSION = "1.0.0"
-    private const val EXPECTED_RAM_SAVER_VERSION = "0.3.1-amethyst.12"
+    private const val EXPECTED_RAM_SAVER_VERSION = "0.3.1-amethyst.13"
     private const val EXPECTED_AMETHYST_FRAME_PROBE_VERSION = "1.0.0"
 
     class ModManifestInfo(

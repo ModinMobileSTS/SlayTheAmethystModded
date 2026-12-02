@@ -11,11 +11,14 @@ import com.megacrit.cardcrawl.saveAndContinue.SaveFile;
 /** One main-thread prewarm step followed by two clean updates across all prewarm patches. */
 final class FirstCombatPrewarmBudget {
     private static final long RECHECK_WINDOW_NANOS = 5_000_000_000L;
+    static final long COMBAT_READY_GRACE_NANOS = 8_000_000_000L;
     private static final int STEP_COOLDOWN_FRAMES = 3;
     private static boolean claimed;
     private static boolean stopped;
     private static int cooldownFrames;
     private static long gameplayStarted = -1L;
+    private static long stoppedAtNanos = -1L;
+    private static boolean readyDrained;
     private static int texturePass = -1;
 
     private FirstCombatPrewarmBudget() { }
@@ -40,6 +43,8 @@ final class FirstCombatPrewarmBudget {
             // the staging bytes they hold, so giving prewarm first claim could starve both.
             if (optispire.RamSaverFeatures.ASYNC_CARD_ART && com.badlogic.gdx.Gdx.gl20 != null)
                 AsyncCardPortraits.finishVisible(com.badlogic.gdx.Gdx.graphics.getFrameId());
+            // Warm universal combat atlases (vfx, powers, cardui) before lower-impact UI micro-assets.
+            CombatTexturePrewarm.prewarmPriorityCoreDuringNonCombat();
         }
     }
 
@@ -49,7 +54,9 @@ final class FirstCombatPrewarmBudget {
         public static void Prefix() {
             if (AbstractDungeon.nextRoom != null && AbstractDungeon.nextRoom.room instanceof MonsterRoom) {
                 stopped = true;
-                optispire.TextureDecodeService.cancelScope(optispire.TextureDecodeService.FIRST_COMBAT);
+                if (stoppedAtNanos == -1L) stoppedAtNanos = System.nanoTime();
+                // Cancel only pending work; keep already-READY buffers for the opening combat frames.
+                optispire.TextureDecodeService.cancelPendingScope(optispire.TextureDecodeService.FIRST_COMBAT);
                 texturePass = -1;
             }
         }
@@ -58,14 +65,34 @@ final class FirstCombatPrewarmBudget {
     static void beginFrame(long now, boolean gameplay, boolean combat) {
         claimed = false;
         if (cooldownFrames > 0) cooldownFrames--;
+        if (!stopped && !combat) {
+            stoppedAtNanos = -1L;
+            readyDrained = false;
+        }
         stopped |= combat;
-        if (stopped) optispire.TextureDecodeService.cancelScope(optispire.TextureDecodeService.FIRST_COMBAT);
+        if (stopped) {
+            if (stoppedAtNanos == -1L) stoppedAtNanos = now;
+            if (!readyDrained) {
+                if (now - stoppedAtNanos >= COMBAT_READY_GRACE_NANOS) {
+                    readyDrained = true;
+                    optispire.TextureDecodeService.cancelScope(optispire.TextureDecodeService.FIRST_COMBAT);
+                } else {
+                    optispire.TextureDecodeService.cancelPendingScope(optispire.TextureDecodeService.FIRST_COMBAT);
+                }
+            }
+        }
         if (gameplay && gameplayStarted == -1L) gameplayStarted = now;
         // Completion means an attempt, not permanent residency. Recheck only once near run start.
         texturePass = stopped ? -1 : gameplay
                 ? (now - gameplayStarted < RECHECK_WINDOW_NANOS ? 1 : -1)
                 : (gameplayStarted == -1L ? 0 : -1);
-        if (texturePass < 0) optispire.TextureDecodeService.cancelScope(optispire.TextureDecodeService.FIRST_COMBAT);
+        if (!stopped && texturePass < 0) {
+            if (gameplayStarted != -1L && now - gameplayStarted >= RECHECK_WINDOW_NANOS + COMBAT_READY_GRACE_NANOS) {
+                optispire.TextureDecodeService.cancelScope(optispire.TextureDecodeService.FIRST_COMBAT);
+            } else {
+                optispire.TextureDecodeService.cancelPendingScope(optispire.TextureDecodeService.FIRST_COMBAT);
+            }
+        }
     }
 
     static int texturePass() {

@@ -13,6 +13,8 @@ public final class BoundedTextureDecoder<P extends AutoCloseable> {
     public interface Source<P> {
         long probe() throws Exception;
         P decode() throws Exception;
+        /** Bytes retained after decode finishes staging (may be lower than peak probe reservation). */
+        default long retainedBytes(P pixels, long probedBytes) { return probedBytes; }
         default void cancel() { }
     }
     public enum State { MISSING, PENDING, READY, FALLBACK }
@@ -114,6 +116,14 @@ public final class BoundedTextureDecoder<P extends AutoCloseable> {
             cancel(key, scope);
         }
     }
+    /** Releases scope ownership only for jobs not yet READY, keeping already-decoded buffers usable. */
+    public synchronized void cancelPendingScope(int scope) {
+        for (String key : new ArrayList<>(jobs.keySet())) {
+            Job job = jobs.get(key);
+            if (job == null || job.pixels != null) continue;
+            cancel(key, scope);
+        }
+    }
     public synchronized void cancel(String key, int scope) {
         Job job = jobs.get(key);
         if (job == null) return;
@@ -197,6 +207,11 @@ public final class BoundedTextureDecoder<P extends AutoCloseable> {
                 } finally {
                     synchronized (this) {
                         if (!job.canceled && !closed && !job.failed && pixels != null) {
+                            long retained = job.source.retainedBytes(pixels, job.bytes);
+                            if (retained > 0L && retained < job.bytes) {
+                                reserved -= (job.bytes - retained);
+                                job.bytes = retained;
+                            }
                             job.pixels = pixels;
                         } else {
                             release(pixels);

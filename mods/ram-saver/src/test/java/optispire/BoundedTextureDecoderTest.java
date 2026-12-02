@@ -214,4 +214,45 @@ public class BoundedTextureDecoderTest {
         assertEquals(0, queue.pendingCount());
         assertEquals(0, queue.reservedBytes());
     }
+
+    @Test public void postDecodeRetainedBytesShrinkingUnlocksSubsequentAtlasDecode() throws Exception {
+        ManualExecutor executor = new ManualExecutor();
+        BoundedTextureDecoder<Pixels> queue = new BoundedTextureDecoder<>(executor, 96, 4);
+        Source first = new Source(64) {
+            public long retainedBytes(Pixels pixels, long probedBytes) { return 16; }
+        };
+        Source second = new Source(64) {
+            public long retainedBytes(Pixels pixels, long probedBytes) { return 16; }
+        };
+        queue.request("cardui1", first, 1);
+        queue.request("cardui2", second, 1);
+        executor.drainWorker();
+        assertEquals(1, first.decodes);
+        assertEquals(1, second.decodes);
+        assertEquals(BoundedTextureDecoder.State.READY, queue.state("cardui1"));
+        assertEquals(BoundedTextureDecoder.State.READY, queue.state("cardui2"));
+        assertEquals(32, queue.reservedBytes());
+        queue.cancelAll();
+        assertEquals(0, queue.reservedBytes());
+        assertEquals(0, queue.pendingCount());
+    }
+
+    @Test public void cancelPendingScopePreservesReadyBufferWhileDroppingPendingWork() throws Exception {
+        ManualExecutor executor = new ManualExecutor();
+        BoundedTextureDecoder<Pixels> queue = new BoundedTextureDecoder<>(executor, 100, 3);
+        Source ready = new Source(30), pending = new Source(30);
+        queue.request("ready", ready, 2);
+        executor.drainWorker();
+        assertEquals(BoundedTextureDecoder.State.READY, queue.state("ready"));
+        queue.request("pending", pending, 2);
+        queue.cancelPendingScope(2);
+        executor.drainWorker();
+        assertEquals(0, pending.decodes);
+        assertEquals(BoundedTextureDecoder.State.MISSING, queue.state("pending"));
+        assertEquals(BoundedTextureDecoder.State.READY, queue.state("ready"));
+        assertEquals(30, queue.reservedBytes());
+        queue.cancelScope(2);
+        assertEquals(0, queue.reservedBytes());
+        assertEquals(0, queue.pendingCount());
+    }
 }

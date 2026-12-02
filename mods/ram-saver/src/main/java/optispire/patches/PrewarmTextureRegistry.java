@@ -52,6 +52,10 @@ final class PrewarmTextureRegistry {
     }
 
     static boolean prewarm(String path, String atlasPath, String event) {
+        return prewarm(path, atlasPath, event, false, optispire.TextureDecodeService.FIRST_COMBAT);
+    }
+
+    static boolean prewarm(String path, String atlasPath, String event, boolean canAge, int scope) {
         boolean diag = RamSaverDiag.enabled();
         long started = diag ? System.nanoTime() : 0L;
         String result = "missing";
@@ -60,7 +64,7 @@ final class PrewarmTextureRegistry {
             String key = register(path, atlasPath);
             if (key != null && RamSaver.textureExists(key)) {
                 boolean cached = RamSaver.getExistingTexture(key) != null;
-                complete = RamSaver.prewarmTexture(key, false, optispire.TextureDecodeService.FIRST_COMBAT);
+                complete = RamSaver.prewarmTexture(key, canAge, scope);
                 result = complete ? (cached ? "cached" : "attempted") : "pending";
             }
         }

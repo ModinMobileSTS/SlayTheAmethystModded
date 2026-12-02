@@ -6,7 +6,7 @@
     "Apricityx"
   ],
   "description": "Reduces how much RAM Slay the Spire uses. Primarily aimed at managing when images are loaded. Results in more frequent texture loading.",
-  "version": "0.3.1-amethyst.12",
+  "version": "0.3.1-amethyst.13",
   "sts_version": "12-18-2022",
   "mts_version": "3.30.0",
   "dependencies": [],

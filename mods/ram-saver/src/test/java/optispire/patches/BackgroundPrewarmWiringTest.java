@@ -54,7 +54,16 @@ public class BackgroundPrewarmWiringTest extends RamSaverTestSupport {
             RamSaver.registerPrewarmTexture(file);
             RamSaver.prewarmTexture(RamSaver.prewarmKey(file), true, TextureDecodeService.FIRST_COMBAT);
             executor.drainWorker();
+            FileHandle pendingFile = Gdx.files.internal("images/ui/combat/right7.png");
+            RamSaver.registerPrewarmTexture(pendingFile);
+            RamSaver.prewarmTexture(RamSaver.prewarmKey(pendingFile), true, TextureDecodeService.FIRST_COMBAT);
+            // On combat entry, pending FIRST_COMBAT work cancels immediately, while READY buffers survive the grace window.
             FirstCombatPrewarmBudget.beginFrame(4, true, true);
+            assertEquals(BoundedTextureDecoder.State.MISSING, queue.state(RamSaver.prewarmKey(pendingFile)));
+            assertEquals(BoundedTextureDecoder.State.READY, queue.state(RamSaver.prewarmKey(file)));
+            assertTrue(queue.reservedBytes() > 0);
+            // Once the bounded combat grace window expires, unconsumed READY buffers are released cleanly.
+            FirstCombatPrewarmBudget.beginFrame(4 + FirstCombatPrewarmBudget.COMBAT_READY_GRACE_NANOS, true, true);
             assertEquals(0, queue.reservedBytes());
             assertEquals(0, queue.pendingCount());
         } finally {
