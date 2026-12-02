@@ -33,6 +33,14 @@ internal object RemoteBitmapCacheStore {
     private val sharedClients = ConcurrentHashMap<String, Call.Factory>()
     private val githubClients = ConcurrentHashMap<String, GithubRequestClients>()
 
+    fun peek(imageUrl: String): Bitmap? {
+        val normalizedUrl = imageUrl.trim()
+        if (normalizedUrl.isBlank()) {
+            return null
+        }
+        return memoryCache.get(cacheKey(normalizedUrl))
+    }
+
     fun load(context: Context, imageUrl: String): Bitmap? {
         val normalizedUrl = imageUrl.trim()
         if (normalizedUrl.isBlank()) {

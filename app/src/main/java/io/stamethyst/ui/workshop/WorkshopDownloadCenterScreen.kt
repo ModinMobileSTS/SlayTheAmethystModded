@@ -400,8 +400,11 @@ internal fun WorkshopDownloadCenterScreen(
 internal fun rememberWorkshopCover(url: String): Bitmap? {
     val context = LocalContext.current
     return androidx.compose.runtime.key(url) {
-        produceState<Bitmap?>(null, url) {
-            if (url.isNotBlank()) value = withContext(Dispatchers.IO) { RemoteBitmapCacheStore.load(context.applicationContext, url) }
+        val cached = remember(url) { RemoteBitmapCacheStore.peek(url) }
+        produceState<Bitmap?>(cached, url) {
+            if (value == null && url.isNotBlank()) {
+                value = withContext(Dispatchers.IO) { RemoteBitmapCacheStore.load(context.applicationContext, url) }
+            }
         }.value
     }
 }

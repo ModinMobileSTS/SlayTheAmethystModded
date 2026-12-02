@@ -19,7 +19,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +48,14 @@ import io.stamethyst.backend.workshop.WorkshopDownloadBlocklist
 import io.stamethyst.backend.workshop.WorkshopDownloadTaskStatus as Status
 import io.stamethyst.ui.main.SlidingTextSwap
 import io.stamethyst.ui.main.slidingTextStageKey
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+
+private enum class TransferActionIcon {
+    Transitioning,
+    Play,
+    Pause,
+}
 
 @Composable
 internal fun WorkshopTransferCard(
@@ -158,11 +168,33 @@ private fun TransferReadout(
         animationSpec = tween(340, easing = FastOutSlowInEasing),
         label = "workshopTransferGraphEnergy",
     )
-    val sampleAdvance = remember { Animatable(1f) }
-    LaunchedEffect(trace.revision) {
-        if (trace.revision > 0) {
+    val sampleAdvance = remember(task.publishedFileId) { Animatable(1f) }
+    var animatedRevision by remember(task.publishedFileId) { mutableIntStateOf(trace.revision) }
+    val scaleAnimatable = remember(task.publishedFileId) {
+        Animatable(resolveTransferChartMaxRate(trace.samples))
+    }
+    LaunchedEffect(task.publishedFileId, trace.revision) {
+        val targetHi = resolveTransferChartMaxRate(trace.samples)
+        if (trace.revision <= 0) {
+            animatedRevision = 0
+            sampleAdvance.snapTo(1f)
+            scaleAnimatable.snapTo(targetHi)
+        } else if (trace.revision != animatedRevision) {
             sampleAdvance.snapTo(0f)
-            sampleAdvance.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
+            if (scaleAnimatable.value <= 1f && targetHi > 1f) {
+                scaleAnimatable.snapTo(targetHi)
+            }
+            animatedRevision = trace.revision
+            coroutineScope {
+                launch {
+                    sampleAdvance.animateTo(1f, tween(260, easing = FastOutSlowInEasing))
+                }
+                if (scaleAnimatable.value != targetHi) {
+                    launch {
+                        scaleAnimatable.animateTo(targetHi, tween(260, easing = FastOutSlowInEasing))
+                    }
+                }
+            }
         }
     }
     val latest = if (paused) TransferRates(0L, 0L) else trace.samples.lastOrNull()
@@ -179,18 +211,47 @@ private fun TransferReadout(
                 .clipToBounds()
                 .graphicsLayer { alpha = 0.35f + 0.65f * graphEnergy },
         ) {
-            val hi = (trace.samples.maxOfOrNull { maxOf(it.network ?: 0, it.disk ?: 0) } ?: 0L).coerceAtLeast(1)
-            val step = size.width / 36
-            val advance = sampleAdvance.value
-            val slideShift = (1f - advance) * step
-            fun y(value: Long, heightScale: Float = 1f) =
-                size.height * (1f - .92f * graphEnergy * heightScale * value.toFloat() / hi)
+            val hi = scaleAnimatable.value.coerceAtLeast(1f)
+            val step = size.width / TRANSFER_CHART_SAMPLE_LIMIT.toFloat()
+            // Hold advance at 0 on the first frame after revision increments so bars never
+            // jump 1 slot left and then snap back right when LaunchedEffect resets sampleAdvance.
+            val advance = resolveTransferChartAdvance(
+                traceRevision = trace.revision,
+                animatedRevision = animatedRevision,
+                animatableAdvance = sampleAdvance.value,
+            )
+            fun y(value: Long, heightScale: Float = 1f) = transferChartSampleY(
+                value = value,
+                maxRate = hi,
+                canvasHeight = size.height,
+                graphEnergy = graphEnergy,
+                heightScale = heightScale,
+            )
             drawLine(scheme.outlineVariant, Offset(0f, size.height), Offset(size.width, size.height))
             var previous: Offset? = null
+            var previousIsExiting = false
+            val exitingSample = trace.exitingSample
+            if (exitingSample != null && advance < 1f) {
+                val exitingX = transferChartExitingCenterX(step, advance)
+                exitingSample.network?.let { speed ->
+                    val top = y(speed)
+                    val barHeight = (size.height - top).coerceAtLeast(0f)
+                    if (barHeight > 0.5f) {
+                        drawRoundRect(
+                            color = netColor.copy(alpha = .68f),
+                            topLeft = Offset(exitingX - step * .32f, top),
+                            size = Size(step * .64f, barHeight),
+                            cornerRadius = CornerRadius(step * .22f, step * .22f),
+                        )
+                    }
+                }
+                previous = exitingSample.disk?.let { Offset(exitingX, y(it)) }
+                previousIsExiting = previous != null
+            }
             val lastIdx = trace.samples.lastIndex
             trace.samples.forEachIndexed { i, sample ->
                 val isNewest = i == lastIdx && trace.revision > 0
-                val x = (36 - trace.samples.size + i + .5f) * step + slideShift
+                val x = transferChartSampleCenterX(trace.samples.size, i, step, advance)
                 val barScale = if (isNewest) advance else 1f
                 sample.network?.let { speed ->
                     val top = y(speed, barScale)
@@ -204,9 +265,36 @@ private fun TransferReadout(
                         )
                     }
                 }
-                val point = sample.disk?.let { Offset(x, y(it, barScale)) }
-                if (point != null) previous?.let { drawLine(diskColor, it, point, 1.6.dp.toPx()) }
+                val point = sample.disk?.let { Offset(x, y(it)) }
+                if (point != null) {
+                    previous?.let { prev ->
+                        when {
+                            previousIsExiting -> {
+                                val exitingAlpha = (1f - advance).coerceIn(0f, 1f)
+                                if (exitingAlpha > 0.01f) {
+                                    drawLine(
+                                        diskColor.copy(alpha = diskColor.alpha * exitingAlpha),
+                                        prev,
+                                        point,
+                                        1.6.dp.toPx(),
+                                    )
+                                }
+                            }
+                            isNewest -> {
+                                if (advance > 0.01f) {
+                                    val end = Offset(
+                                        x = prev.x + (point.x - prev.x) * advance,
+                                        y = prev.y + (point.y - prev.y) * advance,
+                                    )
+                                    drawLine(diskColor, prev, end, 1.6.dp.toPx())
+                                }
+                            }
+                            else -> drawLine(diskColor, prev, point, 1.6.dp.toPx())
+                        }
+                    }
+                }
                 previous = point
+                previousIsExiting = false
             }
         }
         val total = task.totalBytes?.takeIf { it > 0 }
@@ -277,23 +365,38 @@ private fun TransferReadout(
                         disabledContentColor = actionContentColor,
                     ),
                 ) {
+                    val actionIcon = when {
+                        transitioning -> TransferActionIcon.Transitioning
+                        paused -> TransferActionIcon.Play
+                        else -> TransferActionIcon.Pause
+                    }
                     AnimatedContent(
-                        targetState = Triple(paused, transitioning, task.status),
+                        targetState = actionIcon,
                         transitionSpec = { WorkshopDownloadMotion.iconSwapTransition() },
                         label = "workshopTransferActionIcon",
-                    ) { (isPaused, isTransitioning, _) ->
-                        if (isTransitioning) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = actionContentColor,
-                            )
-                        } else {
-                            Icon(
-                                painter = painterResource(if (isPaused) R.drawable.ic_play_arrow else R.drawable.ic_pause),
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
+                    ) { icon ->
+                        when (icon) {
+                            TransferActionIcon.Transitioning -> {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = actionContentColor,
+                                )
+                            }
+                            TransferActionIcon.Play -> {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_play_arrow),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            TransferActionIcon.Pause -> {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_pause),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.width(5.dp))

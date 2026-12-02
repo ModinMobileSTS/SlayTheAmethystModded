@@ -24,12 +24,58 @@ internal fun downloadSections(tasks: List<WorkshopDownloadTaskUi>): DownloadSect
     return DownloadSections(transfers.sortedWith(compareBy({ it.status == Status.Paused }, { it.publishedFileId })), queue.sortedBy { it.updatedAtMillis }, attention, history)
 }
 
+internal const val TRANSFER_CHART_SAMPLE_LIMIT = 36
+
+internal fun resolveTransferChartAdvance(
+    traceRevision: Int,
+    animatedRevision: Int,
+    animatableAdvance: Float,
+): Float = if (traceRevision > 0 && animatedRevision != traceRevision) {
+    0f
+} else {
+    animatableAdvance.coerceIn(0f, 1f)
+}
+
+internal fun resolveTransferChartMaxRate(samples: List<TransferRates>): Float {
+    val maxRate = samples.maxOfOrNull { maxOf(it.network ?: 0L, it.disk ?: 0L) } ?: 0L
+    return maxRate.coerceAtLeast(1L).toFloat()
+}
+
+internal fun transferChartExitingCenterX(step: Float, advance: Float): Float {
+    val slideShift = (1f - advance) * step
+    return -0.5f * step + slideShift
+}
+
+internal fun transferChartSampleCenterX(
+    sampleCount: Int,
+    index: Int,
+    step: Float,
+    advance: Float,
+    slots: Int = TRANSFER_CHART_SAMPLE_LIMIT,
+): Float {
+    val slideShift = (1f - advance) * step
+    return (slots - sampleCount + index + 0.5f) * step + slideShift
+}
+
+internal fun transferChartSampleY(
+    value: Long,
+    maxRate: Float,
+    canvasHeight: Float,
+    graphEnergy: Float,
+    heightScale: Float = 1f,
+): Float {
+    val safeMax = maxRate.coerceAtLeast(1f)
+    val normalized = (heightScale * value.toFloat() / safeMax).coerceIn(0f, 1f)
+    return canvasHeight * (1f - 0.92f * graphEnergy * normalized)
+}
+
 internal data class TransferRates(val network: Long?, val disk: Long?)
 internal data class TransferTrace(
     val samples: List<TransferRates> = emptyList(),
     val peak: Long? = null,
     val progressBytesPerSecond: Long? = null,
     val revision: Int = 0,
+    val exitingSample: TransferRates? = null,
 )
 
 /** Page-scoped so scrolling a card offscreen doesn't erase its peak or its graph. */
@@ -59,11 +105,18 @@ internal class TransferSampler {
                 return ((current - previous).toDouble() * 1000 / elapsed).toLong()
             }
             val rates = TransferRates(rate(rx, prev.rx), rate(disk, prev.disk))
+            val previousSamples = prev.trace.samples
+            val exitingSample = if (previousSamples.size >= TRANSFER_CHART_SAMPLE_LIMIT) {
+                previousSamples[previousSamples.size - TRANSFER_CHART_SAMPLE_LIMIT]
+            } else {
+                null
+            }
             val trace = TransferTrace(
-                (prev.trace.samples.takeLast(35) + rates),
-                rates.network?.let { maxOf(it, prev.trace.peak ?: 0L) } ?: prev.trace.peak,
-                rate(task.downloadedBytes, prev.done),
+                samples = previousSamples.takeLast(TRANSFER_CHART_SAMPLE_LIMIT - 1) + rates,
+                peak = rates.network?.let { maxOf(it, prev.trace.peak ?: 0L) } ?: prev.trace.peak,
+                progressBytesPerSecond = rate(task.downloadedBytes, prev.done),
                 revision = prev.trace.revision + 1,
+                exitingSample = exitingSample,
             )
             baselines[id] = Baseline(now, rx, disk, task.downloadedBytes, trace)
         }
