@@ -198,4 +198,4 @@ perfBenchTimeoutSeconds > harnessTimeoutSeconds > 720
 | `harness-logcat-<timestamp>.txt` | 本轮 logcat 捕获。 |
 | `arthas-trace/` | 自动 tracer 输出；启动失败时 `result.json` 会记录 `tracerError`。 |
 
-关键指标语义和配对测试限制见 [`docs/gpu-performance-diagnostics.md`](../../../docs/gpu-performance-diagnostics.md)。
+关键指标语义和配对测试限制见 [`docs/performance-display/gpu-performance-diagnostics.md`](../../../docs/performance-display/gpu-performance-diagnostics.md)。

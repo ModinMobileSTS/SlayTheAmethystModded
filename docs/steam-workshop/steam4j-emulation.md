@@ -4,9 +4,9 @@
 
 ## 架构说明
 
-- **实现位置**：[patches/gdx-patch/src/main/java/com/codedisaster/steamworks/](../../../patches/gdx-patch/src/main/java/com/codedisaster/steamworks/) 共包含 23 个 Java 文件（覆写上游含 `native` 方法的 22 个类 + 新增核心运行时 `AmethystSteamRuntime`），其余 67 个纯 Java 包装类、枚举、句柄、DTO 与回调接口直接透传复用 `desktop-1.0.jar`。
-- **零 JNI 保证**：[SteamworksEmulationTest.java](../../../patches/gdx-patch/src/test/java/com/codedisaster/steamworks/SteamworksEmulationTest.java) 校验 `com.codedisaster.steamworks.*` 中不存在任何残留 `native` 方法，保证游戏本体及第三方模组调用 Steamworks4j API 时不会触发 `UnsatisfiedLinkError`。
-- **宿主协同**：游戏启动前由 [SteamEnvironmentSync.kt](../../../app/src/main/java/io/stamethyst/backend/launch/SteamEnvironmentSync.kt) 注入 `-Damethyst.steam.*` JVM 属性并同步 VDF/ACF 与目录清单；运行期通过文件 IPC 与启动器侧的 `SteamFriendsSyncService`、`SteamUserStatsSyncService`、`SteamAchievementSyncService`、`SteamGamePresenceService` 等模块联动。
+- **实现位置**：[patches/gdx-patch/src/main/java/com/codedisaster/steamworks/](../../patches/gdx-patch/src/main/java/com/codedisaster/steamworks/) 共包含 23 个 Java 文件（覆写上游含 `native` 方法的 22 个类 + 新增核心运行时 `AmethystSteamRuntime`），其余 67 个纯 Java 包装类、枚举、句柄、DTO 与回调接口直接透传复用 `desktop-1.0.jar`。
+- **零 JNI 保证**：[SteamworksEmulationTest.java](../../patches/gdx-patch/src/test/java/com/codedisaster/steamworks/SteamworksEmulationTest.java) 校验 `com.codedisaster.steamworks.*` 中不存在任何残留 `native` 方法，保证游戏本体及第三方模组调用 Steamworks4j API 时不会触发 `UnsatisfiedLinkError`。
+- **宿主协同**：游戏启动前由 [SteamEnvironmentSync.kt](../../app/src/main/java/io/stamethyst/backend/launch/SteamEnvironmentSync.kt) 注入 `-Damethyst.steam.*` JVM 属性并同步 VDF/ACF 与目录清单；运行期通过文件 IPC 与启动器侧的 `SteamFriendsSyncService`、`SteamUserStatsSyncService`、`SteamAchievementSyncService`、`SteamGamePresenceService` 等模块联动。
 
 ### “是否实现”口径说明
 

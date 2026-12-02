@@ -19,7 +19,7 @@
 
 ## 当前实现方式
 
-主要证据：`docs/ai-agent-patch-mod.md`、`AiModEditorScreen.kt`、`PolicyGatedAgentGateway.kt`、`AgentPatchModManager.kt`、`AgentPatchSourceCompiler.kt`。
+主要证据：`docs/ai-agent/ai-agent-patch-mod.md`、`AiModEditorScreen.kt`、`PolicyGatedAgentGateway.kt`、`AgentPatchModManager.kt`、`AgentPatchSourceCompiler.kt`。
 
 流程是：
 

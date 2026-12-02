@@ -23,7 +23,7 @@
 
 ## 对当前启动器的意义
 
-[启动参数](../app/src/main/java/io/stamethyst/backend/launch/StsLaunchSpec.kt)仅在 `MOBILE` 下暴露全局 `true`。默认 `HYBRID` 让普通模组代码读到 `false`，再通过[触屏白名单](../mods/amethyst-runtime-compat/src/main/java/io/stamethyst/compatmod/touch/NativeTouchscreenAllowlistPatches.java)恢复原版商店、选牌和战斗等操作。遗物/灾厄另有[房间、界面和候选对象检查](../mods/amethyst-runtime-compat/src/main/java/io/stamethyst/compatmod/core/CompatRuntimeState.java)；[营火确认](../mods/amethyst-runtime-compat/src/main/java/io/stamethyst/compatmod/touch/CampfireDesktopTouchConfirmPatches.java)在确认后重走桌面选项的 `update`，保留 BaseMod 的回调位置。
+[启动参数](../../app/src/main/java/io/stamethyst/backend/launch/StsLaunchSpec.kt)仅在 `MOBILE` 下暴露全局 `true`。默认 `HYBRID` 让普通模组代码读到 `false`，再通过[触屏白名单](../../mods/amethyst-runtime-compat/src/main/java/io/stamethyst/compatmod/touch/NativeTouchscreenAllowlistPatches.java)恢复原版商店、选牌和战斗等操作。遗物/灾厄另有[房间、界面和候选对象检查](../../mods/amethyst-runtime-compat/src/main/java/io/stamethyst/compatmod/core/CompatRuntimeState.java)；[营火确认](../../mods/amethyst-runtime-compat/src/main/java/io/stamethyst/compatmod/touch/CampfireDesktopTouchConfirmPatches.java)在确认后重走桌面选项的 `update`，保留 BaseMod 的回调位置。
 
 白名单按**方法**生效。模组代码即使读到 `false`，调用白名单里的原版方法仍会得到触屏行为。最值得补测的是第三方商店复用 `StoreRelic` / `StorePotion`、自定义奖励页复用 `CardRewardScreen`，以及 StSLib 的自定义目标牌。对同一模组、同一场景固定出牌优化和 HUD 设置，分桌面、混合、全局触屏三种输入模式比较。商店验证“取消不扣费、确认只成交一次”；奖励验证“取消不产出、确认回调一次”；营火验证“二级页面取消后仍能使用营火”。
 

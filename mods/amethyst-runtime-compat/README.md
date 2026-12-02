@@ -88,7 +88,7 @@ Keeps vanilla achievement persistence and reports confirmed newly unlocked IDs t
 Captures each achievement's persisted state before vanilla `UnlockTracker.unlockAchievement(String)` or `UnlockTracker.unlockLuckyDay()` runs and reports it to the launcher only when that call changes the state from locked to unlocked. This addresses the symptom where completing the condition for an already unlocked achievement after restarting the game generated another sync request and displayed the unlock notification again. The Lucky Day path uses vanilla's persisted `LUCKY_DAY` key while `AchievementBridge` continues to normalize it for Steam. Type: duplicate achievement completion and notification fix implemented by `AchievementPatches` with transition tracking in `AchievementUnlockState`.
 
 Startup cache and cache-hit-only performance strategies are summarized in
-`../../docs/mts-startup-cache-strategies.md`; the entries below still document the
+`../../docs/runtime-compat/mts-startup-cache-strategies.md`; the entries below still document the
 individual runtime patch classes for this mod.
 
 1. `FontScaleCompatPatches`

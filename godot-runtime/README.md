@@ -33,6 +33,6 @@ The matching Godot export templates must already be installed; they are not
 downloaded or committed by this module. Preserve the engine and third-party
 licenses when distributing it.
 
-See [the prototype guide](../docs/godot-minigame-prototypes.md) for the two fixed
+See [the prototype guide](../docs/minigame/godot-minigame-prototypes.md) for the two fixed
 URLs, payload checks, debug entry and required device acceptance. Compilation
 alone does not validate Android dynamic loading or the loading-overlay design.

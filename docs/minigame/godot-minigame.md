@@ -1,6 +1,6 @@
 # Godot 小游戏：正式下载与更新集成
 
-小游戏的生产入口已从 Web 切换为下载式 Godot，启动器本体不包含 Godot DEX、SO 或 PCK。旧 `docs/godot-minigame-prototypes.md` 中的 debug 开关、固定 PCK hash 和本地 HTTP 地址只描述历史原型，不是当前配置方式。
+小游戏的生产入口已从 Web 切换为下载式 Godot，启动器本体不包含 Godot DEX、SO 或 PCK。旧 `docs/minigame/godot-minigame-prototypes.md` 中的 debug 开关、固定 PCK hash 和本地 HTTP 地址只描述历史原型，不是当前配置方式。
 
 GeckoView 兼容引擎已废弃：不再注册 `org.mozilla.gecko` 服务或专用组件工厂，不再构建 `:web-runtime`，也不再提供 Gecko 下载、动态加载、回环 HTTP/JS 桥及 WebView/兼容模式选择。旧 `sling_break_engine_mode` 偏好不再读取；退出或故障不会回退到 Gecko/WebView。应用中的历史浏览器数据和旧引擎下载文件不因代码清理而自动删除，旧存档只读迁移继续保留，见 [`slingbreak-save-migration.md`](slingbreak-save-migration.md)。
 

@@ -16,7 +16,7 @@ Android 市场页已接入工坊搜索对话。模型、端点、推理强度、
 
 ## 离线交互原型
 
-[打开交互原型](prototypes/workshop-ai-search.html)（用浏览器打开即可）。在下载中心左侧点星光图标进入 [AI 对话](prototypes/workshop-ai-search.html#ai)，点放大镜回到普通搜索。页底可切换原市场对照与演示场景。演示使用两条真实工坊说明摘录和本地预设问法；不调用模型、实时搜索或下载服务。
+[打开交互原型](../prototypes/workshop-ai-search.html)（用浏览器打开即可）。在下载中心左侧点星光图标进入 [AI 对话](../prototypes/workshop-ai-search.html#ai)，点放大镜回到普通搜索。页底可切换原市场对照与演示场景。演示使用两条真实工坊说明摘录和本地预设问法；不调用模型、实时搜索或下载服务。
 
 ## 先试一个容易搜错的例子
 

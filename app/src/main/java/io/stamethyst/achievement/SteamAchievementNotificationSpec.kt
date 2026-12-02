@@ -3,7 +3,7 @@ package io.stamethyst.achievement
 import kotlin.math.ceil
 import kotlin.math.floor
 
-/** Desktop Steam defaults, not the Steam Deck / Big Picture toast. See docs/steam-achievement-notification.md. */
+/** Desktop Steam defaults, not the Steam Deck / Big Picture toast. See docs/steam-workshop/steam-achievement-notification.md. */
 internal object SteamAchievementNotificationSpec {
     const val WIDTH_DP = 283
     const val HEIGHT_DP = 70

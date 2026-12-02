@@ -38,7 +38,7 @@ The `Network` check probes the repositories a build pulls from (Maven Central, G
 
 Severity follows what the build actually needs: an endpoint is `[✗]` build-blocking only when the build cannot proceed without it. The dependency bundle is blocking while `build-deps/` is incomplete. Everything else is a `[!]` warning that builds may still survive. It honours `HTTPS_PROXY`/`HTTP_PROXY` and reads `buildDeps.bundleUrl` from `gradle.properties` when set; use `--no-network` to skip it.
 
-Builds no longer fetch or package the Sling Break web runtime. The `fetchSlingBreakSource` task and `slingBreak.*` source overrides have been removed, and doctor no longer checks that source or probes its archive. Existing generated web-source caches are not build inputs. Godot engine/PCK downloads happen at app runtime and are unchanged; see `docs/godot-minigame.md`.
+Builds no longer fetch or package the Sling Break web runtime. The `fetchSlingBreakSource` task and `slingBreak.*` source overrides have been removed, and doctor no longer checks that source or probes its archive. Existing generated web-source caches are not build inputs. Godot engine/PCK downloads happen at app runtime and are unchanged; see `docs/minigame/godot-minigame.md`.
 
 - `--source-dir` / `-SourceDir` and `--output-zip` / `-OutputZip`: available on `package-cloud-function`.
 
@@ -105,7 +105,7 @@ device is used. The production HTML/CSS/fonts/masks are served from bundled file
 with a controllable frame clock. Covers the original Steam 300/5000/300ms timeline,
 three-toast stacking, independent lifetimes, rare-only glow, original font loading,
 and Chinese line clamping. Screenshots stay under
-`agent-tmp/steam-achievement-reference/`. See `docs/steam-achievement-notification.md`.
+`agent-tmp/steam-achievement-reference/`. See `docs/steam-workshop/steam-achievement-notification.md`.
 
 ## JNI Host Regression Tests
 
@@ -172,7 +172,7 @@ explicit request and an exact device serial; missing/`auto` serials are refused.
 The Gradle connected/managed-device, AGP install/uninstall and macrobenchmark
 deployment tasks are blocked because they may automatically uninstall the main
 app. Prefer JVM/mock tests and Android test compilation; see `AGENTS.md` and
-[`docs/debug-automation/README.md`](../docs/debug-automation/README.md).
+[`docs/development/debug-automation.md`](../docs/development/debug-automation.md).
 
 `./scripts/perf-loop.sh [--skip-build] <deviceSerial>` uses the already installed app.
 In managed mode it obtains the connector's dynamic port through the harness; omit

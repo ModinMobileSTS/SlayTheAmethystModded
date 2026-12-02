@@ -1,6 +1,6 @@
 /* Desktop Steam reference: SteamDatabase/SteamTracking modules 84572, 75883, 48248, 33175.
  * Keep these measured CSS values independent of Android MaterialTheme and font scaling.
- * Provenance, version and platform limitations: docs/steam-achievement-notification.md. */
+ * Provenance, version and platform limitations: docs/steam-workshop/steam-achievement-notification.md. */
 @font-face {
     font-family: "Motiva Sans";
     font-style: normal;

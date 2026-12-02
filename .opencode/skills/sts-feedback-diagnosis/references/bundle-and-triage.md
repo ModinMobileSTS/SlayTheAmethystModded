@@ -27,7 +27,7 @@
   - A separate, narrower "export JVM logs" feature that still writes `sts/jvm_logs/*`. Do not confuse it with the share/crash bundles.
 - `../../docs/architecture/diagnostics-log-consolidation.md`
   - Device-path to archive-path mapping and the layout rationale.
-- `../../docs/backend-startup-chain.md`
+- `../../docs/architecture/backend-startup-chain.md`
   - Startup/runtime ownership and process boundaries.
 
 ## Bundle Kinds

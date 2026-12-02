@@ -136,7 +136,7 @@
 
 - `scripts/tools/lib/sts_harness.py`、`scripts/tools/harness/_device.py`、`_status.py`：`latest.log`、`boot_bridge_events.log`、`.harness_exit_request` 因留根而零改动；`steam-cloud/*` 轮询路径改为 `sts/steam/cloud/*`。
 - `.opencode/skills/sts-feedback-diagnosis/`：`SKILL.md`、`references/bundle-and-triage.md`、`scripts/inspect_feedback_report.py` 的路径表全面更新（其当前引用的 `sts/jvm_logs/latest_log_summary.txt` 等早已过期）。
-- 文档：`docs/architecture-overview.md`、`docs/backend-startup-chain.md`、`docs/debug-automation/README.md`、`docs/gpu-performance-diagnostics.md`、`docs/architecture/feedback-diagnostics-architecture.md`。
+- 文档：`docs/architecture/architecture-overview.md`、`docs/architecture/backend-startup-chain.md`、`docs/development/debug-automation.md`、`docs/performance-display/gpu-performance-diagnostics.md`、`docs/architecture/feedback-diagnostics-architecture.md`。
 - 测试同步：`RuntimePaths*FilesTest`（4 个）、`DiagnosticsArchiveBuilderAutoImportPatchLogsTest`、`PerformanceDiagnosticsArchiveTest`、`test_sts_harness.py` 等。
 
 ## 5. 兼容契约（明确不动）
