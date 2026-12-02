@@ -1988,9 +1988,10 @@ class MainScreenViewModel : ViewModel() {
             return LaunchRequestAction.REQUIRE_GAME_JAR
         }
         if (steamCloudCheckInFlight || steamCloudSyncInFlight) {
-            pendingSteamCloudAutoLaunchAfterSync =
-                LauncherPreferences.isSteamCloudAutoLaunchAfterSyncEnabled(host)
-            pendingSteamCloudManualBackgroundLaunch = false
+            if (!pendingSteamCloudManualBackgroundLaunch) {
+                pendingSteamCloudAutoLaunchAfterSync =
+                    LauncherPreferences.isSteamCloudAutoLaunchAfterSyncEnabled(host)
+            }
             return LaunchRequestAction.OPEN_STEAM_CLOUD_SHEET
         }
         if (LauncherPreferences.isSteamCloudSyncDisabled(host)) {
@@ -2055,22 +2056,43 @@ class MainScreenViewModel : ViewModel() {
         onBackgroundSteamCloudSyncAndLaunch(host)
     }
 
-    /** Launch now only when a conflict-free pure upload from a frozen snapshot is already underway. */
+    /**
+     * Launch immediately when a conflict-free pure upload from a frozen snapshot is already
+     * underway; otherwise start/keep syncing and launch automatically once check or download
+     * completes (or transitions into a confirmed pure upload).
+     */
     fun onBackgroundSteamCloudSyncAndLaunch(host: Activity): Boolean {
         val indicator = uiState.steamCloudIndicator
         if (uiState.initializing || uiState.busy || launchInFlight || steamCloudSyncCancelRequested) return false
+        steamCloudHostActivityReference = WeakReference(host)
         val action = steamCloudBackgroundLaunchAction(indicator)
-        if (action == SteamCloudBackgroundLaunchAction.REJECT) return false
-        // Register the launch intent before starting/reusing the worker. Any cloud changes that
-        // require replacing live files must defer instead of holding up the game or overwriting it.
-        pendingSteamCloudAutoLaunchAfterSync = false
-        pendingSteamCloudManualBackgroundLaunch = false
-        return prepareSteamCloudBackgroundLaunch(host) {
-            if (action == SteamCloudBackgroundLaunchAction.START_SYNC) syncSteamCloudIndicatorIfNeeded(host, force = true)
-            dismissCrashRecovery()
-            beginLaunchFlow(host = host, launchMode = StsLaunchSpec.LAUNCH_MODE_MTS,
-                forceJvmCrash = false, skipEnabledModSizeWarning = true)
-        }
+        return performSteamCloudBackgroundLaunch(
+            action = action,
+            startSync = { syncSteamCloudIndicatorIfNeeded(host, force = true) },
+            queueLaunch = {
+                pendingSteamCloudAutoLaunchAfterSync = true
+                pendingSteamCloudManualBackgroundLaunch = true
+                _effects.tryEmit(
+                    Effect.ShowSnackbar(
+                        message = UiText.StringResource(R.string.cloud_card_background_launch_queued),
+                        duration = LauncherTransientNoticeDuration.SHORT,
+                    )
+                )
+            },
+            launchNow = {
+                pendingSteamCloudAutoLaunchAfterSync = false
+                pendingSteamCloudManualBackgroundLaunch = false
+                prepareSteamCloudBackgroundLaunch(host) {
+                    dismissCrashRecovery()
+                    beginLaunchFlow(
+                        host = host,
+                        launchMode = StsLaunchSpec.LAUNCH_MODE_MTS,
+                        forceJvmCrash = false,
+                        skipEnabledModSizeWarning = true,
+                    )
+                }
+            },
+        )
     }
 
     private fun launchWithSteamCloudUpload(host: Activity): Boolean {

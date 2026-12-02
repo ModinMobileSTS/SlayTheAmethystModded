@@ -19,9 +19,10 @@ class SteamCloudCardPolicyTest {
     private val pureUploadReady = State(state = Status.SYNCING, syncDirection = SteamCloudSyncDirection.PUSH_LOCAL_TO_CLOUD,
         backgroundUploadReady = true, plan = pureUploadPlan)
 
-    @Test fun backgroundButtonIsHiddenForUnverifiedNonUploadStatesAndShownOnlyForPureUpload() {
+    @Test fun webDesignBackgroundButtonVisibilityCoversEveryState() {
+        val visible = setOf(Status.HIDDEN, Status.CHECKING, Status.SYNCING, Status.CANCELLING, Status.CANCELLED)
         Status.entries.forEach { status ->
-            assertFalse(status.name, shouldShowSteamCloudBackgroundSyncAction(State(state = status)))
+            assertEquals(status.name, status in visible, shouldShowSteamCloudBackgroundSyncAction(State(state = status)))
         }
         assertTrue(shouldShowSteamCloudBackgroundSyncAction(pureUploadReady))
     }
@@ -49,23 +50,27 @@ class SteamCloudCardPolicyTest {
         }
     }
 
-    @Test fun backgroundLaunchIsBlockedDuringDownloadOrCheckToAvoidStaleSaveConflicts() {
+    @Test fun backgroundButtonQueuesLaunchDuringDownloadOrCheckWithoutLaunchingStaleSaves() {
         val downloading = State(state = Status.SYNCING, syncDirection = SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL,
             phase = SteamCloudSyncPhase.DOWNLOADING)
-        assertFalse(shouldShowSteamCloudBackgroundSyncAction(downloading))
+        assertTrue(shouldShowSteamCloudBackgroundSyncAction(downloading))
         assertFalse(shouldShowSteamCloudBackgroundUploadAction(downloading))
         assertFalse(shouldAutoLaunchAfterSteamCloudUpdate(downloading))
-        assertEquals(SteamCloudBackgroundLaunchAction.REJECT, steamCloudBackgroundLaunchAction(downloading))
-        assertEquals(SteamCloudBackgroundLaunchAction.REJECT, steamCloudBackgroundLaunchAction(State(state = Status.CHECKING)))
-        assertEquals(SteamCloudBackgroundLaunchAction.REJECT, steamCloudBackgroundLaunchAction(State(state = Status.HIDDEN)))
+        assertEquals(SteamCloudBackgroundLaunchAction.QUEUE_LAUNCH, steamCloudBackgroundLaunchAction(downloading))
+        assertEquals(SteamCloudBackgroundLaunchAction.QUEUE_LAUNCH, steamCloudBackgroundLaunchAction(State(state = Status.CHECKING)))
+        assertEquals(SteamCloudBackgroundLaunchAction.START_SYNC_AND_QUEUE_LAUNCH, steamCloudBackgroundLaunchAction(State(state = Status.HIDDEN)))
     }
 
-    @Test fun backgroundLaunchRoutesOnlyConflictFreePureUploads() {
+    @Test fun backgroundLaunchRoutesEveryStateSafely() {
         Status.entries.forEach { status ->
-            assertEquals(status.name, SteamCloudBackgroundLaunchAction.REJECT,
-                steamCloudBackgroundLaunchAction(State(state = status)))
+            val expected = when (status) {
+                Status.HIDDEN, Status.CANCELLED -> SteamCloudBackgroundLaunchAction.START_SYNC_AND_QUEUE_LAUNCH
+                Status.CHECKING, Status.SYNCING -> SteamCloudBackgroundLaunchAction.QUEUE_LAUNCH
+                else -> SteamCloudBackgroundLaunchAction.REJECT
+            }
+            assertEquals(status.name, expected, steamCloudBackgroundLaunchAction(State(state = status)))
         }
-        assertEquals(SteamCloudBackgroundLaunchAction.LAUNCH, steamCloudBackgroundLaunchAction(pureUploadReady))
+        assertEquals(SteamCloudBackgroundLaunchAction.LAUNCH_NOW, steamCloudBackgroundLaunchAction(pureUploadReady))
     }
 
     @Test fun explicitBackgroundLaunchOverridesPreferenceButNeverRevivesCancelledIntent() {
@@ -77,45 +82,58 @@ class SteamCloudCardPolicyTest {
         assertFalse(shouldHonorSteamCloudLaunchRequest(false, false, true))
     }
 
-    @Test fun backgroundLaunchRequiresInspectedConflictFreePureUploadPlan() {
-        assertEquals(SteamCloudBackgroundLaunchAction.LAUNCH, steamCloudBackgroundLaunchAction(pureUploadReady))
-        assertEquals(SteamCloudBackgroundLaunchAction.REJECT, steamCloudBackgroundLaunchAction(pureUploadReady.copy(plan = null)))
+    @Test fun immediateLaunchNowRequiresInspectedConflictFreePureUploadPlan() {
+        assertEquals(SteamCloudBackgroundLaunchAction.LAUNCH_NOW, steamCloudBackgroundLaunchAction(pureUploadReady))
+        assertEquals(SteamCloudBackgroundLaunchAction.QUEUE_LAUNCH, steamCloudBackgroundLaunchAction(pureUploadReady.copy(plan = null)))
         assertFalse(shouldAutoLaunchAfterSteamCloudUpdate(pureUploadReady.copy(plan = null)))
         val remoteDeletion = SteamCloudRemoteOnlyChange("saves/IRONCLAD.autosave", SteamCloudRootKind.SAVES,
             SteamCloudRemoteOnlyChangeKind.REMOTE_FILE_DELETED, null, null)
         val mixed = pureUploadReady.copy(plan = pureUploadPlan.copy(remoteOnlyChanges = listOf(remoteDeletion)))
-        assertEquals(SteamCloudBackgroundLaunchAction.REJECT, steamCloudBackgroundLaunchAction(mixed))
+        assertEquals(SteamCloudBackgroundLaunchAction.QUEUE_LAUNCH, steamCloudBackgroundLaunchAction(mixed))
         assertFalse(shouldAutoLaunchAfterSteamCloudUpdate(mixed))
         val conflict = SteamCloudConflict("saves/IRONCLAD.autosave", SteamCloudRootKind.SAVES,
             SteamCloudConflictKind.BOTH_CHANGED, null, null, null, null)
-        assertEquals(SteamCloudBackgroundLaunchAction.REJECT,
+        assertEquals(SteamCloudBackgroundLaunchAction.QUEUE_LAUNCH,
             steamCloudBackgroundLaunchAction(pureUploadReady.copy(plan = pureUploadPlan.copy(conflicts = listOf(conflict)))))
         assertFalse(shouldAutoLaunchAfterSteamCloudUpdate(pureUploadReady.copy(plan = pureUploadPlan.copy(conflicts = listOf(conflict)))))
-        assertEquals(SteamCloudBackgroundLaunchAction.REJECT,
+        assertEquals(SteamCloudBackgroundLaunchAction.QUEUE_LAUNCH,
             steamCloudBackgroundLaunchAction(pureUploadReady.copy(syncDirection = SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL)))
         assertFalse(shouldAutoLaunchAfterSteamCloudUpdate(pureUploadReady.copy(syncDirection = SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL)))
     }
 
-    @Test fun immediateLaunchRunsWithoutReceivingAnyCloudCompletionEvent() {
+    @Test fun performBackgroundLaunchDistinguishesStartQueueAndImmediateUploadLaunch() {
         val events = mutableListOf<String>()
-        assertTrue(performSteamCloudBackgroundLaunch(SteamCloudBackgroundLaunchAction.START_SYNC,
-            startSync = { events += "worker-enqueued" }, launch = { events += "launch"; true }))
-        assertEquals(listOf("worker-enqueued", "launch"), events)
-        events.clear()
-        assertTrue(performSteamCloudBackgroundLaunch(SteamCloudBackgroundLaunchAction.LAUNCH,
-            startSync = { fail("Must reuse checking/downloading/uploading worker") }, launch = { events += "launch"; true }))
-        assertEquals(listOf("launch"), events)
-        assertFalse(performSteamCloudBackgroundLaunch(SteamCloudBackgroundLaunchAction.REJECT,
-            startSync = { fail() }, launch = { fail(); true }))
-    }
+        assertTrue(performSteamCloudBackgroundLaunch(SteamCloudBackgroundLaunchAction.START_SYNC_AND_QUEUE_LAUNCH,
+            startSync = { events += "worker-started"; true },
+            queueLaunch = { events += "queued" },
+            launchNow = { fail("must wait for check/download"); true }))
+        assertEquals(listOf("worker-started", "queued"), events)
 
-    @Test fun backgroundWorkerStartRejectionDoesNotCancelImmediateLaunch() {
-        var started = false
-        var launched = false
-        assertTrue(performSteamCloudBackgroundLaunch(SteamCloudBackgroundLaunchAction.START_SYNC,
-            startSync = { started = false }, launch = { launched = true; true }))
-        assertFalse(started)
-        assertTrue(launched)
+        events.clear()
+        assertFalse(performSteamCloudBackgroundLaunch(SteamCloudBackgroundLaunchAction.START_SYNC_AND_QUEUE_LAUNCH,
+            startSync = { events += "start-rejected"; false },
+            queueLaunch = { fail("must not queue launch when sync did not start") },
+            launchNow = { fail(); true }))
+        assertEquals(listOf("start-rejected"), events)
+
+        events.clear()
+        assertTrue(performSteamCloudBackgroundLaunch(SteamCloudBackgroundLaunchAction.QUEUE_LAUNCH,
+            startSync = { fail("must reuse running worker"); true },
+            queueLaunch = { events += "queued" },
+            launchNow = { fail("must not launch on stale saves"); true }))
+        assertEquals(listOf("queued"), events)
+
+        events.clear()
+        assertTrue(performSteamCloudBackgroundLaunch(SteamCloudBackgroundLaunchAction.LAUNCH_NOW,
+            startSync = { fail("pure upload is already running"); true },
+            queueLaunch = { fail("pure upload launches immediately") },
+            launchNow = { events += "launched-now"; true }))
+        assertEquals(listOf("launched-now"), events)
+
+        assertFalse(performSteamCloudBackgroundLaunch(SteamCloudBackgroundLaunchAction.REJECT,
+            startSync = { fail(); true },
+            queueLaunch = { fail() },
+            launchNow = { fail(); true }))
     }
 
     @Test fun allRunningStatesBlockRefreshAndResolution() {

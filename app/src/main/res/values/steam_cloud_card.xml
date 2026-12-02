@@ -63,6 +63,7 @@
     <string name="cloud_card_check">Recheck and sync</string>
     <string name="cloud_card_check_now">Check now</string>
     <string name="cloud_card_background">Background sync</string>
+    <string name="cloud_card_background_launch_queued">Will launch automatically once cloud check or download finishes.</string>
     <string name="cloud_card_skip">Skip sync and launch</string>
     <string name="cloud_card_provider">Steam Cloud</string>
     <string name="cloud_card_steam">Steam</string>

@@ -453,10 +453,15 @@ private fun CloudSheetActions(state: CloudState, enabled: Boolean, onRefresh: ()
                     }))
             }
         }
-        if (!state.operationInFlight && state.state in setOf(Status.HIDDEN, Status.CONNECTION_FAILED, Status.CANCELLED, Status.CONFLICT, Status.RECOVERY_REQUIRED)) {
+        if (!state.operationInFlight && state.state in setOf(Status.CONNECTION_FAILED, Status.CANCELLED, Status.CONFLICT, Status.RECOVERY_REQUIRED)) {
             TextButton(onClick = onSkip, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("steam-cloud-skip")) {
                 CloudActionLabel(R.drawable.ic_play_arrow, stringResource(R.string.cloud_card_skip))
             }
+        }
+        if (!state.operationInFlight && shouldShowSteamCloudBackgroundSyncAction(state)) FilledTonalButton(onClick = onBackground,
+            enabled = enabled && state.state != Status.CANCELLING, shape = buttonShape, colors = tonalColors, contentPadding = buttonPadding,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("steam-cloud-background")) {
+            CloudActionLabel(R.drawable.ic_cloud_sync, stringResource(R.string.cloud_card_background))
         }
         if (canResolveSteamCloudCard(state)) Text(stringResource(R.string.cloud_card_overwrite_note),
             modifier = Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.labelSmall,

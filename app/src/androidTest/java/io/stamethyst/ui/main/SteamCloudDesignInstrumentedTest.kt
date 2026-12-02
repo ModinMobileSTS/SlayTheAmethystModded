@@ -24,9 +24,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import io.stamethyst.backend.steamcloud.SteamCloudSyncDirection
 import io.stamethyst.backend.steamcloud.SteamCloudSyncPhase
-import io.stamethyst.backend.steamcloud.SteamCloudUploadPlan
 import io.stamethyst.navigation.LocalNavigator
 import io.stamethyst.navigation.Route
 import io.stamethyst.navigation.rememberAppNavigator
@@ -43,11 +41,6 @@ import org.junit.runner.RunWith
 class SteamCloudDesignInstrumentedTest {
     @get:Rule val compose = createComposeRule()
 
-    private val pureUploadPlan = SteamCloudUploadPlan(1, baselineConfigured = true, uploadCandidates = emptyList(),
-        conflicts = emptyList(), remoteOnlyChanges = emptyList(), remoteDeleteCandidates = emptyList(), warnings = emptyList())
-    private val pureUploadState = State(state = Status.SYNCING, syncDirection = SteamCloudSyncDirection.PUSH_LOCAL_TO_CLOUD,
-        phase = SteamCloudSyncPhase.UPLOADING, backgroundUploadReady = true, plan = pureUploadPlan)
-
     @Test fun sheetBackgroundActionRequestsGameLaunchAndDismissesOnlyWhenAccepted() {
         var requests = 0
         var refreshes = 0
@@ -56,7 +49,7 @@ class SteamCloudDesignInstrumentedTest {
         var accept = false
         compose.setContent { MaterialTheme {
             CompositionLocalProvider(LocalNavigator provides rememberAppNavigator(Route.Main)) {
-                SteamCloudStatusSheet(pureUploadState, MainScreenActions(
+                SteamCloudStatusSheet(State(state = Status.HIDDEN), MainScreenActions(
                     isHostAvailable = true,
                     onBackgroundSteamCloudSyncAndLaunch = { requests++; accept },
                     onRefreshSteamCloudStatus = { refreshes++ },
@@ -124,7 +117,7 @@ class SteamCloudDesignInstrumentedTest {
         assertEquals(collapsed, compose.onNodeWithTag("steam-cloud-status-card").fetchSemanticsNode().boundsInRoot.height, 1f)
     }
 
-    @Test fun sheetBackgroundButtonOnlyAppearsForVerifiedPureUploads() {
+    @Test fun sheetBackgroundButtonMatchesWebRulesForAllStates() {
         val state = mutableStateOf(State())
         var background = 0
         var launch = 0
@@ -134,12 +127,13 @@ class SteamCloudDesignInstrumentedTest {
         Status.entries.forEach { status ->
             compose.runOnIdle { state.value = State(state = status) }
             compose.waitForIdle()
-            compose.onNodeWithTag("steam-cloud-background").assertDoesNotExist()
+            if (shouldShowSteamCloudBackgroundSyncAction(state.value)) {
+                compose.onNodeWithTag("steam-cloud-background").assertIsDisplayed()
+                if (status == Status.CANCELLING) compose.onNodeWithTag("steam-cloud-background").assertIsNotEnabled()
+                else compose.onNodeWithTag("steam-cloud-background").performClick()
+            } else compose.onNodeWithTag("steam-cloud-background").assertDoesNotExist()
         }
-        compose.runOnIdle { state.value = pureUploadState }
-        compose.waitForIdle()
-        compose.onNodeWithTag("steam-cloud-background").assertIsDisplayed().performClick()
-        assertEquals(1, background)
+        assertEquals(4, background)
         assertEquals(0, launch)
     }
 
@@ -161,7 +155,7 @@ class SteamCloudDesignInstrumentedTest {
     }
 
     @Test fun cancelAndBackgroundActionsShareAnEqualWidthRowAtLargeFontScale() {
-        val state = mutableStateOf(pureUploadState)
+        val state = mutableStateOf(State(state = Status.CHECKING))
         var cancelled = 0
         var background = 0
         compose.setContent {
@@ -174,21 +168,26 @@ class SteamCloudDesignInstrumentedTest {
                 }
             }
         }
-        val cancel = compose.onNodeWithTag("steam-cloud-cancel").assertIsDisplayed()
-        val sync = compose.onNodeWithTag("steam-cloud-background").assertIsDisplayed()
-        val cancelBounds = cancel.fetchSemanticsNode().boundsInRoot
-        val syncBounds = sync.fetchSemanticsNode().boundsInRoot
-        assertEquals(cancelBounds.top, syncBounds.top, 1f)
-        assertEquals(cancelBounds.width, syncBounds.width, 1f)
-        assertTrue(cancelBounds.right < syncBounds.left)
-        cancel.performClick()
-        sync.performClick()
-        compose.runOnIdle { state.value = State(state = Status.CANCELLING) }
-        compose.waitForIdle()
-        compose.onNodeWithTag("steam-cloud-cancel").assertIsDisplayed().assertIsNotEnabled()
-        compose.onNodeWithTag("steam-cloud-background").assertDoesNotExist()
-        assertEquals(1, cancelled)
-        assertEquals(1, background)
+        listOf(Status.CHECKING, Status.SYNCING, Status.CANCELLING).forEach { status ->
+            compose.runOnIdle { state.value = State(state = status) }
+            compose.waitForIdle()
+            val cancel = compose.onNodeWithTag("steam-cloud-cancel").assertIsDisplayed()
+            val sync = compose.onNodeWithTag("steam-cloud-background").assertIsDisplayed()
+            val cancelBounds = cancel.fetchSemanticsNode().boundsInRoot
+            val syncBounds = sync.fetchSemanticsNode().boundsInRoot
+            assertEquals(cancelBounds.top, syncBounds.top, 1f)
+            assertEquals(cancelBounds.width, syncBounds.width, 1f)
+            assertTrue(cancelBounds.right < syncBounds.left)
+            if (status == Status.CANCELLING) {
+                cancel.assertIsNotEnabled()
+                sync.assertIsNotEnabled()
+            } else {
+                cancel.performClick()
+                sync.performClick()
+            }
+        }
+        assertEquals(2, cancelled)
+        assertEquals(2, background)
     }
 
     @Test fun longDetailsScrollWithoutMovingTheBottomActionsAtLargeFontScale() {

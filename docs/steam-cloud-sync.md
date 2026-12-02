@@ -164,15 +164,19 @@ checked (lease/defer explanation in details), and uncertain writes present as
 Save conflict (recovery explanation in details). No fake file counts are shown.
 Local/cloud overwrite and skip-sync confirmations retain their scope warnings.
 
-The **Background sync** button requests **immediate game launch while a verified
-conflict-free pure upload continues from its frozen snapshot in the foreground
-service**. It is shown only after the worker has inspected a conflict-free
-upload-only plan (`remoteOnlyChanges.isEmpty()`), never during unchecked,
-checking, download, mixed, cancelling, cancelled, conflict, connection failure,
-recovery, or directly launchable states. Launching without waiting when cloud
-status is unchecked/cancelled/failed uses the explicit warning-gated skip-sync
-action instead. This explicit background-upload launch does not depend on the
-automatic-launch preference and never implies a forced local-wins resolution.
+The **Background sync** button is visible for not-checked, checking, transfer,
+cancelling, and cancelled states (disabled during cleanup), never for conflict,
+connection failure, recovery, or directly launchable states. When a verified
+conflict-free pure upload from a frozen snapshot is already underway
+(`remoteOnlyChanges.isEmpty()`), it **launches immediately** while the upload
+continues in the foreground service. Otherwise (not-checked, checking,
+downloading, or mixed sync), it starts/reuses synchronization and **queues
+automatic launch** once the check/download completes (or transitions into a
+confirmed pure upload), without launching on stale local saves that would cause
+`BOTH_CHANGED` conflicts on exit. This explicit launch request does not depend
+on the automatic-launch preference and never implies a forced local-wins
+resolution. Skipping synchronization altogether remains on the explicit
+warning-gated skip-sync action.
 
 The launch intent is recorded before starting the game. Merge operations that
 would change live saves (including cloud deletions) defer before downloads,

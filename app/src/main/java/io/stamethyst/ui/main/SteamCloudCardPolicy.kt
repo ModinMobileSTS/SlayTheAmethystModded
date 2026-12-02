@@ -44,25 +44,54 @@ internal fun canLaunchSteamCloudCard(state: SteamCloudIndicatorUi): Boolean = !s
         SteamCloudIndicatorState.INDEPENDENT, SteamCloudIndicatorState.SIGNED_OUT)
 
 /**
- * Background launch is safe only once the worker has inspected a conflict-free pure upload
- * from a frozen snapshot. Launching during check/download/mixed sync would run the game on
- * stale local saves and risk BOTH_CHANGED conflicts on return.
+ * Background sync stays available for unchecked, checking, transfer, cancelling, and cancelled
+ * states. Confirmed conflict-free pure uploads launch immediately while uploading in the
+ * foreground service; unchecked/checking/downloading/mixed states queue automatic launch once
+ * safe (up-to-date, downloaded, or confirmed pure upload) so the game never starts on stale
+ * local saves and causes BOTH_CHANGED conflicts.
  */
 internal fun shouldShowSteamCloudBackgroundSyncAction(state: SteamCloudIndicatorUi): Boolean =
-    shouldShowSteamCloudBackgroundUploadAction(state)
+    state.state in setOf(SteamCloudIndicatorState.HIDDEN, SteamCloudIndicatorState.CHECKING,
+        SteamCloudIndicatorState.SYNCING, SteamCloudIndicatorState.CANCELLING, SteamCloudIndicatorState.CANCELLED)
 
-internal enum class SteamCloudBackgroundLaunchAction { REJECT, START_SYNC, LAUNCH }
+internal enum class SteamCloudBackgroundLaunchAction {
+    REJECT,
+    START_SYNC_AND_QUEUE_LAUNCH,
+    QUEUE_LAUNCH,
+    LAUNCH_NOW,
+}
 
-internal fun steamCloudBackgroundLaunchAction(state: SteamCloudIndicatorUi): SteamCloudBackgroundLaunchAction =
-    if (shouldShowSteamCloudBackgroundSyncAction(state)) SteamCloudBackgroundLaunchAction.LAUNCH
-    else SteamCloudBackgroundLaunchAction.REJECT
+internal fun steamCloudBackgroundLaunchAction(state: SteamCloudIndicatorUi): SteamCloudBackgroundLaunchAction = when {
+    !shouldShowSteamCloudBackgroundSyncAction(state) || state.state == SteamCloudIndicatorState.CANCELLING ->
+        SteamCloudBackgroundLaunchAction.REJECT
+    shouldShowSteamCloudBackgroundUploadAction(state) ->
+        SteamCloudBackgroundLaunchAction.LAUNCH_NOW
+    state.operationInFlight ->
+        SteamCloudBackgroundLaunchAction.QUEUE_LAUNCH
+    else ->
+        SteamCloudBackgroundLaunchAction.START_SYNC_AND_QUEUE_LAUNCH
+}
 
-/** Starting/enqueuing the worker is not waiting for its completion; even rejection cannot gate launch. */
-internal fun performSteamCloudBackgroundLaunch(action: SteamCloudBackgroundLaunchAction,
-    startSync: () -> Unit, launch: () -> Boolean): Boolean {
-    if (action == SteamCloudBackgroundLaunchAction.REJECT) return false
-    if (action == SteamCloudBackgroundLaunchAction.START_SYNC) startSync()
-    return launch()
+internal fun performSteamCloudBackgroundLaunch(
+    action: SteamCloudBackgroundLaunchAction,
+    startSync: () -> Boolean,
+    queueLaunch: () -> Unit,
+    launchNow: () -> Boolean,
+): Boolean = when (action) {
+    SteamCloudBackgroundLaunchAction.REJECT -> false
+    SteamCloudBackgroundLaunchAction.LAUNCH_NOW -> launchNow()
+    SteamCloudBackgroundLaunchAction.QUEUE_LAUNCH -> {
+        queueLaunch()
+        true
+    }
+    SteamCloudBackgroundLaunchAction.START_SYNC_AND_QUEUE_LAUNCH -> {
+        if (startSync()) {
+            queueLaunch()
+            true
+        } else {
+            false
+        }
+    }
 }
 
 internal fun shouldHonorSteamCloudLaunchRequest(pending: Boolean, manual: Boolean, autoLaunchEnabled: Boolean): Boolean =

@@ -63,6 +63,7 @@
     <string name="cloud_card_check">重查并同步</string>
     <string name="cloud_card_check_now">立即检查</string>
     <string name="cloud_card_background">后台同步</string>
+    <string name="cloud_card_background_launch_queued">检查或下载完成后将自动启动游戏，纯上传会在后台继续。</string>
     <string name="cloud_card_skip">不同步，直接启动</string>
     <string name="cloud_card_provider">Steam Cloud</string>
     <string name="cloud_card_steam">Steam</string>
