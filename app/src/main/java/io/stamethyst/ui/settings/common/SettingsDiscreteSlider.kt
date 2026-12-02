@@ -1,7 +1,6 @@
 package io.stamethyst.ui.settings.common
 
 import android.view.HapticFeedbackConstants
-import androidx.compose.material3.Slider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -23,6 +22,7 @@ internal fun SettingsDiscreteSlider(
     enabled: Boolean,
     modifier: Modifier = Modifier,
     stateDescription: String? = null,
+    showTickMarks: Boolean = shouldShowSettingsSliderTicks(steps),
 ) {
     val view = LocalView.current
     var lastStep by remember(valueRange, steps) {
@@ -34,7 +34,7 @@ internal fun SettingsDiscreteSlider(
         modifier.semantics { this.stateDescription = stateDescription }
     }
 
-    Slider(
+    SettingsSlider(
         value = value,
         onValueChange = { changedValue ->
             val changedStep = sliderStepIndex(changedValue, valueRange, steps)
@@ -48,6 +48,7 @@ internal fun SettingsDiscreteSlider(
         valueRange = valueRange,
         steps = steps,
         enabled = enabled,
+        showTickMarks = showTickMarks,
         modifier = sliderModifier,
     )
 }

@@ -65,7 +65,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -84,6 +83,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.stamethyst.R
@@ -642,19 +642,33 @@ private fun FirstRunRenderStep(
             )
         )
 
-        Text(
-            text = stringResource(R.string.settings_gameplay_font_scale_title),
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Text(
-            text = stringResource(
-                R.string.settings_gameplay_font_scale_value,
-                GameplaySettingsService.formatFontScale(gameplayFontScaleSliderValue)
-            ),
-            style = MaterialTheme.typography.bodySmall,
-        )
+        val fontScaleEnabled = settingsControlEnabled(!uiState.busy)
+        val fontScaleAlpha = if (fontScaleEnabled) 1f else 0.38f
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.settings_gameplay_font_scale_title),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = fontScaleAlpha),
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = stringResource(
+                    R.string.settings_gameplay_font_scale_value,
+                    GameplaySettingsService.formatFontScale(gameplayFontScaleSliderValue)
+                ),
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = fontScaleAlpha),
+            )
+        }
         FirstRunSupportingText(stringResource(R.string.settings_first_run_render_font_scale_desc))
-        Slider(
+        SettingsSlider(
             value = gameplayFontScaleSliderValue,
             onValueChange = { value ->
                 val normalized = GameplaySettingsService.normalizeFontScale(value)
@@ -673,7 +687,7 @@ private fun FirstRunRenderStep(
                 (GameplaySettingsService.MAX_FONT_SCALE - GameplaySettingsService.MIN_FONT_SCALE) /
                     GameplaySettingsService.FONT_SCALE_STEP
                 ).roundToInt() - 1,
-            enabled = settingsControlEnabled(!uiState.busy),
+            enabled = fontScaleEnabled,
             modifier = Modifier.fillMaxWidth(),
         )
     }

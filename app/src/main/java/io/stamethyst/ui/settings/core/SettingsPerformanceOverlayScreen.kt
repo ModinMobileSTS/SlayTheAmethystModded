@@ -298,8 +298,8 @@ private fun OverlaySlider(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Row(
             Modifier.fillMaxWidth(),
@@ -320,7 +320,10 @@ private fun OverlaySlider(
             )
             Text(
                 "$value$valueSuffix",
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
                 color = MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha),
             )
         }

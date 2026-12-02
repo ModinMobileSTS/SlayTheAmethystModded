@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.padding
 import io.stamethyst.ui.LauncherAlertDialog as AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -147,7 +146,7 @@ fun LauncherMobileGluesSettingsScreen(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
-                    Slider(
+                    SettingsDiscreteSlider(
                         value = presetSliderValue,
                         onValueChange = { presetSliderValue = it },
                         onValueChangeFinished = {
@@ -157,7 +156,7 @@ fun LauncherMobileGluesSettingsScreen(
                         valueRange = 0f..MobileGluesPreset.entries.lastIndex.toFloat(),
                         steps = (MobileGluesPreset.entries.size - 2).coerceAtLeast(0),
                         enabled = settingsControlEnabled(!uiState.busy),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
                         text = stringResource(

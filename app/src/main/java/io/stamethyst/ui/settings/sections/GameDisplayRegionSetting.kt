@@ -27,7 +27,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -83,6 +82,7 @@ import io.stamethyst.backend.render.VirtualResolutionPolicy
 import io.stamethyst.ui.LauncherAlertDialog
 import io.stamethyst.ui.settings.common.SettingsActionListItem
 import io.stamethyst.ui.settings.common.SettingsLauncherIcons
+import io.stamethyst.ui.settings.common.SettingsSlider
 import io.stamethyst.ui.settings.common.settingsControlEnabled
 import io.stamethyst.ui.settings.core.SettingsScreenViewModel
 import kotlin.math.roundToInt
@@ -266,7 +266,7 @@ internal fun GameResolutionDialog(
                     }
                     Text(renderSize, modifier = Modifier.testTag("game_render_resolution_value"))
                 }
-                Slider(
+                SettingsSlider(
                     value = render.effectiveScale,
                     onValueChange = { scale = it; chosenPreset = null },
                     enabled = controlsEnabled && minimumScale < 1f,

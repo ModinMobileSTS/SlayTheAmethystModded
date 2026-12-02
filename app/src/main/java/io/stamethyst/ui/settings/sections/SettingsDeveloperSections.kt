@@ -27,7 +27,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,10 +38,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.stamethyst.R
@@ -1115,15 +1116,34 @@ internal fun SettingsAdvancedRenderSection(
     )
 
     if (settingTitleResId == null) {
+        val heapEnabled = settingsControlEnabled(!uiState.busy)
+        val heapAlpha = if (heapEnabled) 1f else 0.38f
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.settings_jvm_heap_title),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = heapAlpha),
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = stringResource(R.string.settings_jvm_heap_value_mb, heapSliderValue.roundToInt()),
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = heapAlpha),
+            )
+        }
         Text(
-            text = stringResource(R.string.settings_jvm_heap_title),
-            style = MaterialTheme.typography.bodyMedium
+            text = stringResource(R.string.settings_jvm_heap_desc),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = heapAlpha),
         )
-        Text(
-            text = stringResource(R.string.settings_jvm_heap_value_mb, heapSliderValue.roundToInt()),
-            style = MaterialTheme.typography.bodySmall
-        )
-        Slider(
+        SettingsSlider(
             value = heapSliderValue,
             onValueChange = { value ->
                 heapSliderValue = value
@@ -1141,12 +1161,8 @@ internal fun SettingsAdvancedRenderSection(
             valueRange = uiState.jvmHeapMinMb.toFloat()..uiState.jvmHeapMaxMb.toFloat(),
             steps = ((uiState.jvmHeapMaxMb - uiState.jvmHeapMinMb) / uiState.jvmHeapStepMb - 1)
                 .coerceAtLeast(0),
-            enabled = settingsControlEnabled(!uiState.busy),
-            modifier = Modifier.fillMaxWidth()
-        )
-        Text(
-            text = stringResource(R.string.settings_jvm_heap_desc),
-            style = MaterialTheme.typography.bodySmall
+            enabled = heapEnabled,
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 

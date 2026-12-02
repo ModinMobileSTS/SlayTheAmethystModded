@@ -15,7 +15,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -451,8 +450,8 @@ internal fun SettingsGroupedSliderRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -477,6 +476,7 @@ internal fun SettingsGroupedSliderRow(
                 text = valueText,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
                 ),
                 color = MaterialTheme.colorScheme.primary.copy(alpha = contentAlpha),
             )
@@ -494,7 +494,7 @@ internal fun SettingsGroupedSliderRow(
                 .fillMaxWidth()
                 .padding(start = if (leadingIcon != null) 34.dp else 0.dp),
         ) {
-            Slider(
+            SettingsSlider(
                 value = value,
                 onValueChange = onValueChange,
                 onValueChangeFinished = onValueChangeFinished,
