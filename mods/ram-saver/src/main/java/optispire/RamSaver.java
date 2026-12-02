@@ -80,6 +80,7 @@ import com.badlogic.gdx.utils.Pool;
 import com.evacipated.cardcrawl.modthespire.lib.SpirePatch;
 import com.evacipated.cardcrawl.modthespire.lib.SpirePostfixPatch;
 import com.megacrit.cardcrawl.core.CardCrawlGame;
+import optispire.framestudio.FrameStudioLazyRuntime;
 
 import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
@@ -203,6 +204,7 @@ public class RamSaver {
                     false
             );
         }
+        FrameStudioLazyRuntime.onRenderFrameEnd();
     }
 
     /** Legacy A/B path: reference/retired cleanup shares a count, aging deletion does not. */
