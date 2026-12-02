@@ -1287,6 +1287,18 @@ public class RamSaver {
         // The handle is already zero; use the same child/unlink/pool lifecycle as eviction.
         dispose(asset, true, "caller-dispose");
     }
+
+    /** Releases a real texture materialized solely for Texture.getSize() fallback probing. */
+    public static void disposeTemporarySizeFallback(String id, Texture texture) {
+        if (id == null || texture == null) {
+            return;
+        }
+        ManagedAsset asset = loadedAssets.get(id);
+        if (asset == null || asset.item() != texture) {
+            return;
+        }
+        dispose(asset, true, "size-fallback");
+    }
     private static void dispose(ManagedAsset asset, boolean removeKey, String reason) {
         if (asset.retired) return;
         long timing = ResourceLifecycleTimings.ENABLED ? ResourceLifecycleTimings.begin(

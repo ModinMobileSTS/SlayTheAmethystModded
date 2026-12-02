@@ -20,6 +20,7 @@ import java.util.function.Consumer;
 
 public class Texture extends GLTexture {
     private static final Set<String> lazyImageExtensions = new HashSet<>();
+    private static final Set<String> directHeaderSizeExtensions = new HashSet<>();
     static {
         lazyImageExtensions.add("jpg");
         lazyImageExtensions.add("jpeg");
@@ -31,6 +32,22 @@ public class Texture extends GLTexture {
         lazyImageExtensions.add("bmp"); //do these even work in libgdx
         lazyImageExtensions.add("gif");
         lazyImageExtensions.add("sff"); //wtf vupshion
+
+        directHeaderSizeExtensions.add("png");
+        directHeaderSizeExtensions.add("ktx");
+        directHeaderSizeExtensions.add("jpg");
+        directHeaderSizeExtensions.add("jpeg");
+    }
+
+    /**
+     * Lazy formats without a cheap unpatched file-header reader (notably VUPShionMod's XOR-obfuscated
+     * .sff streams and non-PNG/JPG/KTX lazy extensions) can seed page dimensions from TextureAtlas
+     * headers to avoid full-file stream decryption or fallback decoding on atlas load.
+     */
+    public static boolean isAtlasDeclaredSizeSeedable(FileHandle file) {
+        if (file == null) return false;
+        String extension = file.extension().toLowerCase(Locale.ROOT);
+        return lazyImageExtensions.contains(extension) && !directHeaderSizeExtensions.contains(extension);
     }
 
     TextureData data;
@@ -63,7 +80,7 @@ public class Texture extends GLTexture {
                     knowSize = true;
                 } else if (!headerSizeAttempted) {
                     headerSizeAttempted = true;
-                    Consumer<Texture> reader = sizeGetters.get(file.extension().toLowerCase());
+                    Consumer<Texture> reader = file == null ? null : sizeGetters.get(file.extension().toLowerCase(Locale.ROOT));
                     if (reader != null) {
                         try { reader.accept(this); }
                         catch (RuntimeException ignored) { knowSize = false; }
@@ -874,62 +891,133 @@ public class Texture extends GLTexture {
     };
     private static final Map<String, Consumer<Texture>> sizeGetters = new HashMap<>();
     static {
-        sizeGetters.put("png", (t)->{
-            byte[] data = filedata.get();
-            int read = t.file.readBytes(data, 0, data.length);
-            if (read < 33 || !matches(data, 0, PNG_HEADER) || readInt(data, 8, true) != 13
-                    || !matches(data, 12, IHDR)) return;
-            int depth = data[24] & 0xff;
-            int color = data[25] & 0xff;
-            boolean validDepth = color == 0 ? (depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16)
-                    : color == 3 ? (depth == 1 || depth == 2 || depth == 4 || depth == 8)
-                    : (color == 2 || color == 4 || color == 6) && (depth == 8 || depth == 16);
-            if (!validDepth || data[26] != 0 || data[27] != 0 || (data[28] != 0 && data[28] != 1)) return;
-            java.util.zip.CRC32 crc = new java.util.zip.CRC32();
-            crc.update(data, 12, 17);
-            if ((int) crc.getValue() != readInt(data, 29, true)) return;
-            acceptSize(t, readInt(data, 16, true), readInt(data, 20, true));
-        });
-        sizeGetters.put("ktx", (t)->{
-            byte[] data = filedata.get();
-            int read = t.file.readBytes(data, 0, data.length);
-            boolean bigEndian;
-            if (read == 64 && matches(data, 0, KTX_HEADER)) {
-                int endianness = readInt(data, 12, true);
-                if (endianness == 0x01020304) {
-                    bigEndian = false;
-                }
-                else if (endianness == 0x04030201) {
-                    bigEndian = true;
-                }
-                else {
-                    return;
-                }
-                int type = readInt(data, 16, bigEndian);
-                int typeSize = readInt(data, 20, bigEndian);
-                int format = readInt(data, 24, bigEndian);
-                int width = readInt(data, 36, bigEndian);
-                int height = readInt(data, 40, bigEndian);
-                int levels = readInt(data, 56, bigEndian);
-                int metadata = readInt(data, 60, bigEndian);
-                if ((type == 0) != (format == 0) || (type == 0 && typeSize != 1)
-                        || (typeSize != 1 && typeSize != 2 && typeSize != 4)
-                        || readInt(data, 28, bigEndian) == 0 || readInt(data, 32, bigEndian) == 0
-                        || readInt(data, 44, bigEndian) != 0 || readInt(data, 48, bigEndian) != 0
-                        || readInt(data, 52, bigEndian) != 1 || metadata < 0 || (metadata & 3) != 0
-                        || levels < 0 || levels > 32 - Integer.numberOfLeadingZeros(Math.max(width, height))) return;
-                acceptSize(t, width, height);
-            }
-        });
+        sizeGetters.put("png", Texture::readPngSize);
+        sizeGetters.put("ktx", Texture::readKtxSize);
         sizeGetters.put("jpg", Texture::readJpegSize);
         sizeGetters.put("jpeg", Texture::readJpegSize);
+        sizeGetters.put("sff", Texture::readHeaderByMagic);
+    }
+    private static void readPngSize(Texture t) {
+        byte[] data = filedata.get();
+        int read = t.file.readBytes(data, 0, data.length);
+        parsePngSize(t, data, read);
+    }
+    private static void parsePngSize(Texture t, byte[] data, int read) {
+        if (read < 33 || !matches(data, 0, PNG_HEADER) || readInt(data, 8, true) != 13
+                || !matches(data, 12, IHDR)) return;
+        int depth = data[24] & 0xff;
+        int color = data[25] & 0xff;
+        boolean validDepth = color == 0 ? (depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16)
+                : color == 3 ? (depth == 1 || depth == 2 || depth == 4 || depth == 8)
+                : (color == 2 || color == 4 || color == 6) && (depth == 8 || depth == 16);
+        if (!validDepth || data[26] != 0 || data[27] != 0 || (data[28] != 0 && data[28] != 1)) return;
+        java.util.zip.CRC32 crc = new java.util.zip.CRC32();
+        crc.update(data, 12, 17);
+        if ((int) crc.getValue() != readInt(data, 29, true)) return;
+        acceptSize(t, readInt(data, 16, true), readInt(data, 20, true));
+    }
+    private static void readKtxSize(Texture t) {
+        byte[] data = filedata.get();
+        int read = t.file.readBytes(data, 0, data.length);
+        parseKtxSize(t, data, read);
+    }
+    private static void parseKtxSize(Texture t, byte[] data, int read) {
+        boolean bigEndian;
+        if (read == 64 && matches(data, 0, KTX_HEADER)) {
+            int endianness = readInt(data, 12, true);
+            if (endianness == 0x01020304) {
+                bigEndian = false;
+            }
+            else if (endianness == 0x04030201) {
+                bigEndian = true;
+            }
+            else {
+                return;
+            }
+            int type = readInt(data, 16, bigEndian);
+            int typeSize = readInt(data, 20, bigEndian);
+            int format = readInt(data, 24, bigEndian);
+            int width = readInt(data, 36, bigEndian);
+            int height = readInt(data, 40, bigEndian);
+            int levels = readInt(data, 56, bigEndian);
+            int metadata = readInt(data, 60, bigEndian);
+            if ((type == 0) != (format == 0) || (type == 0 && typeSize != 1)
+                    || (typeSize != 1 && typeSize != 2 && typeSize != 4)
+                    || readInt(data, 28, bigEndian) == 0 || readInt(data, 32, bigEndian) == 0
+                    || readInt(data, 44, bigEndian) != 0 || readInt(data, 48, bigEndian) != 0
+                    || readInt(data, 52, bigEndian) != 1 || metadata < 0 || (metadata & 3) != 0
+                    || levels < 0 || levels > 32 - Integer.numberOfLeadingZeros(Math.max(width, height))) return;
+            acceptSize(t, width, height);
+        }
+    }
+    private static void readHeaderByMagic(Texture t) {
+        byte[] data = filedata.get();
+        int read = t.file.readBytes(data, 0, data.length);
+        if (read <= 0) return;
+        parsePngSize(t, data, read);
+        if (t.knowSize) return;
+        parseKtxSize(t, data, read);
+        if (t.knowSize) return;
+        if (read >= 2 && (data[0] & 0xff) == 0xFF && (data[1] & 0xff) == 0xD8) {
+            readJpegSize(t);
+        }
+    }
+    private static boolean probeFileTextureSize(Texture t) {
+        if (t == null || t.file == null) return false;
+        try {
+            if (t.file.name().endsWith(".etc1")) {
+                com.badlogic.gdx.graphics.glutils.ETC1.ETC1Data etc1 =
+                        new com.badlogic.gdx.graphics.glutils.ETC1.ETC1Data(t.file);
+                try {
+                    acceptSize(t, etc1.width, etc1.height);
+                } finally {
+                    etc1.dispose();
+                }
+                return t.knowSize;
+            }
+            TextureData probed = TextureData.Factory.loadFromFile(t.file, t.format, false);
+            if (probed == null) return false;
+            if (probed instanceof com.badlogic.gdx.graphics.glutils.KTXTextureData) {
+                com.badlogic.gdx.graphics.glutils.KTXTextureData ktx =
+                        (com.badlogic.gdx.graphics.glutils.KTXTextureData) probed;
+                try {
+                    if (!ktx.isPrepared()) ktx.prepare();
+                    acceptSize(t, ktx.getWidth(), ktx.getHeight());
+                } finally {
+                    ktx.disposePreparedData();
+                }
+                return t.knowSize;
+            }
+            if (probed.getType() == TextureData.TextureDataType.Pixmap) {
+                Pixmap pixmap = null;
+                try {
+                    if (!probed.isPrepared()) probed.prepare();
+                    int probedWidth = probed.getWidth();
+                    int probedHeight = probed.getHeight();
+                    pixmap = probed.consumePixmap();
+                    acceptSize(t, probedWidth, probedHeight);
+                } finally {
+                    if (pixmap != null && probed.disposePixmap()) {
+                        pixmap.dispose();
+                    }
+                }
+                return t.knowSize;
+            }
+            return false;
+        } catch (RuntimeException ignored) {
+            t.knowSize = false;
+            return false;
+        }
     }
     static int[] readHeaderSize(FileHandle file) {
         Texture probe = new Texture(GL20.GL_TEXTURE_2D, 0, placeholderData);
         probe.file = file;
         probe.cacheKey = RamSaver.textureKey(file, null, false, probe.minFilter, probe.magFilter, probe.uWrap, probe.vWrap);
-        Consumer<Texture> reader = sizeGetters.get(file.extension().toLowerCase());
-        if (reader != null) reader.accept(probe);
+        Consumer<Texture> reader = sizeGetters.get(file.extension().toLowerCase(Locale.ROOT));
+        if (reader != null) {
+            try { reader.accept(probe); }
+            catch (RuntimeException ignored) { probe.knowSize = false; }
+        }
         return probe.knowSize ? new int[] {probe.width, probe.height} : null;
     }
     private static void getSize(Texture t) {
@@ -946,7 +1034,7 @@ public class Texture extends GLTexture {
             return;
         }
 
-        if (t.file != null) {
+        if (t.cacheKey != null) {
             int[] cachedSize = RamSaver.getCachedTextureSize(t.cacheKey);
             if (cachedSize != null) {
                 t.width = cachedSize[0];
@@ -955,13 +1043,31 @@ public class Texture extends GLTexture {
                 if (RamSaverDiag.enabled()) {
                     RamSaverDiag.logRepeat(
                             "size_cache_hit",
-                            t.file.path(),
-                            "extension=" + RamSaverDiag.safe(t.file.extension()) + " size=" + t.width + "x" + t.height
+                            t.file == null ? t.cacheKey : t.file.path(),
+                            "extension=" + (t.file == null ? "" : RamSaverDiag.safe(t.file.extension())) + " size=" + t.width + "x" + t.height
                     );
                 }
                 return;
             }
-            Consumer<Texture> sizeGetter = sizeGetters.get(t.file.extension().toLowerCase());
+            Texture existing = RamSaver.getExistingTexture(t.cacheKey);
+            if (existing != null) {
+                t.width = existing.getWidth();
+                t.height = existing.getHeight();
+                t.knowSize = true;
+                RamSaver.cacheTextureSize(t.cacheKey, t.width, t.height);
+                if (RamSaverDiag.enabled()) {
+                    RamSaverDiag.logRepeat(
+                            "size_existing_texture",
+                            t.file == null ? t.cacheKey : t.file.path(),
+                            "size=" + t.width + "x" + t.height + " real=" + diagTexture(existing)
+                    );
+                }
+                return;
+            }
+        }
+
+        if (t.file != null) {
+            Consumer<Texture> sizeGetter = sizeGetters.get(t.file.extension().toLowerCase(Locale.ROOT));
             if (sizeGetter != null) {
                 boolean diag = RamSaverDiag.enabled();
                 long started = diag ? System.nanoTime() : 0L;
@@ -995,6 +1101,26 @@ public class Texture extends GLTexture {
                     );
                 }
             }
+
+            // Probe CPU-side dimensions for standard file suppliers without GL upload, caching, or hot-pinning.
+            RamSaver.FileTextureSupplier supplier = RamSaver.getTextureSupplier(t.cacheKey);
+            if (supplier == null || supplier.getClass() == RamSaver.FileTextureSupplier.class) {
+                boolean diag = RamSaverDiag.enabled();
+                long started = diag ? System.nanoTime() : 0L;
+                if (probeFileTextureSize(t)) {
+                    RamSaver.cacheTextureSize(t.cacheKey, t.width, t.height);
+                    if (diag) {
+                        RamSaverDiag.logDuration(
+                                "size_file_probe_fallback",
+                                t.file.path(),
+                                started,
+                                "size=" + t.width + "x" + t.height,
+                                true
+                        );
+                    }
+                    return;
+                }
+            }
         }
 
         boolean diag = RamSaverDiag.enabled();
@@ -1003,10 +1129,12 @@ public class Texture extends GLTexture {
         t.width = real.getWidth();
         t.height = real.getHeight();
         t.knowSize = true;
-        if (t.file != null) {
+        if (t.cacheKey != null) {
             RamSaver.cacheTextureSize(t.cacheKey, t.width, t.height);
+            // Existing resident textures returned early above, so any newly materialized real texture
+            // here was created solely for dimension probing and must be released and unpinned.
+            RamSaver.disposeTemporarySizeFallback(t.cacheKey, real);
         }
-        t.dispose();
         if (diag) {
             RamSaverDiag.logDuration(
                     "size_real_texture_fallback",
