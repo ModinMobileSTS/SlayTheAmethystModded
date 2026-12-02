@@ -579,6 +579,7 @@ internal fun DownloadQueueRow(
                 Text(task.title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
                 val caption = when {
                     failed -> task.errorMessage.ifBlank { task.message.ifBlank { task.status.defaultMessage() } }
+                    task.isPreparingDownload -> task.message.ifBlank { task.status.defaultMessage() }
                     task.status == Status.Completed -> (task.totalBytes ?: task.fileSizeBytes).takeIf { it > 0 }?.let { formatTransferBytes(it) }
                     task.status == Status.Queued && task.fileSizeBytes > 0 -> formatTransferBytes(task.fileSizeBytes)
                     else -> task.status.defaultMessage()

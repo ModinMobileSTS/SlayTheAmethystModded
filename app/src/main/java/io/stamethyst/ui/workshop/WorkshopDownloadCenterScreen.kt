@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -80,6 +81,13 @@ private enum class DownloadCenterTaskSection {
     Queue,
     Attention,
     History,
+}
+
+private enum class QueueTrailingMode {
+    Preparing,
+    NextInQueue,
+    Prioritize,
+    None,
 }
 
 private sealed interface DownloadCenterListEntry {
@@ -139,6 +147,10 @@ internal fun WorkshopDownloadCenterScreen(
         val newlyCompleted = mutableListOf<ULong>()
         val currentIds = HashSet<ULong>(taskSnapshot.size)
         for (task in taskSnapshot) {
+            if (task.isLocalPreparationTask) {
+                previousTaskStatuses.remove(task.publishedFileId)
+                continue
+            }
             currentIds.add(task.publishedFileId)
             val prev = previousTaskStatuses[task.publishedFileId]
             if (prev != null && prev.isActiveDownload() && task.status == WorkshopDownloadTaskStatus.Completed) {
@@ -172,13 +184,13 @@ internal fun WorkshopDownloadCenterScreen(
                 }
                 if (sections.queue.isNotEmpty()) {
                     add(DownloadCenterListEntry.Heading("queue", R.string.transfer_queue, sections.queue.size))
-                    val firstQueuedId = sections.queue.first().publishedFileId
+                    val firstReadyQueuedId = sections.queue.firstOrNull { !it.isLocalPreparationTask }?.publishedFileId
                     sections.queue.forEach { task ->
                         add(
                             DownloadCenterListEntry.Task(
                                 task = task,
                                 section = DownloadCenterTaskSection.Queue,
-                                isNextInQueue = task.publishedFileId == firstQueuedId,
+                                isNextInQueue = !task.isLocalPreparationTask && task.publishedFileId == firstReadyQueuedId,
                             ),
                         )
                     }
@@ -227,7 +239,7 @@ internal fun WorkshopDownloadCenterScreen(
                 WorkshopDownloadCenterStore.loadTasksWithRecovery(context)
             }
             WorkshopDownloadCenterStore.replaceInMemory(loadedTasks)
-            traces = sampler.sample(loadedTasks, SystemClock.elapsedRealtime())
+            traces = sampler.sample(WorkshopDownloadCenterStore.tasks, SystemClock.elapsedRealtime())
             delay(WORKSHOP_DOWNLOAD_PROGRESS_REFRESH_INTERVAL_MS)
         }
     }
@@ -320,30 +332,51 @@ internal fun WorkshopDownloadCenterScreen(
                                     ) {
                                         when (entry.section) {
                                             DownloadCenterTaskSection.Queue -> {
+                                                val trailingMode = when {
+                                                    task.isPreparingDownload -> QueueTrailingMode.Preparing
+                                                    entry.isNextInQueue -> QueueTrailingMode.NextInQueue
+                                                    !WorkshopDownloadBlocklist.isBlocked(task.publishedFileId) -> QueueTrailingMode.Prioritize
+                                                    else -> QueueTrailingMode.None
+                                                }
                                                 AnimatedContent(
-                                                    targetState = entry.isNextInQueue,
+                                                    targetState = trailingMode,
                                                     transitionSpec = { WorkshopDownloadMotion.iconSwapTransition() },
                                                     label = "workshopQueueTrailingAction",
-                                                ) { nextInQueue ->
-                                                    if (nextInQueue) {
-                                                        Text(
-                                                            stringResource(R.string.transfer_next),
-                                                            style = MaterialTheme.typography.labelMedium,
-                                                            color = MaterialTheme.colorScheme.primary,
-                                                        )
-                                                    } else if (!WorkshopDownloadBlocklist.isBlocked(task.publishedFileId)) {
-                                                        IconButton(onClick = {
-                                                            WorkshopDownloadHaptics.onActionTap(view)
-                                                            WorkshopDownloadCenterStore.moveQueuedTaskToFrontInMemory(task.publishedFileId)
-                                                            scope.launch(Dispatchers.IO) {
-                                                                WorkshopDownloadCenterStore.moveQueuedTaskToFront(task.publishedFileId)
+                                                ) { mode ->
+                                                    when (mode) {
+                                                        QueueTrailingMode.Preparing -> {
+                                                            Box(
+                                                                modifier = Modifier.size(40.dp),
+                                                                contentAlignment = Alignment.Center,
+                                                            ) {
+                                                                CircularProgressIndicator(
+                                                                    modifier = Modifier.size(18.dp),
+                                                                    strokeWidth = 2.dp,
+                                                                )
                                                             }
-                                                        }) {
-                                                            Icon(
-                                                                painterResource(R.drawable.ic_arrow_upward),
-                                                                stringResource(R.string.transfer_prioritize),
+                                                        }
+                                                        QueueTrailingMode.NextInQueue -> {
+                                                            Text(
+                                                                stringResource(R.string.transfer_next),
+                                                                style = MaterialTheme.typography.labelMedium,
+                                                                color = MaterialTheme.colorScheme.primary,
                                                             )
                                                         }
+                                                        QueueTrailingMode.Prioritize -> {
+                                                            IconButton(onClick = {
+                                                                WorkshopDownloadHaptics.onActionTap(view)
+                                                                WorkshopDownloadCenterStore.moveQueuedTaskToFrontInMemory(task.publishedFileId)
+                                                                scope.launch(Dispatchers.IO) {
+                                                                    WorkshopDownloadCenterStore.moveQueuedTaskToFront(task.publishedFileId)
+                                                                }
+                                                            }) {
+                                                                Icon(
+                                                                    painterResource(R.drawable.ic_arrow_upward),
+                                                                    stringResource(R.string.transfer_prioritize),
+                                                                )
+                                                            }
+                                                        }
+                                                        QueueTrailingMode.None -> Unit
                                                     }
                                                 }
                                             }

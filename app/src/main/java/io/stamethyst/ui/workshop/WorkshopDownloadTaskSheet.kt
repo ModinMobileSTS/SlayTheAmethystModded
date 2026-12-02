@@ -97,8 +97,13 @@ internal fun DownloadTaskSheet(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     WorkshopDownloadPreviewImage(task.previewUrl, task.title, Modifier.size(64.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        val headerStatusText = if (task.isPreparingDownload) {
+                            task.message.ifBlank { task.status.defaultMessage() }
+                        } else {
+                            task.status.defaultMessage()
+                        }
                         SlidingTextSwap(
-                            text = task.status.defaultMessage(),
+                            text = headerStatusText,
                             style = type.labelMedium,
                             color = statusColor,
                             maxLines = 1,
@@ -146,10 +151,19 @@ internal fun DownloadTaskSheet(
                                 }
                             }
                         }
-                        SheetBodyMode.Summary -> SheetFact(
-                            stringResource(R.string.workshop_detail_size),
-                            formatTransferBytes(task.totalBytes ?: task.fileSizeBytes),
-                        )
+                        SheetBodyMode.Summary -> {
+                            val declaredBytes = (task.totalBytes ?: task.fileSizeBytes).takeIf { it > 0L }
+                            SheetFact(
+                                stringResource(R.string.workshop_detail_size),
+                                if (declaredBytes != null) {
+                                    formatTransferBytes(declaredBytes)
+                                } else if (task.isPreparingDownload) {
+                                    stringResource(R.string.workshop_unknown_value)
+                                } else {
+                                    formatTransferBytes(0L)
+                                },
+                            )
+                        }
                     }
                 }
                 Surface(shape = RoundedCornerShape(16.dp), color = colors.surfaceContainer) {
@@ -181,7 +195,7 @@ internal fun DownloadTaskSheet(
             }
             val blocked = WorkshopDownloadBlocklist.isBlocked(task.publishedFileId)
             val primaryAction = when {
-                blocked -> SheetPrimaryAction.Close
+                blocked || task.isPreparingDownload -> SheetPrimaryAction.Close
                 task.status == Status.Queued || task.status == Status.Downloading || task.status == Status.Resolving -> SheetPrimaryAction.Pause
                 task.status == Status.Paused -> SheetPrimaryAction.Continue
                 task.status == Status.Failed || task.status == Status.Cancelled -> SheetPrimaryAction.Retry

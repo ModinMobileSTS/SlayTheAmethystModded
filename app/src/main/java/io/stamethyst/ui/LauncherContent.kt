@@ -1,12 +1,19 @@
 package io.stamethyst.ui
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.animateFloatAsState
@@ -20,7 +27,6 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -130,11 +136,13 @@ import io.stamethyst.ui.main.LauncherUpdateNoticeUiState
 import io.stamethyst.ui.main.MainScreenViewModel
 import io.stamethyst.ui.modimport.ModImportHost
 import io.stamethyst.ui.workshop.LocalWorkshopDownloadFlightController
+import io.stamethyst.ui.workshop.MissingWorkshopDependenciesDialog
 import io.stamethyst.ui.workshop.WorkshopScreen
 import io.stamethyst.ui.workshop.WorkshopDownloadCenterScreen
 import io.stamethyst.ui.workshop.WorkshopDownloadCenterStore
 import io.stamethyst.ui.workshop.WorkshopDownloadFlightController
 import io.stamethyst.ui.workshop.WorkshopDownloadFlightOverlay
+import io.stamethyst.ui.workshop.WorkshopDownloadPreparationCoordinator
 import io.stamethyst.ui.workshop.WorkshopDownloadUiEvent
 import io.stamethyst.ui.workshop.WorkshopDetailScreen
 import io.stamethyst.ui.workshop.resolveWorkshopModDownloadState
@@ -697,16 +705,26 @@ fun LauncherContent(
                 )
             }
         }
-        LaunchedEffect(workshopViewModel, workshopSubscriptionsViewModel, downloadFlightController) {
-            fun handleDownloadUiEvent(event: WorkshopDownloadUiEvent) {
-                if (event !is WorkshopDownloadUiEvent.Enqueued) return
-                if (latestCurrentRoute == Route.WorkshopDownloadCenter) return
+        val downloadNotificationPermissionLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission(),
+        ) {}
+        fun requestDownloadNotificationPermissionIfNeeded() {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                downloadNotificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        LaunchedEffect(downloadFlightController) {
+            WorkshopDownloadPreparationCoordinator.downloadUiEvents.collect { event ->
+                if (event !is WorkshopDownloadUiEvent.Enqueued) return@collect
+                if (latestCurrentRoute == Route.WorkshopDownloadCenter) return@collect
                 val launched = downloadFlightController.launchFlights(
                     items = event.items,
                     animationsEnabled = latestDownloadAnimationsEnabled,
                 )
                 if (!launched) {
-                    val first = event.items.firstOrNull() ?: return
+                    val first = event.items.firstOrNull() ?: return@collect
                     LauncherTransientNoticeBus.show(
                         message = UiText.StringResource(
                             R.string.workshop_status_added_to_queue_format,
@@ -717,8 +735,6 @@ fun LauncherContent(
                     )
                 }
             }
-            launch { workshopViewModel.downloadUiEvents.collect(::handleDownloadUiEvent) }
-            launch { workshopSubscriptionsViewModel.downloadUiEvents.collect(::handleDownloadUiEvent) }
         }
         BackHandler(enabled = isBlockingBusyInteractionLocked) {
             // Keep system back from dismissing the launcher while a blocking operation owns input.
@@ -1338,6 +1354,23 @@ fun LauncherContent(
                     controller = downloadFlightController,
                     modifier = Modifier.fillMaxSize(),
                 )
+                WorkshopDownloadPreparationCoordinator.currentPendingDependency?.let { pending ->
+                    MissingWorkshopDependenciesDialog(
+                        modTitle = pending.details.summary.title,
+                        missingDependencies = pending.missingDependencies,
+                        onDismiss = {
+                            workshopViewModel.dismissPendingDependencyDownload(activity.applicationContext)
+                        },
+                        onDownloadCurrentOnly = {
+                            requestDownloadNotificationPermissionIfNeeded()
+                            workshopViewModel.downloadPendingCurrentOnly(activity.applicationContext)
+                        },
+                        onConfirm = {
+                            requestDownloadNotificationPermissionIfNeeded()
+                            workshopViewModel.confirmPendingDependencyDownload(activity.applicationContext)
+                        },
+                    )
+                }
                 AnimatedVisibility(
                     visible = showAnimatedLauncherDock,
                     modifier = Modifier.align(Alignment.BottomCenter),
@@ -1789,7 +1822,7 @@ private fun LauncherDockPager(
                                 item = item,
                                 installedMods = workshopUiState.installedMods,
                                 downloadTaskStatuses = workshopDownloadTaskStatuses,
-                                preparingDownloadIds = workshopUiState.preparingDownloadIds,
+                                preparingDownloadIds = WorkshopDownloadCenterStore.preparingTaskIds.keys,
                             )
                         },
                         onOpenTutorialWorkshopDetails = onOpenWorkshopDetails,

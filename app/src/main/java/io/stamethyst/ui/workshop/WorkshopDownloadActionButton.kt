@@ -131,10 +131,11 @@ internal fun WorkshopDownloadActionButton(
     onOpenDownloadCenter: (() -> Unit)? = null,
 ) {
     val mode = resolveVisualMode(state, preparing)
-    val canJumpToDownloadCenter = mode.isInFlightTransfer() && onOpenDownloadCenter != null
+    val canJumpToDownloadCenter = (mode.isInFlightTransfer() || mode == DownloadButtonVisualMode.Preparing) &&
+        onOpenDownloadCenter != null
     val effectiveEnabled = when {
-        preparing -> false
         canJumpToDownloadCenter -> true
+        preparing -> false
         else -> enabled
     }
     val view = LocalView.current

@@ -3092,6 +3092,7 @@ Patch rule: keep Ori full-resolution glow/bloom rendering, but replace the blur 
     <string name="workshop_status_canceling">Canceling</string>
     <string name="workshop_status_cancelled">Download canceled</string>
     <string name="workshop_status_checking_dependencies">Checking dependencies</string>
+    <string name="workshop_download_task_message_awaiting_dependencies">Waiting for dependency confirmation</string>
     <string name="workshop_status_dependency_check_failed">Dependency check failed: %1$s</string>
     <string name="workshop_status_added_to_queue">Added to download queue</string>
     <string name="workshop_status_added_to_queue_format">Added to download queue: %1$s</string>

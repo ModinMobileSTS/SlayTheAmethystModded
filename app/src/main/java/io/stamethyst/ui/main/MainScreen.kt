@@ -3144,6 +3144,7 @@ private fun EasyTierTutorialPanel(
                         state = downloadStateFor(togetherInSpire),
                         onClick = { onDownload(togetherInSpire) },
                         iconOnly = true,
+                        preparing = WorkshopDownloadCenterStore.isPreparing(togetherInSpire.publishedFileId),
                         progress = WorkshopDownloadCenterStore.taskProgresses[togetherInSpire.publishedFileId],
                     )
                 },
@@ -3167,6 +3168,7 @@ private fun EasyTierTutorialPanel(
                         state = downloadStateFor(chinesePatch),
                         onClick = { onDownload(chinesePatch) },
                         iconOnly = true,
+                        preparing = WorkshopDownloadCenterStore.isPreparing(chinesePatch.publishedFileId),
                         progress = WorkshopDownloadCenterStore.taskProgresses[chinesePatch.publishedFileId],
                     )
                 },

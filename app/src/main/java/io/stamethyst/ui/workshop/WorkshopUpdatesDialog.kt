@@ -96,21 +96,23 @@ internal fun WorkshopUpdatesAction(
         }
     }
 
+    val preparingDownloadIds = WorkshopDownloadCenterStore.preparingTaskIds.keys
     fun downloadState(record: WorkshopInstalledModRecord): WorkshopModDownloadState =
         resolveWorkshopModDownloadState(
             item = record.toWorkshopItemSummary(),
             installedMods = state.installedMods,
             downloadTaskStatuses = WorkshopDownloadCenterStore.taskStatuses,
-            preparingDownloadIds = state.preparingDownloadIds,
+            preparingDownloadIds = preparingDownloadIds,
         )
 
     if (showDialog) {
         WorkshopUpdatesDialog(
             updates = displayedUpdates,
             downloadState = ::downloadState,
-            preparingDownloadIds = state.preparingDownloadIds,
+            preparingDownloadIds = preparingDownloadIds,
             downloadTaskProgresses = WorkshopDownloadCenterStore.taskProgresses,
-            actionsEnabled = enabled && !state.preparingAllUpdates && state.pendingDependencyDownload == null,
+            actionsEnabled = enabled && !state.preparingAllUpdates &&
+                WorkshopDownloadPreparationCoordinator.currentPendingDependency == null,
             status = state.downloadStatus,
             onUpdate = { viewModel.download(context, it.toWorkshopItemSummary()) },
             onUpdateAll = {
@@ -120,15 +122,6 @@ internal fun WorkshopUpdatesAction(
                 )
             },
             onDismiss = { showDialog = false },
-        )
-    }
-    state.pendingDependencyDownload?.let { pending ->
-        MissingWorkshopDependenciesDialog(
-            modTitle = pending.details.summary.title,
-            missingDependencies = pending.missingDependencies,
-            onConfirm = { viewModel.confirmPendingDependencyDownload(context) },
-            onDownloadCurrentOnly = { viewModel.downloadPendingCurrentOnly(context) },
-            onDismiss = viewModel::dismissPendingDependencyDownload,
         )
     }
 }

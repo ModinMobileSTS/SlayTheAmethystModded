@@ -78,12 +78,13 @@ internal fun WorkshopDownloadCenterActionButton(
     }
 
     val statusSnapshot = WorkshopDownloadCenterStore.taskStatuses.toMap()
+    val preparingSnapshot = WorkshopDownloadCenterStore.preparingTaskIds.toMap()
     val trackedActiveIds = remember { mutableSetOf<ULong>() }
     var showAllCompletedCheck by remember { mutableStateOf(false) }
 
-    LaunchedEffect(activeDownloadTaskCount, statusSnapshot) {
+    LaunchedEffect(activeDownloadTaskCount, statusSnapshot, preparingSnapshot) {
         val currentActiveIds = statusSnapshot.entries
-            .filter { (_, status) -> status.isActiveDownload() }
+            .filter { (id, status) -> status.isActiveDownload() && id !in preparingSnapshot }
             .mapTo(HashSet()) { it.key }
         val completedFromTracked = trackedActiveIds.any { id ->
             statusSnapshot[id] == WorkshopDownloadTaskStatus.Completed

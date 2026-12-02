@@ -11,7 +11,8 @@ internal fun hasSettledWorkshopDownloads(
         (task.details.summary.appId to task.publishedFileId) to task.status
     }
     return previousTasks.any { task ->
-        task.status.shouldShowOnLauncherCards() &&
+        !task.isLocalPreparationTask &&
+            task.status.shouldShowOnLauncherCards() &&
             currentStatuses[task.details.summary.appId to task.publishedFileId]?.shouldShowOnLauncherCards() != true
     }
 }

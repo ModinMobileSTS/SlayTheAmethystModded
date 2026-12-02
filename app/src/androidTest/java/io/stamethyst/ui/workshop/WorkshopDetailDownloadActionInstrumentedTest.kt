@@ -78,4 +78,22 @@ class WorkshopDetailDownloadActionInstrumentedTest {
         composeRule.onNodeWithText("42%").assertIsDisplayed()
         composeRule.runOnIdle { assertEquals(1, openedDownloadCenter) }
     }
+
+    @Test
+    fun preparingDownloadNavigatesToDownloadCenterWhenHandlerProvided() {
+        var openedDownloadCenter = 0
+        composeRule.setContent {
+            MaterialTheme {
+                WorkshopDetailDownloadActionButton(
+                    state = WorkshopModDownloadState.Queued,
+                    preparing = true,
+                    onClick = { error("Preparing state must jump to Download Center when handler is provided") },
+                    onOpenDownloadCenter = { openedDownloadCenter++ },
+                )
+            }
+        }
+        composeRule.onNodeWithText(text(R.string.workshop_status_checking_dependencies))
+            .assertIsDisplayed().assertIsEnabled().performClick()
+        composeRule.runOnIdle { assertEquals(1, openedDownloadCenter) }
+    }
 }

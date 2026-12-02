@@ -25,6 +25,10 @@ internal object WorkshopDownloadCenterStore {
     val tasks = mutableStateListOf<WorkshopDownloadTaskUi>()
     val taskStatuses = mutableStateMapOf<ULong, WorkshopDownloadTaskStatus>()
     val taskProgresses = mutableStateMapOf<ULong, Float>()
+    val preparingTaskIds = mutableStateMapOf<ULong, WorkshopDownloadPreparationStage>()
+    private val localPreparationTasks = LinkedHashMap<ULong, WorkshopDownloadTaskUi>()
+    private val previousDiskTasks = LinkedHashMap<ULong, WorkshopDownloadTaskUi>()
+    private val pendingPersistedTasks = LinkedHashMap<ULong, WorkshopDownloadTaskUi>()
     private val initLock = Any()
     private var store: WorkshopDownloadTaskStore? = null
     private var appContext: Context? = null
@@ -77,15 +81,57 @@ internal object WorkshopDownloadCenterStore {
         loadedTasks: List<WorkshopDownloadTaskUi>,
         preserveExistingFinishedTasks: Boolean,
     ) {
+        val mergedLoadedTasks = mergeLocalOverlays(loadedTasks)
         val nextTasks = (if (preserveExistingFinishedTasks) {
-            mergePreservingFinishedTasks(loadedTasks)
+            mergePreservingFinishedTasks(mergedLoadedTasks)
         } else {
-            loadedTasks
+            mergedLoadedTasks
         }).sortedByDescending { it.updatedAtMillis }
         replaceTaskStatuses(nextTasks)
         if (tasks == nextTasks) return
         tasks.clear()
         tasks.addAll(nextTasks)
+    }
+
+    private fun mergeLocalOverlays(loadedTasks: List<WorkshopDownloadTaskUi>): List<WorkshopDownloadTaskUi> {
+        if (localPreparationTasks.isEmpty() && pendingPersistedTasks.isEmpty()) return loadedTasks
+        val byId = LinkedHashMap<ULong, WorkshopDownloadTaskUi>(
+            loadedTasks.size + localPreparationTasks.size + pendingPersistedTasks.size,
+        )
+        loadedTasks.forEach { task -> byId[task.publishedFileId] = task }
+
+        if (pendingPersistedTasks.isNotEmpty()) {
+            val iterator = pendingPersistedTasks.entries.iterator()
+            while (iterator.hasNext()) {
+                val (id, pendingTask) = iterator.next()
+                val diskTask = byId[id]
+                if (diskTask != null && diskTask.updatedAtMillis >= pendingTask.updatedAtMillis) {
+                    iterator.remove()
+                } else {
+                    byId[id] = pendingTask
+                }
+            }
+        }
+
+        if (localPreparationTasks.isNotEmpty()) {
+            val iterator = localPreparationTasks.entries.iterator()
+            while (iterator.hasNext()) {
+                val (id, localTask) = iterator.next()
+                val diskTask = byId[id]
+                if (localTask.preparationStage == WorkshopDownloadPreparationStage.Failed &&
+                    diskTask != null &&
+                    diskTask.status.isActiveDownload()
+                ) {
+                    iterator.remove()
+                    previousDiskTasks.remove(id)
+                    preparingTaskIds.remove(id)
+                } else {
+                    byId[id] = localTask
+                }
+            }
+        }
+
+        return byId.values.toList()
     }
 
     private fun mergePreservingFinishedTasks(loadedTasks: List<WorkshopDownloadTaskUi>): List<WorkshopDownloadTaskUi> {
@@ -182,14 +228,137 @@ internal object WorkshopDownloadCenterStore {
         val index = tasks.indexOfFirst { it.publishedFileId == publishedFileId }
         if (index < 0) return null
         val updatedTask = transform(tasks[index])
+        if (publishedFileId in pendingPersistedTasks && !updatedTask.isLocalPreparationTask) {
+            pendingPersistedTasks[publishedFileId] = updatedTask
+        }
         upsertInMemory(updatedTask)
         return updatedTask
     }
 
     fun removeInMemory(publishedFileId: ULong) {
+        pendingPersistedTasks.remove(publishedFileId)
         taskStatuses.remove(publishedFileId)
         taskProgresses.remove(publishedFileId)
         tasks.removeAll { it.publishedFileId == publishedFileId }
+    }
+
+    fun isPreparing(publishedFileId: ULong): Boolean = publishedFileId in preparingTaskIds
+
+    fun findLocalPreparationTask(publishedFileId: ULong): WorkshopDownloadTaskUi? =
+        localPreparationTasks[publishedFileId]
+
+    fun beginLocalPreparation(task: WorkshopDownloadTaskUi) {
+        require(task.isPreparingDownload) { "Expected a preparing task, got ${task.preparationStage}" }
+        val id = task.publishedFileId
+        if (id !in localPreparationTasks) {
+            val existing = find(id)
+            if (existing != null && !existing.isLocalPreparationTask) {
+                previousDiskTasks[id] = existing
+            }
+        }
+        pendingPersistedTasks.remove(id)
+        localPreparationTasks[id] = task
+        preparingTaskIds[id] = task.preparationStage
+        upsertInMemory(task)
+    }
+
+    fun markLocalPreparationAwaitingDependencies(
+        publishedFileId: ULong,
+        details: WorkshopItemDetails,
+        message: String,
+        updatedAtMillis: Long = System.currentTimeMillis(),
+    ): WorkshopDownloadTaskUi? {
+        val current = localPreparationTasks[publishedFileId] ?: return null
+        val summary = details.summary
+        val fileSizeBytes = summary.fileSizeBytes.takeIf { it > 0L } ?: current.fileSizeBytes
+        val updated = current.copy(
+            title = summary.title.ifBlank { current.title },
+            status = WorkshopDownloadTaskStatus.Queued,
+            message = message,
+            updatedAtMillis = updatedAtMillis,
+            details = details,
+            previewUrl = summary.previewUrl.ifBlank { current.previewUrl },
+            description = summary.description.ifBlank { current.description },
+            authorName = summary.authorName.ifBlank { current.authorName },
+            fileSizeBytes = fileSizeBytes,
+            totalBytes = fileSizeBytes.takeIf { it > 0L } ?: current.totalBytes,
+            errorClass = "",
+            errorMessage = "",
+            errorStackTrace = "",
+            preparationStage = WorkshopDownloadPreparationStage.AwaitingDependencyConfirmation,
+        )
+        localPreparationTasks[publishedFileId] = updated
+        preparingTaskIds[publishedFileId] = WorkshopDownloadPreparationStage.AwaitingDependencyConfirmation
+        upsertInMemory(updated)
+        return updated
+    }
+
+    fun markLocalPreparationFailed(
+        publishedFileId: ULong,
+        message: String,
+        errorClass: String = "",
+        errorMessage: String = message,
+        errorStackTrace: String = "",
+        downloadLog: String = "",
+        updatedAtMillis: Long = System.currentTimeMillis(),
+    ): WorkshopDownloadTaskUi? {
+        val current = localPreparationTasks[publishedFileId] ?: return null
+        val failed = current.copy(
+            status = WorkshopDownloadTaskStatus.Failed,
+            message = message,
+            updatedAtMillis = updatedAtMillis,
+            errorClass = errorClass,
+            errorMessage = errorMessage,
+            errorStackTrace = errorStackTrace,
+            downloadLog = downloadLog.ifBlank { current.downloadLog },
+            preparationStage = WorkshopDownloadPreparationStage.Failed,
+        )
+        localPreparationTasks[publishedFileId] = failed
+        preparingTaskIds.remove(publishedFileId)
+        upsertInMemory(failed)
+        return failed
+    }
+
+    fun promoteToPendingPersist(queuedTask: WorkshopDownloadTaskUi) {
+        require(!queuedTask.isLocalPreparationTask) { "Cannot persist a local preparation task directly" }
+        val id = queuedTask.publishedFileId
+        localPreparationTasks.remove(id)
+        preparingTaskIds.remove(id)
+        previousDiskTasks.remove(id)
+        pendingPersistedTasks[id] = queuedTask
+        upsertInMemory(queuedTask)
+    }
+
+    fun completePendingPersist(publishedFileId: ULong, updatedAtMillis: Long) {
+        if (pendingPersistedTasks[publishedFileId]?.updatedAtMillis == updatedAtMillis) {
+            pendingPersistedTasks.remove(publishedFileId)
+        }
+    }
+
+    fun cancelLocalPreparationTask(publishedFileId: ULong): Boolean {
+        val removed = localPreparationTasks.remove(publishedFileId)
+        preparingTaskIds.remove(publishedFileId)
+        if (removed == null) return false
+        val previous = previousDiskTasks.remove(publishedFileId)
+        if (previous != null) {
+            upsertInMemory(previous)
+        } else {
+            removeInMemory(publishedFileId)
+        }
+        return true
+    }
+
+    fun clearLocalPreparationState() {
+        val localIds = localPreparationTasks.keys.toList()
+        localPreparationTasks.clear()
+        previousDiskTasks.clear()
+        pendingPersistedTasks.clear()
+        preparingTaskIds.clear()
+        localIds.forEach { id ->
+            if (tasks.any { it.publishedFileId == id && it.isLocalPreparationTask }) {
+                removeInMemory(id)
+            }
+        }
     }
 
     fun update(publishedFileId: ULong, transform: (WorkshopDownloadTaskUi) -> WorkshopDownloadTaskUi) {
@@ -216,17 +385,21 @@ internal object WorkshopDownloadCenterStore {
 
     fun moveQueuedTaskToFrontInMemory(publishedFileId: ULong) {
         val index = tasks.indexOfFirst {
-            it.publishedFileId == publishedFileId && it.status == WorkshopDownloadTaskStatus.Queued
+            it.publishedFileId == publishedFileId &&
+                it.status == WorkshopDownloadTaskStatus.Queued &&
+                !it.isLocalPreparationTask
         }
         if (index < 0) return
         val minQueuedTimestamp = tasks
             .asSequence()
-            .filter { it.status == WorkshopDownloadTaskStatus.Queued }
+            .filter { it.status == WorkshopDownloadTaskStatus.Queued && !it.isLocalPreparationTask }
             .minOfOrNull { it.updatedAtMillis }
             ?: return
         val target = tasks[index]
         if (target.updatedAtMillis <= minQueuedTimestamp && tasks.count {
-                it.status == WorkshopDownloadTaskStatus.Queued && it.updatedAtMillis == minQueuedTimestamp
+                it.status == WorkshopDownloadTaskStatus.Queued &&
+                    !it.isLocalPreparationTask &&
+                    it.updatedAtMillis == minQueuedTimestamp
             } == 1
         ) {
             return
@@ -243,7 +416,7 @@ internal object WorkshopDownloadCenterStore {
     fun hasRunningTask(): Boolean = tasks.any { it.status.isRunningDownload() }
 
     fun nextQueuedTask(): WorkshopDownloadTaskUi? = tasks
-        .filter { it.status == WorkshopDownloadTaskStatus.Queued }
+        .filter { it.status == WorkshopDownloadTaskStatus.Queued && !it.isLocalPreparationTask }
         .minByOrNull { it.updatedAtMillis }
 
     private fun ensureStore(context: Context): WorkshopDownloadTaskStore {
@@ -395,6 +568,13 @@ internal object WorkshopDownloadCenterStore {
     }
 }
 
+internal enum class WorkshopDownloadPreparationStage {
+    None,
+    CheckingDependencies,
+    AwaitingDependencyConfirmation,
+    Failed,
+}
+
 internal data class WorkshopDownloadTaskUi(
     val publishedFileId: ULong,
     val title: String,
@@ -423,7 +603,15 @@ internal data class WorkshopDownloadTaskUi(
     val writeProgressBytes: Long? = null,
     val writeTotalBytes: Long? = null,
     val forceAutoImport: Boolean = false,
+    val preparationStage: WorkshopDownloadPreparationStage = WorkshopDownloadPreparationStage.None,
 )
+
+internal val WorkshopDownloadTaskUi.isLocalPreparationTask: Boolean
+    get() = preparationStage != WorkshopDownloadPreparationStage.None
+
+internal val WorkshopDownloadTaskUi.isPreparingDownload: Boolean
+    get() = preparationStage == WorkshopDownloadPreparationStage.CheckingDependencies ||
+        preparationStage == WorkshopDownloadPreparationStage.AwaitingDependencyConfirmation
 
 internal fun WorkshopDownloadTaskUi.downloadProgressFraction(): Float? {
     val knownTotal = totalBytes?.takeIf { it > 0L }

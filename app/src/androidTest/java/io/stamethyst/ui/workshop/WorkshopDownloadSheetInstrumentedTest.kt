@@ -55,4 +55,36 @@ class WorkshopDownloadSheetInstrumentedTest {
         compose.onNodeWithText(ctx.getString(R.string.workshop_action_retry)).performClick()
         compose.runOnIdle { assertEquals(1, exports); assertEquals(1, retries) }
     }
+
+    @Test fun preparingTaskSheetHidesPauseAndKeepsCancelAvailable() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        var cancelled = 0
+        val preparingTask = task.copy(
+            status = WorkshopDownloadTaskStatus.Queued,
+            message = ctx.getString(R.string.workshop_status_checking_dependencies),
+            fileSizeBytes = 0L,
+            totalBytes = null,
+            preparationStage = WorkshopDownloadPreparationStage.CheckingDependencies,
+        )
+        compose.setContent {
+            MaterialTheme {
+                DownloadTaskSheet(
+                    task = preparingTask,
+                    networkSpeed = null,
+                    onDismiss = {},
+                    onPause = { error("Pause must not be shown while preparing") },
+                    onResume = {},
+                    onCancel = { cancelled++ },
+                    onRetry = {},
+                    onExportLog = {},
+                    onShareLog = {},
+                )
+            }
+        }
+        compose.onNodeWithText(ctx.getString(R.string.workshop_status_checking_dependencies)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.workshop_unknown_value)).assertExists()
+        compose.onNodeWithText(ctx.getString(R.string.workshop_action_pause)).assertDoesNotExist()
+        compose.onNodeWithText(ctx.getString(R.string.workshop_action_cancel_task)).performClick()
+        compose.runOnIdle { assertEquals(1, cancelled) }
+    }
 }

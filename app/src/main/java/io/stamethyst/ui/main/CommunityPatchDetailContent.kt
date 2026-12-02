@@ -39,7 +39,6 @@ import io.stamethyst.R
 import io.stamethyst.backend.mods.CommunityPatchMod
 import io.stamethyst.backend.workshop.WorkshopItemSummary
 import io.stamethyst.backend.workshop.WorkshopService
-import io.stamethyst.ui.workshop.MissingWorkshopDependenciesDialog
 import io.stamethyst.ui.workshop.WORKSHOP_DOWNLOAD_PROGRESS_REFRESH_INTERVAL_MS
 import io.stamethyst.ui.workshop.WorkshopDownloadCenterStore
 import io.stamethyst.ui.workshop.WorkshopItemCard
@@ -80,19 +79,23 @@ internal fun CommunityPatchDetail(
         }
     }
     val summary = marketState.summary ?: mod.workshopFallback()
+    val isPreparing = summary?.publishedFileId?.let(WorkshopDownloadCenterStore::isPreparing) == true
     val downloadState = summary?.let {
         resolveWorkshopModDownloadState(
             item = it,
             installedMods = workshopState.installedMods,
             downloadTaskStatuses = WorkshopDownloadCenterStore.taskStatuses,
-            preparingDownloadIds = workshopState.preparingDownloadIds,
+            preparingDownloadIds = if (isPreparing) setOf(it.publishedFileId) else emptySet(),
         )
     } ?: WorkshopModDownloadState.Unavailable
+    val downloadProgress = summary?.publishedFileId?.let { WorkshopDownloadCenterStore.taskProgresses[it] }
     var downloadRequested by remember { mutableStateOf(false) }
     CommunityPatchDetailContent(
         mod = mod,
         marketState = marketState,
         downloadState = downloadState,
+        preparing = isPreparing,
+        downloadProgress = downloadProgress,
         onOpenDetails = onOpenDetails,
         onDownload = { item ->
             requestNotificationPermission()
@@ -102,21 +105,6 @@ internal fun CommunityPatchDetail(
         onRetryMarket = { marketViewModel.load(mod, service, refreshToken, force = true) },
         downloadStatus = workshopState.downloadStatus.takeIf { downloadRequested }.orEmpty(),
     )
-    workshopState.pendingDependencyDownload?.takeIf { it.details.summary.publishedFileId == mod.workshopId }?.let { pending ->
-        MissingWorkshopDependenciesDialog(
-            modTitle = pending.details.summary.title,
-            missingDependencies = pending.missingDependencies,
-            onDismiss = workshopViewModel::dismissPendingDependencyDownload,
-            onDownloadCurrentOnly = {
-                requestNotificationPermission()
-                workshopViewModel.downloadPendingCurrentOnly(context)
-            },
-            onConfirm = {
-                requestNotificationPermission()
-                workshopViewModel.confirmPendingDependencyDownload(context)
-            },
-        )
-    }
 }
 
 /** Presentation stays independently testable, without live catalogue or Steam requests. */
@@ -129,6 +117,8 @@ internal fun CommunityPatchDetailContent(
     onDownload: (WorkshopItemSummary) -> Unit,
     onRetryMarket: () -> Unit,
     downloadStatus: String = "",
+    preparing: Boolean = false,
+    downloadProgress: Float? = null,
 ) {
     val listState = rememberLazyListState()
     val fallback = mod.workshopFallback()
@@ -145,6 +135,8 @@ internal fun CommunityPatchDetailContent(
                     summary != null -> WorkshopItemCard(
                         item = summary,
                         downloadState = downloadState,
+                        preparing = preparing,
+                        progress = downloadProgress,
                         onClick = { onOpenDetails(summary) },
                         onDownload = { onDownload(summary) },
                         downloadEnabled = marketState.summary != null,

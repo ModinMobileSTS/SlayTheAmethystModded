@@ -3087,6 +3087,7 @@
     <string name="workshop_status_canceling">正在取消</string>
     <string name="workshop_status_cancelled">下载已取消</string>
     <string name="workshop_status_checking_dependencies">正在检查前置模组</string>
+    <string name="workshop_download_task_message_awaiting_dependencies">等待确认前置模组</string>
     <string name="workshop_status_dependency_check_failed">前置检查失败：%1$s</string>
     <string name="workshop_status_added_to_queue">已加入下载队列</string>
     <string name="workshop_status_added_to_queue_format">已加入下载队列：%1$s</string>

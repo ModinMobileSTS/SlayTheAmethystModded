@@ -172,6 +172,7 @@ internal fun WorkshopDetailContent(
 
     val downloadTaskStatuses = WorkshopDownloadCenterStore.taskStatuses
     val downloadTaskProgresses = WorkshopDownloadCenterStore.taskProgresses
+    val preparingTaskIds = WorkshopDownloadCenterStore.preparingTaskIds
     val activeDownloadTaskCount by remember {
         derivedStateOf { downloadTaskStatuses.values.count { it.isActiveDownload() } }
     }
@@ -207,14 +208,15 @@ internal fun WorkshopDetailContent(
     val flightController = LocalWorkshopDownloadFlightController.current
     var mainDownloadActionCenter by remember(publishedFileId) { mutableStateOf<Offset?>(null) }
     val downloadAction: @Composable () -> Unit = {
+        val isPreparing = publishedFileId in preparingTaskIds
         WorkshopDetailDownloadActionButton(
             state = resolveWorkshopModDownloadState(
                 item = downloadSummary,
                 installedMods = state.installedMods,
                 downloadTasks = WorkshopDownloadCenterStore.tasks,
-                preparingDownloadIds = state.preparingDownloadIds,
+                preparingDownloadIds = if (isPreparing) setOf(publishedFileId) else emptySet(),
             ),
-            preparing = publishedFileId in state.preparingDownloadIds,
+            preparing = isPreparing,
             progress = downloadTaskProgresses[publishedFileId],
             onOpenDownloadCenter = onOpenDownloadCenter,
             onClick = {
@@ -485,11 +487,12 @@ internal fun WorkshopDetailContent(
                             detailUpdate?.dependenciesLoading != true ||
                                 dependency.publishedFileId in detailUpdate.resolvedDependencyIds
                         }
+                    val preparingIdsSnapshot = preparingTaskIds.keys
                     val dependencies = resolveWorkshopDependencyUiStates(
                         dependencies = visibleDependencyItems,
                         installedMods = state.installedMods,
                         downloadTasks = WorkshopDownloadCenterStore.tasks,
-                        preparingDownloadIds = state.preparingDownloadIds,
+                        preparingDownloadIds = preparingIdsSnapshot,
                     )
                     if (detailUpdate?.galleryLoading == true) {
                         item(key = "workshop-detail-preview-gallery") {
@@ -516,7 +519,7 @@ internal fun WorkshopDetailContent(
                         item(key = "workshop-detail-dependencies") {
                             DependencyCard(
                                 dependencies = dependencies,
-                                preparingDownloadIds = state.preparingDownloadIds,
+                                preparingDownloadIds = preparingIdsSnapshot,
                                 downloadTaskProgresses = downloadTaskProgresses,
                                 onOpenDownloadCenter = onOpenDownloadCenter,
                                 onDownloadDependency = { dependency ->
@@ -581,22 +584,6 @@ internal fun WorkshopDetailContent(
                     }
                 }
             }
-        }
-
-        state.pendingDependencyDownload?.let { pending ->
-            MissingWorkshopDependenciesDialog(
-                modTitle = pending.details.summary.title,
-                missingDependencies = pending.missingDependencies,
-                onDismiss = { viewModel.dismissPendingDependencyDownload() },
-                onDownloadCurrentOnly = {
-                    requestNotificationPermissionIfNeeded()
-                    viewModel.downloadPendingCurrentOnly(context.applicationContext)
-                },
-                onConfirm = {
-                    requestNotificationPermissionIfNeeded()
-                    viewModel.confirmPendingDependencyDownload(context.applicationContext)
-                },
-            )
         }
 
         if (showChangeNotesDialog && selectedDetails != null) {

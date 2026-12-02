@@ -246,7 +246,11 @@ private fun FlyingModToken(
     val arcLiftPx = with(density) { 68.dp.toPx() }
     val progress = remember { Animatable(0f) }
 
-    val thumbnail by produceState<Bitmap?>(null, flight.publishedFileId, flight.previewUrl) {
+    val cachedInMemory = remember(flight.previewUrl) {
+        flight.previewUrl.takeIf(String::isNotBlank)?.let { RemoteBitmapCacheStore.peek(it) }
+    }
+    val thumbnail by produceState<Bitmap?>(cachedInMemory, flight.publishedFileId, flight.previewUrl) {
+        if (value != null) return@produceState
         value = withContext(Dispatchers.IO) {
             WorkshopPreviewCacheStore.decodeCached(context.applicationContext, flight.publishedFileId)
                 ?: flight.previewUrl.takeIf(String::isNotBlank)?.let { url ->

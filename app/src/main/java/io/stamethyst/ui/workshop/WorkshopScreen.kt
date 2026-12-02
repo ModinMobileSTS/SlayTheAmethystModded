@@ -116,8 +116,6 @@ import io.stamethyst.backend.workshop.WorkshopPreviewCacheStore
 import io.stamethyst.backend.workshop.isActiveDownload
 import io.stamethyst.ui.CollapsibleFloatingGlassHeader
 import io.stamethyst.ui.LauncherBannerTitleRow
-import io.stamethyst.ui.LauncherTransientNoticeBus
-import io.stamethyst.ui.UiText
 import io.stamethyst.ui.launcherBannerExpandedHeight
 import io.stamethyst.ui.LocalLauncherBannerPage
 import io.stamethyst.ui.LocalLauncherBannerCollapseFraction
@@ -216,6 +214,7 @@ internal fun WorkshopScreen(
     val pullToRefreshState = rememberPullToRefreshState()
     val downloadTaskStatuses = WorkshopDownloadCenterStore.taskStatuses
     val downloadTaskProgresses = WorkshopDownloadCenterStore.taskProgresses
+    val preparingTaskIds = WorkshopDownloadCenterStore.preparingTaskIds
     val activeDownloadTaskCount by remember {
         derivedStateOf { downloadTaskStatuses.values.count { it.isActiveDownload() } }
     }
@@ -271,21 +270,6 @@ internal fun WorkshopScreen(
         while (true) {
             delay(WORKSHOP_DOWNLOAD_PROGRESS_REFRESH_INTERVAL_MS)
             viewModel.refreshDownloadTaskState(context.applicationContext)
-        }
-    }
-
-    if (initialListMode == WorkshopListMode.History) {
-        LaunchedEffect(viewModel) {
-            viewModel.downloadUiEvents.collect { event ->
-                if (event is WorkshopDownloadUiEvent.Enqueued) {
-                    val first = event.items.firstOrNull() ?: return@collect
-                    LauncherTransientNoticeBus.show(
-                        message = UiText.StringResource(R.string.workshop_status_added_to_queue_format, first.title),
-                        actionLabel = UiText.StringResource(R.string.workshop_download_center_title),
-                        onAction = onOpenDownloadCenter,
-                    )
-                }
-            }
         }
     }
 
@@ -442,17 +426,18 @@ internal fun WorkshopScreen(
                     }
                     else -> {
                         items(state.items, key = { "${it.appId}:${it.publishedFileId}" }) { item ->
+                            val isPreparing = item.publishedFileId in preparingTaskIds
                             val downloadState = resolveWorkshopModDownloadState(
                                 item = item,
                                 installedMods = state.installedMods,
                                 downloadTaskStatuses = downloadTaskStatuses,
-                                preparingDownloadIds = state.preparingDownloadIds,
+                                preparingDownloadIds = if (isPreparing) setOf(item.publishedFileId) else emptySet(),
                             )
                             WorkshopItemCard(
                                 modifier = workshopListPlacementAnimation(enabled = !useFloatingHeader),
                                 item = item,
                                 downloadState = downloadState,
-                                preparing = item.publishedFileId in state.preparingDownloadIds,
+                                preparing = isPreparing,
                                 progress = downloadTaskProgresses[item.publishedFileId],
                                 onOpenDownloadCenter = onOpenDownloadCenter,
                                 onClick = { onOpenDetails(item) },
@@ -481,12 +466,13 @@ internal fun WorkshopScreen(
                     Modifier.fillMaxSize().workshopModePane(modeMotion, chat = true, selected = aiMode), Modifier.graphicsLayer {
                         translationY = 16.dp.toPx() * (1f - modeMotion.progress)
                     }, active = active && aiMode, titleInset = titleHeight, haze = headerHazeState) { item ->
+                    val isPreparing = item.publishedFileId in preparingTaskIds
                     val downloadState = resolveWorkshopModDownloadState(item, state.installedMods,
-                        downloadTaskStatuses, state.preparingDownloadIds)
+                        downloadTaskStatuses, if (isPreparing) setOf(item.publishedFileId) else emptySet())
                     WorkshopItemCard(
                         item = item,
                         downloadState = downloadState,
-                        preparing = item.publishedFileId in state.preparingDownloadIds,
+                        preparing = isPreparing,
                         progress = downloadTaskProgresses[item.publishedFileId],
                         onOpenDownloadCenter = onOpenDownloadCenter,
                         onClick = { onOpenDetails(item) },
@@ -630,21 +616,6 @@ internal fun WorkshopScreen(
         }
     }
 
-    state.pendingDependencyDownload?.let { pending ->
-        MissingWorkshopDependenciesDialog(
-            modTitle = pending.details.summary.title,
-            missingDependencies = pending.missingDependencies,
-            onDismiss = { viewModel.dismissPendingDependencyDownload() },
-            onDownloadCurrentOnly = {
-                requestNotificationPermissionIfNeeded()
-                viewModel.downloadPendingCurrentOnly(context.applicationContext)
-            },
-            onConfirm = {
-                requestNotificationPermissionIfNeeded()
-                viewModel.confirmPendingDependencyDownload(context.applicationContext)
-            },
-        )
-    }
     if (confirmClearHistory) {
         AlertDialog(
             onDismissRequest = { confirmClearHistory = false },

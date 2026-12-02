@@ -36,6 +36,16 @@ class WorkshopDownloadStateRefreshTest {
         assertFalse(hasSettledWorkshopDownloads(emptyList(), listOf(task(3u, WorkshopDownloadTaskStatus.Queued))))
     }
 
+    @Test fun localPreparationTaskDoesNotTriggerSettledMetadataRefresh() {
+        val preparing = task(10u, WorkshopDownloadTaskStatus.Queued).copy(
+            preparationStage = WorkshopDownloadPreparationStage.CheckingDependencies,
+        )
+        val prepFailed = task(11u, WorkshopDownloadTaskStatus.Failed).copy(
+            preparationStage = WorkshopDownloadPreparationStage.Failed,
+        )
+        assertFalse(hasSettledWorkshopDownloads(listOf(preparing, prepFailed), emptyList()))
+    }
+
     private fun task(id: ULong, status: WorkshopDownloadTaskStatus) = WorkshopDownloadTaskUi(
         publishedFileId = id, title = "Mod $id", status = status, message = "", updatedAtMillis = 1,
         details = WorkshopItemDetails(summary = WorkshopItemSummary(

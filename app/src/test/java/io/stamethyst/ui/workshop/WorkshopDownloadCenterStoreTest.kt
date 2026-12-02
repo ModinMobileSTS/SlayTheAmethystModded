@@ -5,17 +5,22 @@ import io.stamethyst.backend.workshop.WorkshopItemDetails
 import io.stamethyst.backend.workshop.WorkshopItemSummary
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
 class WorkshopDownloadCenterStoreTest {
     @Before
     fun setUp() {
+        WorkshopDownloadCenterStore.clearLocalPreparationState()
         WorkshopDownloadCenterStore.replaceInMemory(emptyList())
     }
 
     @After
     fun tearDown() {
+        WorkshopDownloadCenterStore.clearLocalPreparationState()
         WorkshopDownloadCenterStore.replaceInMemory(emptyList())
     }
 
@@ -112,6 +117,112 @@ class WorkshopDownloadCenterStoreTest {
         assertEquals(3uL, WorkshopDownloadCenterStore.nextQueuedTask()?.publishedFileId)
         val sections = downloadSections(WorkshopDownloadCenterStore.tasks)
         assertEquals(listOf(3uL, 1uL, 2uL), sections.queue.map { it.publishedFileId })
+    }
+
+    @Test
+    fun localPreparationTaskSurvivesDiskPollingAndLauncherRefresh() {
+        val preparing = task(10u, 500, WorkshopDownloadTaskStatus.Queued).copy(
+            message = "正在检查前置模组",
+            preparationStage = WorkshopDownloadPreparationStage.CheckingDependencies,
+        )
+        WorkshopDownloadCenterStore.beginLocalPreparation(preparing)
+        assertTrue(WorkshopDownloadCenterStore.isPreparing(10uL))
+        assertEquals(WorkshopDownloadTaskStatus.Queued, WorkshopDownloadCenterStore.taskStatuses[10uL])
+
+        // 500ms disk poll returns empty or unrelated tasks -> preparing task must stay visible.
+        WorkshopDownloadCenterStore.replaceInMemory(listOf(task(1u, 100, WorkshopDownloadTaskStatus.Downloading)))
+        assertEquals(listOf(10uL, 1uL), WorkshopDownloadCenterStore.tasks.map { it.publishedFileId })
+        assertEquals(
+            WorkshopDownloadPreparationStage.CheckingDependencies,
+            WorkshopDownloadCenterStore.find(10uL)?.preparationStage,
+        )
+
+        WorkshopDownloadCenterStore.replaceLauncherCardTasksInMemory(emptyList())
+        assertEquals(listOf(10uL), WorkshopDownloadCenterStore.tasks.map { it.publishedFileId })
+    }
+
+    @Test
+    fun cancellingLocalPreparationRestoresPreviousCompletedHistoryTask() {
+        val previous = task(42u, 100, WorkshopDownloadTaskStatus.Completed)
+        WorkshopDownloadCenterStore.replaceInMemory(listOf(previous))
+
+        val preparing = task(42u, 500, WorkshopDownloadTaskStatus.Queued).copy(
+            preparationStage = WorkshopDownloadPreparationStage.CheckingDependencies,
+        )
+        WorkshopDownloadCenterStore.beginLocalPreparation(preparing)
+        assertEquals(WorkshopDownloadTaskStatus.Queued, WorkshopDownloadCenterStore.find(42uL)?.status)
+
+        assertTrue(WorkshopDownloadCenterStore.cancelLocalPreparationTask(42uL))
+        assertFalse(WorkshopDownloadCenterStore.isPreparing(42uL))
+        assertEquals(WorkshopDownloadTaskStatus.Completed, WorkshopDownloadCenterStore.find(42uL)?.status)
+        assertEquals(100L, WorkshopDownloadCenterStore.find(42uL)?.updatedAtMillis)
+    }
+
+    @Test
+    fun failedPreparationTaskStaysInAttentionAcrossPollsAndYieldsToNewActiveDiskDownload() {
+        val preparing = task(77u, 100, WorkshopDownloadTaskStatus.Queued).copy(
+            preparationStage = WorkshopDownloadPreparationStage.CheckingDependencies,
+        )
+        WorkshopDownloadCenterStore.beginLocalPreparation(preparing)
+        WorkshopDownloadCenterStore.markLocalPreparationFailed(
+            publishedFileId = 77uL,
+            message = "前置检查失败：timeout",
+            errorMessage = "前置检查失败：timeout",
+            updatedAtMillis = 200L,
+        )
+
+        assertFalse(WorkshopDownloadCenterStore.isPreparing(77uL))
+        assertEquals(WorkshopDownloadTaskStatus.Failed, WorkshopDownloadCenterStore.taskStatuses[77uL])
+
+        // Disk poll with empty list keeps the failed preparation entry in Attention.
+        WorkshopDownloadCenterStore.replaceInMemory(emptyList())
+        val sections = downloadSections(WorkshopDownloadCenterStore.tasks)
+        assertEquals(listOf(77uL), sections.attention.map { it.publishedFileId })
+        assertEquals(WorkshopDownloadPreparationStage.Failed, sections.attention.single().preparationStage)
+
+        // If another flow starts a real active download on disk, the stale local failure yields to it.
+        WorkshopDownloadCenterStore.replaceInMemory(listOf(task(77u, 300, WorkshopDownloadTaskStatus.Downloading)))
+        assertEquals(WorkshopDownloadTaskStatus.Downloading, WorkshopDownloadCenterStore.find(77uL)?.status)
+        assertEquals(WorkshopDownloadPreparationStage.None, WorkshopDownloadCenterStore.find(77uL)?.preparationStage)
+    }
+
+    @Test
+    fun pendingPersistProtectsQueuedTaskUntilDiskCatchesUp() {
+        val preparing = task(55u, 100, WorkshopDownloadTaskStatus.Queued).copy(
+            preparationStage = WorkshopDownloadPreparationStage.CheckingDependencies,
+        )
+        WorkshopDownloadCenterStore.beginLocalPreparation(preparing)
+
+        val queued = task(55u, 200, WorkshopDownloadTaskStatus.Queued)
+        WorkshopDownloadCenterStore.promoteToPendingPersist(queued)
+        assertFalse(WorkshopDownloadCenterStore.isPreparing(55uL))
+
+        // Stale poll before disk write finishes must not drop the promoted queued task.
+        WorkshopDownloadCenterStore.replaceInMemory(emptyList())
+        assertEquals(listOf(55uL), WorkshopDownloadCenterStore.tasks.map { it.publishedFileId })
+
+        // Once disk catches up with a newer Resolving/Downloading state, disk wins cleanly.
+        val resolving = task(55u, 250, WorkshopDownloadTaskStatus.Resolving)
+        WorkshopDownloadCenterStore.replaceInMemory(listOf(resolving))
+        assertEquals(WorkshopDownloadTaskStatus.Resolving, WorkshopDownloadCenterStore.find(55uL)?.status)
+
+        // After disk caught up, removing from disk is respected.
+        WorkshopDownloadCenterStore.replaceInMemory(emptyList())
+        assertNull(WorkshopDownloadCenterStore.find(55uL))
+    }
+
+    @Test
+    fun localPreparationTaskDoesNotAffectNextQueuedOrPrioritizeOrder() {
+        val ready = task(1u, 200, WorkshopDownloadTaskStatus.Queued)
+        WorkshopDownloadCenterStore.replaceInMemory(listOf(ready))
+        val preparing = task(2u, 100, WorkshopDownloadTaskStatus.Queued).copy(
+            preparationStage = WorkshopDownloadPreparationStage.CheckingDependencies,
+        )
+        WorkshopDownloadCenterStore.beginLocalPreparation(preparing)
+
+        assertEquals(1uL, WorkshopDownloadCenterStore.nextQueuedTask()?.publishedFileId)
+        WorkshopDownloadCenterStore.moveQueuedTaskToFrontInMemory(2uL)
+        assertEquals(100L, WorkshopDownloadCenterStore.find(2uL)?.updatedAtMillis)
     }
 
     private fun assertOrder(vararg ids: ULong) {
