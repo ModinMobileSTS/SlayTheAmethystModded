@@ -33,6 +33,9 @@ internal class SteamCloudRemoteCommitStore(
         val expectedRemoteEntries: List<SteamCloudManifestEntry>,
         val deletedPaths: Set<String>,
         val requiresLocalInstall: Boolean = false,
+        val baseRemoteEntries: List<SteamCloudManifestEntry>? = null,
+        val allowPartialMergeRecovery: Boolean = false,
+        val requireExplicitResolution: Boolean = false,
     )
     private val json = Json { ignoreUnknownKeys = false; prettyPrint = true }
     companion object {
@@ -125,6 +128,22 @@ internal class SteamCloudRemoteCommitStore(
         saveBaseline()
         clear(expected)
     }
+    fun markRequireExplicitResolution(expected: Pending): Pending {
+        if (expected.requireExplicitResolution) return expected
+        val updated = expected.copy(requireExplicitResolution = true)
+        val interrupted = Thread.interrupted()
+        try {
+            persist {
+                check(expected.steamId64 == steamId && scoped() == expected) {
+                    "Cloud write journal changed before marking uncertain"
+                }
+                write(updated)
+            }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+        return updated
+    }
     fun preserveForExplicitResolution(pending: Pending) = persist {
         // Keep the active journal until atomically replaced by a new intent, or until
         // a cloud-wins local install actually commits. Process death must not unblock merge.
@@ -139,6 +158,28 @@ internal class SteamCloudRemoteCommitStore(
         val expected = pending.expectedRemoteEntries.associateBy { it.localRelativePath }
         return current.keys == expected.keys && expected.all { (path, entry) ->
             SteamCloudSyncPlanner.sameRemote(entry, current[path])
+        }
+    }
+
+    /**
+     * Proves an interrupted ordinary upload left every remote file at either its pre-upload
+     * state or this operation's own expected state, with no third-device divergence.
+     */
+    fun verifyPartial(pending: Pending, remote: SteamCloudManifestSnapshot): Boolean {
+        SteamCloudSyncPlanner.validateManifest(remote)
+        if (pending.steamId64 != remote.steamId64) return false
+        if (!pending.allowPartialMergeRecovery || pending.requireExplicitResolution || pending.requiresLocalInstall) {
+            return false
+        }
+        val baseEntries = pending.baseRemoteEntries ?: return false
+        val current = remote.entries.associateBy { it.localRelativePath }
+        val base = baseEntries.associateBy { it.localRelativePath }
+        val expected = pending.expectedRemoteEntries.associateBy { it.localRelativePath }
+        if (base.size != baseEntries.size || expected.size != pending.expectedRemoteEntries.size) return false
+        return (current.keys + base.keys + expected.keys).all { path ->
+            val actual = current[path]
+            SteamCloudSyncPlanner.sameRemote(actual, base[path]) ||
+                SteamCloudSyncPlanner.sameRemote(actual, expected[path])
         }
     }
 }

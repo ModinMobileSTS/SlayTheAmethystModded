@@ -47,4 +47,24 @@ class SteamCloudSyncProcessServiceTest {
         batch.finish(code, null, false, mergeAgain = { fail("infinite retry") }, publish = { assertEquals(code, it) })
         assertEquals(1, count)
     }
+    @Test fun stalePlanFromReturnedGameTriggersFreshMergePassOnce() {
+        assertTrue(SteamCloudSyncProcessService.isStalePlan(SteamCloudStalePlanException("changed")))
+        assertTrue(SteamCloudSyncProcessService.isStalePlan(
+            IllegalStateException("wrapper", SteamCloudStalePlanException("changed"))))
+        assertFalse(SteamCloudSyncProcessService.isStalePlan(IllegalStateException("unrelated")))
+
+        val failed = SteamCloudSyncProcessService.RESULT_FAILURE
+        val batch = SteamCloudReturnBatch("1", null).also { it.attach(42) }
+        var rechecks = 0
+        batch.finish(failed, null, false, mergeAgain = {
+            assertEquals(42L, it.returnedLaunch)
+            ++rechecks
+        }, publish = { fail("must recheck stale merge for returned game") }, allowStaleRecheck = true)
+        assertEquals(1, rechecks)
+        // Without a newer return, a repeated stale-plan failure must publish instead of looping.
+        var published: Int? = null
+        batch.finish(failed, null, false, mergeAgain = { fail("infinite retry") },
+            publish = { published = it }, allowStaleRecheck = true)
+        assertEquals(failed, published)
+    }
 }

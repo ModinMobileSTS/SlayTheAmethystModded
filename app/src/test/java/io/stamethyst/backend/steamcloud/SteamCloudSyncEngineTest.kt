@@ -635,13 +635,13 @@ class SteamCloudSyncEngineTest {
         assertEquals(1, engine(remote).run(frozen, null, SteamCloudSyncMode.MERGE).uploaded)
         assertEquals("new", remote.files[path])
     }
-    @Test fun newEngineCannotAssumeACrashedProcessStoppedBeforeBegin() {
+    @Test fun newEngineCannotAssumeACrashedForcedWriteStoppedBeforeBegin() {
         val remote = FakeRemote(); put(live, path, "new"); freeze()
         val journal = store().file
         val crash = Error("process stopped with durable intent")
         assertSame(crash, assertThrows(Error::class.java) {
             engine(remote, continueSync = { if (journal.isFile) throw crash else true })
-                .run(frozen, null, SteamCloudSyncMode.MERGE)
+                .run(frozen, null, SteamCloudSyncMode.LOCAL_WINS)
         })
         val uncertain = journal.readText()
         assertThrows(SteamCloudPushReconciliationException::class.java) {
@@ -649,11 +649,86 @@ class SteamCloudSyncEngineTest {
         }
         assertEquals(0, remote.beginCount); assertEquals(uncertain, journal.readText())
     }
+    @Test fun interruptedMergeUploadWithUnchangedRemoteRecoversWithoutConflict() {
+        val remote = FakeRemote(); put(live, path, "old"); remote.files[path] = "old"
+        val old = baseline(remote); put(live, path, "new"); freeze()
+        val journal = store().file
+        val crash = Error("process killed during upload")
+        assertSame(crash, assertThrows(Error::class.java) {
+            engine(remote, continueSync = { if (journal.isFile) throw crash else true })
+                .run(frozen, old, SteamCloudSyncMode.MERGE)
+        })
+        assertTrue(journal.isFile)
+        val result = engine(remote).run(frozen, old, SteamCloudSyncMode.MERGE)
+        assertEquals(1, result.uploaded); assertTrue(result.plan.conflicts.isEmpty())
+        assertEquals("new", remote.files[path]); assertFalse(journal.exists())
+        assertEquals(localEntries(), savedBaseline().localEntries)
+    }
+    @Test fun interruptedMergeUploadWithPartialCommitReconcilesBaselineAndUploadsRemaining() {
+        val other = "preferences/STSPlayer"
+        val remote = FakeRemote()
+        put(live, path, "save-v1"); put(live, other, "pref-v1")
+        remote.files[path] = "save-v1"; remote.files[other] = "pref-v1"
+        val old = baseline(remote)
+        put(live, path, "save-v2"); put(live, other, "pref-v2"); freeze()
+        var uploaded = 0
+        remote.onUpload = { candidate ->
+            // Simulate Steam committing file 1 before the process dies prior to file 2.
+            if (++uploaded == 1) {
+                remote.files[candidate.localRelativePath] = File(frozen, candidate.localRelativePath).readText()
+            } else {
+                throw Error("process killed mid-batch")
+            }
+        }
+        assertThrows(Error::class.java) { engine(remote).run(frozen, old, SteamCloudSyncMode.MERGE) }
+        assertTrue(store().hasPending())
+        // Even if the player modifies the already-committed file locally before rechecking,
+        // partial baseline reconciliation prevents a false BOTH_CHANGED conflict.
+        put(live, other, "pref-v3"); frozen.deleteRecursively(); freeze()
+        remote.onUpload = {}
+        val recovered = engine(remote).run(frozen, old, SteamCloudSyncMode.MERGE)
+        assertTrue(recovered.plan.conflicts.isEmpty())
+        assertEquals(2, recovered.uploaded)
+        assertEquals("save-v2", remote.files[path]); assertEquals("pref-v3", remote.files[other])
+        assertFalse(store().hasPending()); assertEquals(localEntries(), savedBaseline().localEntries)
+    }
+    @Test fun interruptedMergeUploadFailsClosedWhenAnotherDeviceMutatedRemote() {
+        val remote = FakeRemote(); put(live, path, "old"); remote.files[path] = "old"
+        val old = baseline(remote); put(live, path, "local-v2"); freeze()
+        val journal = store().file
+        assertThrows(Error::class.java) {
+            engine(remote, continueSync = { if (journal.isFile) throw Error("killed") else true })
+                .run(frozen, old, SteamCloudSyncMode.MERGE)
+        }
+        remote.files[path] = "other-device"
+        assertThrows(SteamCloudPushReconciliationException::class.java) {
+            engine(remote).run(frozen, old, SteamCloudSyncMode.MERGE)
+        }
+        assertEquals(0, remote.beginCount); assertTrue(store().hasPending())
+    }
+    @Test fun cancelledMergeUploadAbortsIdleBatchAndRecoversOnNextMerge() {
+        val other = "preferences/STSPlayer"
+        val remote = FakeRemote()
+        put(live, path, "save-v1"); put(live, other, "pref-v1")
+        remote.files[path] = "save-v1"; remote.files[other] = "pref-v1"
+        val old = baseline(remote)
+        put(live, path, "save-v2"); put(live, other, "pref-v2"); freeze()
+        var active = true
+        remote.onUpload = { active = false }
+        assertThrows(CancellationException::class.java) {
+            engine(remote, continueSync = { active }).run(frozen, old, SteamCloudSyncMode.MERGE)
+        }
+        assertEquals(1, remote.abortCount); assertTrue(store().hasPending())
+        val recovered = engine(remote).run(frozen, old, SteamCloudSyncMode.MERGE)
+        assertEquals(2, recovered.uploaded); assertTrue(recovered.plan.conflicts.isEmpty())
+        assertEquals("save-v2", remote.files[path]); assertEquals("pref-v2", remote.files[other])
+        assertFalse(store().hasPending())
+    }
     @Test fun cancellationInsideBeginWithoutBatchIdProtectsJournalEvenIfNextOverrideIsCancelled() {
         val remote = FakeRemote(); put(live, path, "new"); freeze()
         val journal = store().file
         remote.onBegin = { throw CancellationException("received begin but lost reply") }
-        assertThrows(CancellationException::class.java) { engine(remote).run(frozen, null, SteamCloudSyncMode.MERGE) }
+        assertThrows(CancellationException::class.java) { engine(remote).run(frozen, null, SteamCloudSyncMode.LOCAL_WINS) }
         val uncertain = journal.readText()
         remote.onBegin = {}
         assertThrows(CancellationException::class.java) {
@@ -799,6 +874,45 @@ class SteamCloudSyncEngineTest {
         try { engine(remote).run(frozen, null, SteamCloudSyncMode.MERGE); fail() } catch (_: SteamCloudPushReconciliationException) { }
         assertEquals(1, remote.beginCount)
     }
+    @Test fun immediateLaunchMidMultiFileDownloadDefersBeforeRemainingDownloads() {
+        val other = "preferences/STSPlayer"
+        val remote = FakeRemote()
+        put(live, path, "old-save"); put(live, other, "old-pref")
+        remote.files[path] = "old-save"; remote.files[other] = "old-pref"
+        val old = baseline(remote)
+        remote.files[path] = "new-save"; remote.files[other] = "new-pref"; freeze()
+        var launchRequested = false
+        remote.afterDownload = { launchRequested = true }
+        assertThrows(SteamCloudLiveSaveInUseException::class.java) {
+            engine(remote).run(frozen, old, SteamCloudSyncMode.MERGE, shouldDeferLocalChanges = { launchRequested })
+        }
+        assertEquals(1, remote.downloadCount)
+        assertEquals("old-save", File(live, path).readText()); assertEquals("old-pref", File(live, other).readText())
+    }
+    @Test fun mixedSyncStopsBeforeRemoteWritesWhenLocalChangedDuringDownload() {
+        val other = "preferences/STSPlayer"
+        val remote = FakeRemote()
+        put(live, path, "old-save"); put(live, other, "old-pref")
+        remote.files[path] = "old-save"; remote.files[other] = "old-pref"
+        val old = baseline(remote)
+        put(live, path, "new-save"); remote.files[other] = "new-pref"; freeze()
+        // Simulate a game starting, editing an unrelated file, and exiting before the download finishes.
+        remote.afterDownload = { put(live, "preferences/STSSound", "changed-in-game") }
+        assertThrows(SteamCloudStalePlanException::class.java) {
+            engine(remote).run(frozen, old, SteamCloudSyncMode.MERGE)
+        }
+        assertEquals(0, remote.beginCount); assertFalse(store().hasPending())
+        assertEquals("old-save", remote.files[path]); assertEquals("old-pref", File(live, other).readText())
+    }
+    @Test fun pureUploadFinalizingPhasesKeepPushDirection() {
+        val remote = FakeRemote(); put(live, path, "old"); remote.files[path] = "old"
+        val old = baseline(remote); put(live, path, "new"); freeze()
+        val directions = mutableListOf<SteamCloudSyncDirection>()
+        SteamCloudSyncEngine(root, live, state, remote, store(), emptySet(), progress = { directions += it.direction })
+            .run(frozen, old, SteamCloudSyncMode.MERGE)
+        assertTrue(directions.isNotEmpty())
+        assertTrue(directions.all { it == SteamCloudSyncDirection.PUSH_LOCAL_TO_CLOUD })
+    }
 
     internal class FakeRemote : SteamCloudSyncTransport {
         val files = linkedMapOf<String, String>()
@@ -810,6 +924,7 @@ class SteamCloudSyncEngineTest {
         var beforeManifest: (Int) -> Unit = {}; var afterCommit: () -> Unit = {}
         var afterDownload: () -> Unit = {}
         var onBegin: () -> Unit = {}
+        var onUpload: (SteamCloudUploadCandidate) -> Unit = {}
         var steamId64 = "1"
         override fun manifest(): SteamCloudManifestSnapshot {
             beforeManifest(++manifestCount)
@@ -832,6 +947,7 @@ class SteamCloudSyncEngineTest {
         }
         override fun upload(candidate: SteamCloudUploadCandidate, source: File, batch: Long) {
             if (failUpload) throw IOException("upload failed")
+            onUpload(candidate)
             uploads[candidate.localRelativePath] = source.readText()
         }
         override fun delete(path: String, batch: Long) { deletes += requireNotNull(SteamCloudPathMapper.mapRemotePath(path)).localRelativePath }

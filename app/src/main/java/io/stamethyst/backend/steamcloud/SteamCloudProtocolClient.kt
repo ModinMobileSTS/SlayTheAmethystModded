@@ -215,6 +215,21 @@ internal class SteamCloudProtocolClient(
         SteammessagesCloudSteamclient.CCloud_CompleteAppUploadBatch_Response.parser(),
     )
 
+    fun abortAppUploadBatch(
+        request: SteammessagesCloudSteamclient.CCloud_CompleteAppUploadBatch_Request,
+        timeoutMs: Long = 3_000L,
+    ) = cloudRpcCooldown.call(checkNotNull(loggedOnId) { "Cloud file request requires logon" }) {
+        runBlocking {
+            withTimeoutOrNull(timeoutMs) {
+                session.callServiceMethod(
+                    "Cloud.CompleteAppUploadBatchBlocking#1",
+                    request,
+                    SteammessagesCloudSteamclient.CCloud_CompleteAppUploadBatch_Response.parser(),
+                )
+            } ?: throw java.net.SocketTimeoutException("Timed out aborting Steam Cloud upload batch")
+        }
+    }
+
     private fun <T : com.google.protobuf.MessageLite> service(
         method: String,
         request: com.google.protobuf.MessageLite,

@@ -98,4 +98,40 @@ class SteamCloudRemoteCommitStoreTest {
         assertNotEquals(SteamCloudRemoteCommitStore(temp.root, "1").file,
             SteamCloudRemoteCommitStore(temp.root, "18446744073709551615").file)
     }
+    @Test fun verifyPartialAcceptsOnlyAllowedSubsetsAndRejectsMarkedOrDivergedRecords() {
+        fun entry(path: String, sha1: String) = SteamCloudManifestEntry(
+            requireNotNull(SteamCloudPathMapper.buildRemotePath(path)), path,
+            requireNotNull(SteamCloudPathMapper.mapLocalRelativePath(path)).rootKind,
+            4L, 1L, "pc", "Persisted", sha1,
+        )
+        fun snap(vararg entries: SteamCloudManifestEntry) =
+            SteamCloudManifestSnapshot(1L, entries.size, 0, 0, entries.toList(), emptyList(), steamId64 = "1")
+
+        val store = SteamCloudRemoteCommitStore(temp.root, "1")
+        val baseA = entry("saves/A.autosave", "aaa1")
+        val baseB = entry("saves/B.autosave", "bbb1")
+        val nextA = entry("saves/A.autosave", "aaa2")
+        val nextB = entry("saves/B.autosave", "bbb2")
+        val pending = SteamCloudRemoteCommitStore.Pending(
+            steamId64 = "1",
+            localEntries = emptyList(),
+            priorBaseline = null,
+            expectedRemoteEntries = listOf(nextA, nextB),
+            deletedPaths = emptySet(),
+            baseRemoteEntries = listOf(baseA, baseB),
+            allowPartialMergeRecovery = true,
+        )
+        store.prepareBeforeBegin(pending, null) {}
+
+        assertTrue(store.verifyPartial(pending, snap(baseA, baseB)))
+        assertTrue(store.verifyPartial(pending, snap(nextA, baseB)))
+        assertFalse(store.verifyPartial(pending, snap(entry("saves/A.autosave", "other"), baseB)))
+        assertFalse(store.verifyPartial(pending.copy(allowPartialMergeRecovery = false), snap(baseA, baseB)))
+        assertFalse(store.verifyPartial(pending.copy(baseRemoteEntries = null), snap(baseA, baseB)))
+
+        val marked = store.markRequireExplicitResolution(pending)
+        assertTrue(marked.requireExplicitResolution)
+        assertEquals(marked, store.read())
+        assertFalse(store.verifyPartial(marked, snap(baseA, baseB)))
+    }
 }

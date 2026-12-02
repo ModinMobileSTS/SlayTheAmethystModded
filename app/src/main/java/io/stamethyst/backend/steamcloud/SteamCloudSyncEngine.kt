@@ -95,6 +95,7 @@ internal class SteamCloudSyncEngine(
                 SteamCloudSyncPhase.DOWNLOADING, 0, downloads.size, "")
             downloads.forEachIndexed { index, change ->
                 checkCancelled()
+                requireLocalChangesAllowed()
                 report(SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL, SteamCloudSyncPhase.DOWNLOADING,
                     index, downloads.size, change.localRelativePath)
                 change.currentRemote?.takeIf { it.isLive }?.let { entry ->
@@ -105,6 +106,7 @@ internal class SteamCloudSyncEngine(
                     val downloaded = SteamCloudLocalSnapshotCollector.collectFile(File(work, "download"), entry.localRelativePath)
                     check(SteamCloudSyncPlanner.matches(downloaded, entry)) { "Downloaded save failed verification" }
                 }
+                requireLocalChangesAllowed()
                 report(SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL, SteamCloudSyncPhase.DOWNLOADING,
                     index + 1, downloads.size, change.localRelativePath)
             }
@@ -112,9 +114,12 @@ internal class SteamCloudSyncEngine(
             // A launch request can arrive while downloading. Stop before starting a mixed remote
             // write batch; do not manufacture an uncertain cloud commit for deferred local work.
             requireLocalChangesAllowed()
+            val remoteWrites = plan.uploadCandidates.isNotEmpty() || plan.remoteDeleteCandidates.isNotEmpty()
+            if (downloads.isNotEmpty() && remoteWrites && !sameLocalSet(originalLive, collect(liveRoot))) {
+                throw SteamCloudStalePlanException("Local saves changed during download; no local files were replaced.")
+            }
             requireUnchanged(remote, readRemote())
             var finalRemote = remote
-            val remoteWrites = plan.uploadCandidates.isNotEmpty() || plan.remoteDeleteCandidates.isNotEmpty()
             var journalToClear = unresolved
             unresolved?.let(pendingStore::preserveForExplicitResolution)
             if (remoteWrites) {
@@ -129,7 +134,10 @@ internal class SteamCloudSyncEngine(
                 val pending = SteamCloudRemoteCommitStore.Pending(steamId64 = remote.steamId64,
                     localEntries = local, priorBaseline = prior, expectedRemoteEntries = expected.values.toList(),
                     deletedPaths = plan.remoteDeleteCandidates.mapTo(linkedSetOf()) { it.localRelativePath },
-                    requiresLocalInstall = requiresLocalInstall)
+                    requiresLocalInstall = requiresLocalInstall,
+                    baseRemoteEntries = remote.entries,
+                    allowPartialMergeRecovery = (mode == SteamCloudSyncMode.MERGE || mode == SteamCloudSyncMode.UPLOAD_ONLY) &&
+                        !requiresLocalInstall)
                 val uploadPaths = plan.uploadCandidates.map { it.remotePath }
                 val deletePaths = plan.remoteDeleteCandidates.map { it.remotePath }
                 pendingStore.prepareBeforeBegin(pending, unresolved, ::checkCancelled)
@@ -165,24 +173,40 @@ internal class SteamCloudSyncEngine(
                     idleBatch = null
                     var completionError: Exception? = null
                     try { transport.complete(batch) } catch (error: Exception) {
-                        if (!SteamCloudFailureClassifier.mayVerifyFailedCompletion(error)) throw error
+                        if (!SteamCloudFailureClassifier.mayVerifyFailedCompletion(error)) {
+                            if (SteamCloudFailureClassifier.classify(error) != SteamCloudFailureCategory.CANCELLED) {
+                                pendingStore.markRequireExplicitResolution(pending)
+                            }
+                            throw error
+                        }
                         completionError = error
                     }
                     checkCancelled()
                     // Both normal and forced uploads use exactly the same post-commit verification.
                     finalRemote = readRemote()
                     if (!pendingStore.verify(pending, finalRemote)) {
+                        pendingStore.markRequireExplicitResolution(pending)
                         throw SteamCloudPushReconciliationException("Cloud commit could not be verified; recheck before resolving.", completionError)
                     }
                 } catch (error: Exception) {
-                    if (SteamCloudFailureClassifier.classify(error) != SteamCloudFailureCategory.CANCELLED) {
-                        idleBatch?.let { runCatching { transport.abort(it) } }
+                    idleBatch?.let { batchId ->
+                        val interrupted = Thread.interrupted()
+                        try {
+                            runCatching { transport.abort(batchId) }
+                        } finally {
+                            if (interrupted) Thread.currentThread().interrupt()
+                        }
                     }
                     // The journal remains even after abort: other RPCs may have succeeded.
                     throw error
                 }
             }
-            report(SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL, SteamCloudSyncPhase.PREPARING_LOCAL_COMMIT, 0, 0, "")
+            val commitDirection = if (downloads.isEmpty() && !requiresLocalInstall && !metadataRequiresLiveLease) {
+                SteamCloudSyncDirection.PUSH_LOCAL_TO_CLOUD
+            } else {
+                SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL
+            }
+            report(commitDirection, SteamCloudSyncPhase.PREPARING_LOCAL_COMMIT, 0, 0, "")
             val finalLocal = local.associateBy { it.localRelativePath }.toMutableMap()
             val downloadedEntries = collect(File(work, "download")).associateBy { it.localRelativePath }
             downloads.forEach { change ->
@@ -213,11 +237,11 @@ internal class SteamCloudSyncEngine(
                 SteamCloudPathReplacement(stagedManifest, File(stateRoot, "manifest.json")))
             // Do not hold the live-save lease across network RPCs. Steam exposes no conditional
             // write token here: this is an optimistic race check, not a distributed lock.
-            report(SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL, SteamCloudSyncPhase.RECHECKING_REMOTE, 0, 0, "")
+            report(commitDirection, SteamCloudSyncPhase.RECHECKING_REMOTE, 0, 0, "")
             requireUnchanged(finalRemote, readRemote())
             val apply = {
                 checkCancelled()
-                report(SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL, SteamCloudSyncPhase.RECHECKING_LOCAL, 0, 0, "")
+                report(commitDirection, SteamCloudSyncPhase.RECHECKING_LOCAL, 0, 0, "")
                 if (downloads.isNotEmpty() || requiresLocalInstall) {
                     val liveDirectories = hashSetOf<String>()
                     if (!sameLocalSet(originalLive, collect(liveRoot, liveDirectories))) {
@@ -227,12 +251,12 @@ internal class SteamCloudSyncEngine(
                         SteamCloudSyncPlanner.validatePathTree(downloads.map { it.localRelativePath }, liveDirectories)
                     }
                 }
-                report(SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL, SteamCloudSyncPhase.SAVING_SYNC_STATE, 0, 0, "")
+                report(commitDirection, SteamCloudSyncPhase.SAVING_SYNC_STATE, 0, 0, "")
                 transact {
                     // The Android adapter serializes this check and commit with the control file
                     // update made by an immediate launch, in addition to the game's live lease.
                     requireLocalChangesAllowed()
-                    report(SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL,
+                    report(commitDirection,
                         if (downloads.isNotEmpty() || requiresLocalInstall) SteamCloudSyncPhase.APPLYING_TO_LOCAL
                         else SteamCloudSyncPhase.SAVING_SYNC_STATE, 0, 0, "")
                     SteamCloudFileTransaction.execute(File(stateRoot, "transactions-v2"), storageRoot,
@@ -241,10 +265,10 @@ internal class SteamCloudSyncEngine(
                 }
             }
             if (downloads.isNotEmpty() || metadataRequiresLiveLease || requiresLocalInstall) {
-                report(SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL, SteamCloudSyncPhase.WAITING_FOR_LOCAL_ACCESS, 0, 0, "")
+                report(commitDirection, SteamCloudSyncPhase.WAITING_FOR_LOCAL_ACCESS, 0, 0, "")
                 mutate(apply)
             } else apply()
-            report(SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL, SteamCloudSyncPhase.CLEANING_UP, 0, 0, "")
+            report(commitDirection, SteamCloudSyncPhase.CLEANING_UP, 0, 0, "")
             journalToClear?.let(pendingStore::clear)
             return Result(plan, plan.uploadCandidates.size, plan.remoteDeleteCandidates.size,
                 downloads.count { it.currentRemote?.isLive == true })
@@ -257,12 +281,17 @@ internal class SteamCloudSyncEngine(
     private fun preparePlan(local: List<SteamCloudLocalFileSnapshotEntry>, remote: SteamCloudManifestSnapshot,
         baseline: SteamCloudSyncBaseline?, mode: SteamCloudSyncMode, directories: Set<String>): PreparedPlan {
         val pending = pendingStore.read()
-        val recovered = pending?.takeIf {
-            pendingStore.verify(it, remote) && (!it.requiresLocalInstall || sameLocalSet(it.localEntries, collect(liveRoot)))
-        }?.let {
-            SteamCloudSyncPlanner.reconcileBaseline(it.priorBaseline, it.localEntries, remote, it.deletedPaths)
-        }
-        val prior = recovered ?: baseline
+        val fullMatch = pending != null && pendingStore.verify(pending, remote) &&
+            (!pending.requiresLocalInstall || sameLocalSet(pending.localEntries, collect(liveRoot)))
+        val partialMatch = !fullMatch && pending != null && pendingStore.verifyPartial(pending, remote)
+        val recovered = if (pending != null && (fullMatch || partialMatch)) {
+            SteamCloudSyncPlanner.reconcileBaseline(pending.priorBaseline, pending.localEntries, remote, pending.deletedPaths)
+        } else null
+        val shouldPersistRecovered = recovered != null && (fullMatch || pending?.priorBaseline != null ||
+            recovered.localEntries.isNotEmpty() || recovered.remoteEntries.isNotEmpty())
+        val prior = if (recovered != null) {
+            if (shouldPersistRecovered) recovered else null
+        } else baseline
         // Reject ambiguous paths before installing even a verified recovery baseline, or
         // allowing an explicit choice to supersede an unverified journal.
         val plan = SteamCloudSyncPlanner.buildUploadPlan(System.currentTimeMillis(), local, remote, prior, mode,
@@ -270,7 +299,12 @@ internal class SteamCloudSyncEngine(
         if (recovered != null) {
             transact {
                 pendingStore.finishVerifiedRecovery(requireNotNull(pending)) {
-                    SteamCloudAtomicFileStore.writeTextWithoutBackup(File(stateRoot, "sync-baseline.json"), json.encodeToString(recovered))
+                    if (shouldPersistRecovered) {
+                        SteamCloudAtomicFileStore.writeTextWithoutBackup(
+                            File(stateRoot, "sync-baseline.json"),
+                            json.encodeToString(recovered),
+                        )
+                    }
                 }
             }
         } else if (pending != null && mode != SteamCloudSyncMode.LOCAL_WINS && mode != SteamCloudSyncMode.CLOUD_WINS) {

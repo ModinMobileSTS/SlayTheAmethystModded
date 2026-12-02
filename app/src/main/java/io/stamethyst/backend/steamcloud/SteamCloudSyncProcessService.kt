@@ -166,7 +166,9 @@ class SteamCloudSyncProcessService : Service() {
         internal fun shouldDeferForLiveSaveLease(error: Throwable): Boolean =
             generateSequence(error) { it.cause?.takeUnless { next -> next === it } }.take(12).any { it is SteamCloudLiveSaveInUseException }
         internal fun requiresResolution(error: Throwable): Boolean =
-            generateSequence(error) { it.cause }.take(12).any { it is SteamCloudPushReconciliationException }
+            generateSequence(error) { it.cause?.takeUnless { next -> next === it } }.take(12).any { it is SteamCloudPushReconciliationException }
+        internal fun isStalePlan(error: Throwable): Boolean =
+            generateSequence(error) { it.cause?.takeUnless { next -> next === it } }.take(12).any { it is SteamCloudStalePlanException }
         internal fun failureEvent(error: Exception, mode: SteamCloudSyncMode, cancelled: Boolean): Pair<Int, SteamCloudFailureCategory> {
             val failure = SteamCloudFailureClassifier.classify(error)
             val category = if (cancelled && failure != SteamCloudFailureCategory.JOURNAL_PERSISTENCE)
@@ -212,10 +214,10 @@ class SteamCloudSyncProcessService : Service() {
             val snapshotActive = latest?.let { isActiveEvent(it.getInt(EXTRA_EVENT_RESULT_CODE)) } ?: (saved?.active == true)
             if (!running && snapshotActive && snapshot != null) {
                 snapshot = event(snapshot.getString(EXTRA_OPERATION_ID).orEmpty(), snapshot.getLong(EXTRA_EVENT_SEQUENCE) + 1,
-                    RESULT_FAILURE, Bundle().apply {
+                    RESULT_CANCELLED, Bundle().apply {
                         putString(EXTRA_ACCOUNT_STEAM_ID, snapshot?.getString(EXTRA_ACCOUNT_STEAM_ID).orEmpty())
-                        putString(EXTRA_ERROR_SUMMARY, "Cloud synchronization was interrupted; recheck to recover safely.")
-                        putString(EXTRA_FAILURE_CATEGORY, SteamCloudFailureCategory.CLOUD_CONFLICT.name)
+                        putString(EXTRA_ERROR_SUMMARY, getString(R.string.main_steam_cloud_sync_cancelled_summary))
+                        putString(EXTRA_FAILURE_CATEGORY, SteamCloudFailureCategory.CANCELLED.name)
                     })
                 runCatching { SteamCloudServiceStateStore.forContext(this).write(snapshot, false) }
                     .onFailure { android.util.Log.w("SteamCloudState", "Cannot persist interrupted UI state", it) }
@@ -319,6 +321,7 @@ class SteamCloudSyncProcessService : Service() {
         }
         var terminalCode = RESULT_FAILURE
         var terminalData = Bundle.EMPTY
+        var allowStaleRecheck = false
         fun finish(code: Int, data: Bundle) { terminalCode = code; terminalData = data }
         val mode = request.mode
         try {
@@ -370,6 +373,7 @@ class SteamCloudSyncProcessService : Service() {
                 putInt(EXTRA_APPLIED_FILE_COUNT, result.downloaded)
             })
         } catch (error: Exception) {
+            allowStaleRecheck = mode == SteamCloudSyncMode.MERGE && isStalePlan(error) && !requiresResolution(error)
             val (code, category) = failureEvent(error, mode, destroyed || cancelled.get())
             finish(code,
                 Bundle().apply {
@@ -407,7 +411,8 @@ class SteamCloudSyncProcessService : Service() {
                     } catch (error: Exception) {
                         complete(RESULT_FAILURE, Bundle().apply { putString(EXTRA_ERROR_SUMMARY, error.message) })
                     }
-                }, publish = { code -> complete(code, if (code == terminalCode) terminalData else Bundle.EMPTY) })
+                }, publish = { code -> complete(code, if (code == terminalCode) terminalData else Bundle.EMPTY) },
+                    allowStaleRecheck = allowStaleRecheck)
             }
         }
     }

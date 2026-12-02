@@ -1328,7 +1328,13 @@ public final class SteamCloudClient implements AutoCloseable {
                 .setBatchId(batchId)
                 .setBatchEresult(batchResult.code())
                 .build();
-        writeRpc(SteamCloudWriteRpc.COMPLETE_BATCH, () -> protocolClient.completeAppUploadBatch(request));
+        if (batchResult == EResult.OK) {
+            writeRpc(SteamCloudWriteRpc.COMPLETE_BATCH, () -> protocolClient.completeAppUploadBatch(request));
+        } else {
+            // Aborting a failed or cancelled batch is bounded best-effort cleanup; never stall
+            // cancellation on write-RPC backoff or fail because the sync switch was just disabled.
+            protocolClient.abortAppUploadBatch(request, 3_000L);
+        }
         recordDiagnosticEvent("completeappuploadbatch success batchId=" + batchId + " result=" + batchResult);
     }
 

@@ -28,9 +28,11 @@ internal class SteamCloudReturnBatch(val steamId: String, initialReturn: Long?, 
     }
 
     /** Never swallow failures/conflicts or replay their operation/override. Only a new return
-     * can consume another pass; ordinary attach/query does not change [requested]. */
+     * can consume another pass; ordinary attach/query does not change [requested]. A stale merge
+     * snapshot caused by a game session that already returned may safely recheck on fresh saves. */
     fun finish(code: Int, plan: SteamCloudUploadPlan?, cancelled: Boolean,
-        mergeAgain: (SteamCloudServicePass) -> Unit, publish: (Int) -> Unit) {
+        mergeAgain: (SteamCloudServicePass) -> Unit, publish: (Int) -> Unit,
+        allowStaleRecheck: Boolean = false) {
         val canRecheck = when (code) {
             SteamCloudSyncProcessService.RESULT_AUTO_SYNC_COMPLETED,
             SteamCloudSyncProcessService.RESULT_LOCAL_OVERRIDE_COMPLETED,
@@ -38,6 +40,7 @@ internal class SteamCloudReturnBatch(val steamId: String, initialReturn: Long?, 
             SteamCloudSyncProcessService.RESULT_UP_TO_DATE,
             SteamCloudSyncProcessService.RESULT_DEFERRED -> true
             SteamCloudSyncProcessService.RESULT_PLAN_READY -> plan != null && plan.conflicts.isEmpty()
+            SteamCloudSyncProcessService.RESULT_FAILURE -> allowStaleRecheck
             else -> false
         }
         if (checking != requested && canRecheck) {
