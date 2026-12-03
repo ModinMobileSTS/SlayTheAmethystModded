@@ -336,6 +336,73 @@ class SharedSteamCmSessionTest {
         assertTrue(received.contains(account.steamId to SteamPacketCodec.emsgClientPersonaState))
     }
 
+    @Test fun rateLimitAppliesThirtyMinuteCooldownAcrossAccountsAndSurvivesStaleTransportReset() = runBlocking {
+        var nowNanos = 1_000_000_000L
+        var created = 0
+        var saved: SteamAccountSession? = account
+        val failed = FakeSession { throw SteamAuthenticationException(87, "AccountLoginDeniedThrottle") }
+        val recovered = FakeSession()
+        val shared = SharedSteamCmSession(
+            sessionFactory = { if (created++ == 0) failed else recovered },
+            accountProvider = { saved },
+            clockNanos = { nowNanos },
+        )
+
+        assertTrue(
+            runCatching { shared.asCmSession().connectWithRefreshToken(servers, account) }
+                .exceptionOrNull()?.isSteamLoginRateLimited() == true
+        )
+        assertEquals(1, created)
+
+        // Even another account or anonymous logon on the same IP is blocked during the 30-minute window.
+        nowNanos += 29L * 60L * 1_000_000_000L
+        saved = account.copy(steamId = account.steamId + 1, refreshToken = "other-token")
+        assertTrue(runCatching { shared.asCmSession().connectWithRefreshToken(servers, saved!!) }.isFailure)
+        saved = null
+        assertTrue(runCatching { shared.asCmSession().connectAnonymous(servers) }.isFailure)
+        shared.resetStaleTransport(null)
+        assertTrue(runCatching { shared.asCmSession().connectAnonymous(servers) }.isFailure)
+        assertEquals(1, created)
+
+        // After 30 minutes, logon is allowed again.
+        nowNanos += 60L * 1_000_000_000L
+        shared.asCmSession().connectAnonymous(servers)
+        assertEquals(2, created)
+    }
+
+    @Test fun loginGateBlocksBeforeTransportCreationAndRecordsFailures() = runBlocking {
+        var blocked = false
+        val failedEvents = mutableListOf<Throwable>()
+        var created = 0
+        val gate = object : SteamCmLoginGate {
+            override fun checkAllowed(account: SteamAccountSession?) {
+                if (blocked) throw SteamLoginRateLimitCooldownException(84, 60_000L)
+            }
+            override fun onLogonFailed(account: SteamAccountSession?, error: Throwable) {
+                failedEvents += error
+                if (error.isSteamLoginRateLimited()) blocked = true
+            }
+        }
+        val shared = SharedSteamCmSession(
+            sessionFactory = {
+                created++
+                FakeSession { throw SteamAuthenticationException(84, "RateLimitExceeded") }
+            },
+            accountProvider = { account },
+            loginGate = gate,
+        )
+
+        assertTrue(runCatching { shared.asCmSession().connectWithRefreshToken(servers, account) }.isFailure)
+        assertEquals(1, created)
+        assertEquals(1, failedEvents.size)
+
+        // Second call is stopped by loginGate before constructing another transport or recording again.
+        val second = runCatching { shared.asCmSession().connectWithRefreshToken(servers, account) }.exceptionOrNull()
+        assertTrue(second is SteamLoginRateLimitCooldownException)
+        assertEquals(1, created)
+        assertEquals(1, failedEvents.size)
+    }
+
     private suspend fun assertRevoked(block: suspend () -> Unit) {
         try { block(); fail("Expected terminal revocation") } catch (_: SteamSessionRevokedException) { }
     }

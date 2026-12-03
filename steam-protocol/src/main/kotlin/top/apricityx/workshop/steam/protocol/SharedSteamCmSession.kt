@@ -26,6 +26,7 @@ class SharedSteamCmSession(
     private val sessionFactory: () -> SteamCmSession,
     private val accountProvider: suspend () -> SteamAccountSession?,
     private val clockNanos: () -> Long = System::nanoTime,
+    private val loginGate: SteamCmLoginGate? = null,
 ) {
     private val mutex = Mutex()
     private val stateLock = Any()
@@ -39,6 +40,7 @@ class SharedSteamCmSession(
     private data class FailedLogon(val account: SteamAccountSession?, val error: Exception, val retryAfterNanos: Long)
 
     companion object {
+        internal const val RATE_LIMIT_COOLDOWN_NANOS = 30L * 60L * 1_000_000_000L
         internal const val AUTH_FAILURE_COOLDOWN_NANOS = 30_000_000_000L
         internal const val TRANSIENT_FAILURE_COOLDOWN_NANOS = 2_000_000_000L
     }
@@ -105,9 +107,20 @@ class SharedSteamCmSession(
         if (requestedAccount != null && !sameAccount(requestedAccount, account)) {
             throw SteamSessionRevokedException()
         }
+        // Reuse an already-established transport for the current account without re-entering logon gating.
+        val existingSession = synchronized(stateLock) {
+            checkActive()
+            if (sameAccount(loggedOnAccount, account)) underlying?.currentSession?.value else null
+        }
+        if (existingSession != null) {
+            return@withLock existingSession
+        }
+        // Check cross-process rate-limit / credential circuit breaker before opening any transport.
+        loginGate?.checkAllowed(account)
         // Queued callers must not turn one failed logon into an authentication storm.
         failedLogon?.let { failure ->
-            if (sameAccount(failure.account, account) && clockNanos() < failure.retryAfterNanos) throw failure.error
+            val applies = failure.error.isSteamLoginRateLimited() || sameAccount(failure.account, account)
+            if (applies && clockNanos() < failure.retryAfterNanos) throw failure.error
         }
         if (!sameAccount(loggedOnAccount, account)) {
             synchronized(stateLock) {
@@ -129,18 +142,30 @@ class SharedSteamCmSession(
                 loggedOnAccount = account
                 failedLogon = null
             }
+            runCatching { loginGate?.onLogonSucceeded(account) }
             result
         } catch (error: Exception) {
             // A cancelled/failed logon must not leave an account-bearing retry plan behind.
+            val gateBlocked = error.isSteamLoginGateBlocked()
+            if (!revoked &&
+                !gateBlocked &&
+                error !is java.util.concurrent.CancellationException &&
+                error !is InterruptedException &&
+                error !is SteamSessionRevokedException
+            ) {
+                runCatching { loginGate?.onLogonFailed(account, error) }
+            }
             synchronized(stateLock) {
                 if (!revoked &&
+                    !gateBlocked &&
                     error !is java.util.concurrent.CancellationException &&
+                    error !is InterruptedException &&
                     error !is SteamSessionRevokedException
                 ) {
-                    val cooldownNanos = if (error is SteamAuthenticationException) {
-                        AUTH_FAILURE_COOLDOWN_NANOS
-                    } else {
-                        TRANSIENT_FAILURE_COOLDOWN_NANOS
+                    val cooldownNanos = when {
+                        error.isSteamLoginRateLimited() -> RATE_LIMIT_COOLDOWN_NANOS
+                        error is SteamAuthenticationException -> AUTH_FAILURE_COOLDOWN_NANOS
+                        else -> TRANSIENT_FAILURE_COOLDOWN_NANOS
                     }
                     failedLogon = FailedLogon(account, error, clockNanos() + cooldownNanos)
                 }
@@ -166,7 +191,9 @@ class SharedSteamCmSession(
             if (staleSession != null && current.currentSession.value != staleSession) return
             current.close()
             underlying = null
-            failedLogon = null
+            if (failedLogon?.error !is SteamAuthenticationException) {
+                failedLogon = null
+            }
         }
     }
 

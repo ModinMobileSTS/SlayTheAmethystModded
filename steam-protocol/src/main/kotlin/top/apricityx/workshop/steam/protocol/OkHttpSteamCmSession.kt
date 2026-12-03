@@ -62,6 +62,7 @@ class OkHttpSteamCmSession(
     private val onAccountLogonFailure: (SteamAccountSession, Throwable) -> Unit = { _, _ -> },
     private val sessionValidator: () -> Boolean = { true },
     private val serverSelector: SteamCmServerSelector? = null,
+    private val loginGate: SteamCmLoginGate? = null,
 ) : SteamCmSession {
     init {
         activeSessions += this
@@ -118,6 +119,7 @@ class OkHttpSteamCmSession(
     override suspend fun connectAnonymous(servers: List<CmServer>): SessionContext = connectMutex.withLock {
         checkOpen()
         currentSession.value?.let { return@withLock it }
+        loginGate?.checkAllowed(null)
         synchronized(transportLock) {
             checkOpen()
             reconnectPlan = ReconnectPlan.Anonymous(servers.toList())
@@ -141,9 +143,18 @@ class OkHttpSteamCmSession(
                         .build()
                 },
                 headerSteamId = anonymousSteamId(),
-            )
+            ).also {
+                runCatching { loginGate?.onLogonSucceeded(null) }
+            }
         } catch (error: Throwable) {
             synchronized(transportLock) { reconnectPlan = null }
+            if (!closed &&
+                error !is CancellationException &&
+                error !is InterruptedException &&
+                !error.isSteamLoginGateBlocked()
+            ) {
+                runCatching { loginGate?.onLogonFailed(null, error) }
+            }
             throw error
         }
     }
@@ -154,6 +165,7 @@ class OkHttpSteamCmSession(
     ): SessionContext = connectMutex.withLock {
         checkAccount(account)
         currentSession.value?.let { return@withLock it }
+        loginGate?.checkAllowed(account)
         synchronized(transportLock) {
             checkAccount(account)
             reconnectPlan = ReconnectPlan.RefreshToken(servers.toList(), account)
@@ -181,13 +193,26 @@ class OkHttpSteamCmSession(
                         .build()
                 },
                 headerSteamId = account.steamId,
-            )
+            ).also {
+                runCatching { loginGate?.onLogonSucceeded(account) }
+            }
         } catch (error: Exception) {
             synchronized(transportLock) { reconnectPlan = null }
+            val gateBlocked = error.isSteamLoginGateBlocked()
             // Reaching the logon stage is not evidence of expired credentials. Network,
             // routing and rate-limit errors must retain the account without a re-login dialog.
-            if (error.isSteamCmCredentialRejection() && !closed) {
-                runCatching { if (accountValidator(account)) onAccountLogonFailure(account, error) }
+            if (!closed &&
+                !gateBlocked &&
+                error !is CancellationException &&
+                error !is InterruptedException
+            ) {
+                val accountStillValid = runCatching { accountValidator(account) }.getOrDefault(false)
+                if (error.isSteamCmCredentialRejection() && accountStillValid) {
+                    runCatching { onAccountLogonFailure(account, error) }
+                }
+                if (error.isSteamLoginRateLimited() || accountStillValid) {
+                    runCatching { loginGate?.onLogonFailed(account, error) }
+                }
             }
             if (error is CancellationException || error is InterruptedException) throw error
             throw (error as? SteamProtocolException ?: SteamProtocolException("Steam CM logon failed", error))

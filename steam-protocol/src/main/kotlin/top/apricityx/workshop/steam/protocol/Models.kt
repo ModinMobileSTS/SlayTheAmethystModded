@@ -174,11 +174,43 @@ class SteamServiceMethodException(
     cause = cause,
 )
 
-class SteamAuthenticationException(
+open class SteamAuthenticationException(
     val resultCode: Int,
     message: String,
     cause: Throwable? = null,
 ) : SteamProtocolException(message, cause)
+
+/** Thrown before network I/O while a cross-process Steam login rate-limit cooldown is active. */
+class SteamLoginRateLimitCooldownException(
+    resultCode: Int = STEAM_RESULT_RATE_LIMIT_EXCEEDED,
+    val remainingMillis: Long,
+    message: String = buildSteamAuthenticationErrorMessage("Steam 会话登录受限", resultCode),
+    cause: Throwable? = null,
+) : SteamAuthenticationException(resultCode = resultCode, message = message, cause = cause) {
+    init {
+        isCmLogonFailure = true
+    }
+}
+
+/** Thrown before network I/O when saved credentials for the current revision were already rejected. */
+class SteamCredentialCircuitOpenException(
+    resultCode: Int,
+    message: String = buildSteamAuthenticationErrorMessage("Steam 凭据已失效，请重新登录", resultCode),
+    cause: Throwable? = null,
+) : SteamAuthenticationException(resultCode = resultCode, message = message, cause = cause) {
+    init {
+        isCmLogonFailure = true
+    }
+}
+
+/** Coordinates pre-logon gating and post-logon failure recording across CM sessions/processes. */
+interface SteamCmLoginGate {
+    fun checkAllowed(account: SteamAccountSession?)
+
+    fun onLogonSucceeded(account: SteamAccountSession?) = Unit
+
+    fun onLogonFailed(account: SteamAccountSession?, error: Throwable)
+}
 
 internal fun buildSteamAuthenticationErrorMessage(
     prefix: String,

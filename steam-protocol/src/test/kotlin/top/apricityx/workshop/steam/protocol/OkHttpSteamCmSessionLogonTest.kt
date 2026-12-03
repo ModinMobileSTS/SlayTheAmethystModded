@@ -414,6 +414,33 @@ class OkHttpSteamCmSessionLogonTest {
         }
     }
 
+    @Test fun loginGatePreventsSocketOpenAndDoesNotDuplicateReloginNotice() = runBlocking {
+        var notices = 0
+        val recorded = mutableListOf<Throwable>()
+        val factory = FakeFactory(listOf(Outcome.Success))
+        val gate = object : SteamCmLoginGate {
+            override fun checkAllowed(account: SteamAccountSession?) {
+                throw SteamCredentialCircuitOpenException(5)
+            }
+            override fun onLogonFailed(account: SteamAccountSession?, error: Throwable) {
+                recorded += error
+            }
+        }
+
+        OkHttpSteamCmSession(
+            webSocketFactory = factory,
+            onAccountLogonFailure = { _, _ -> notices++ },
+            loginGate = gate,
+        ).use { session ->
+            val error = runCatching { session.connectWithRefreshToken(servers, account) }.exceptionOrNull()
+            assertTrue(error is SteamCredentialCircuitOpenException)
+            assertEquals(0, factory.sockets.size)
+            assertEquals(0, factory.logons)
+            assertEquals(0, notices)
+            assertTrue(recorded.isEmpty())
+        }
+    }
+
     private sealed interface Outcome {
         data object Unavailable : Outcome
         data object Success : Outcome
