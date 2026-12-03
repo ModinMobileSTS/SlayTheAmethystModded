@@ -141,6 +141,10 @@ open class SteamProtocolException(message: String, cause: Throwable? = null) : E
         internal set
 }
 
+fun <T : SteamProtocolException> T.withCmLogonFailure(isLogonFailure: Boolean): T = apply {
+    if (isLogonFailure) isCmLogonFailure = true
+}
+
 /** Explicit revocation is terminal, not a recoverable network failure. */
 class SteamSessionRevokedException : java.util.concurrent.CancellationException("Steam CM session has been revoked")
 

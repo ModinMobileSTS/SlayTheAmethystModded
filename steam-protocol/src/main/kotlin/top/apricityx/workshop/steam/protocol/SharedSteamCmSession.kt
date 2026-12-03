@@ -2,10 +2,17 @@ package top.apricityx.workshop.steam.protocol
 
 import java.io.Closeable
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * Process-wide CM connection pool.
@@ -27,12 +34,17 @@ class SharedSteamCmSession(
     private val accountProvider: suspend () -> SteamAccountSession?,
     private val clockNanos: () -> Long = System::nanoTime,
     private val loginGate: SteamCmLoginGate? = null,
+    private val fallbackServersProvider: (suspend () -> List<CmServer>)? = null,
+    private val onResetStaleTransport: ((SessionContext?) -> Unit)? = null,
+    private val onInvalidate: (() -> Unit)? = null,
 ) {
     private val mutex = Mutex()
     private val stateLock = Any()
+    private val mirrorScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
     private var underlying: SteamCmSession? = null
+    private var mirrorJob: Job? = null
     private val incomingPacketListeners = CopyOnWriteArrayList<(SessionContext?, SteamPacket) -> Unit>()
-    private val disconnected = MutableStateFlow<SessionContext?>(null)
+    private val _currentSession = MutableStateFlow<SessionContext?>(null)
     @Volatile private var revoked = false
     @Volatile private var loggedOnAccount: SteamAccountSession? = null
     private var failedLogon: FailedLogon? = null
@@ -70,11 +82,21 @@ class SharedSteamCmSession(
                 }
             }
             underlying = created
+            mirrorJob?.cancel()
+            _currentSession.value = created.currentSession.value
+            mirrorJob = mirrorScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                created.currentSession.collect { session ->
+                    synchronized(stateLock) {
+                        if (underlying === created && !revoked) {
+                            _currentSession.value = session
+                        }
+                    }
+                }
+            }
         }
     }
 
-    val currentSession: StateFlow<SessionContext?>
-        get() = synchronized(stateLock) { underlying?.currentSession ?: disconnected }
+    val currentSession: StateFlow<SessionContext?> = _currentSession
 
     private fun checkActive() {
         if (revoked) throw SteamSessionRevokedException()
@@ -125,14 +147,20 @@ class SharedSteamCmSession(
         if (!sameAccount(loggedOnAccount, account)) {
             synchronized(stateLock) {
                 checkActive()
+                mirrorJob?.cancel()
+                mirrorJob = null
                 underlying?.close()
                 underlying = null
+                _currentSession.value = null
             }
         }
         val session = transport()
         try {
-            val result = if (account != null) session.connectWithRefreshToken(servers, account)
-                else session.connectAnonymous(servers)
+            val effectiveServers = servers.ifEmpty {
+                fallbackServersProvider?.invoke().orEmpty()
+            }
+            val result = if (account != null) session.connectWithRefreshToken(effectiveServers, account)
+                else session.connectAnonymous(effectiveServers)
             if (!sameAccount(account, currentAccount())) {
                 session.close()
                 throw SteamSessionRevokedException()
@@ -141,6 +169,7 @@ class SharedSteamCmSession(
                 checkActive()
                 loggedOnAccount = account
                 failedLogon = null
+                _currentSession.value = result
             }
             runCatching { loginGate?.onLogonSucceeded(account) }
             result
@@ -170,9 +199,12 @@ class SharedSteamCmSession(
                     failedLogon = FailedLogon(account, error, clockNanos() + cooldownNanos)
                 }
                 if (underlying === session) {
+                    mirrorJob?.cancel()
+                    mirrorJob = null
                     session.close()
                     underlying = null
                     loggedOnAccount = null
+                    _currentSession.value = null
                 }
             }
             throw error
@@ -185,15 +217,25 @@ class SharedSteamCmSession(
      * No-op if the session has already been replaced by a newer logon.
      */
     fun resetStaleTransport(staleSession: SessionContext?) {
+        var reset = false
         synchronized(stateLock) {
             if (revoked) return
-            val current = underlying ?: return
-            if (staleSession != null && current.currentSession.value != staleSession) return
-            current.close()
-            underlying = null
-            if (failedLogon?.error !is SteamAuthenticationException) {
-                failedLogon = null
+            val current = underlying
+            if (current != null) {
+                if (staleSession != null && current.currentSession.value != staleSession) return
+                mirrorJob?.cancel()
+                mirrorJob = null
+                current.close()
+                underlying = null
+                _currentSession.value = null
+                if (failedLogon?.error !is SteamAuthenticationException) {
+                    failedLogon = null
+                }
+                reset = true
             }
+        }
+        if (reset || onResetStaleTransport != null) {
+            runCatching { onResetStaleTransport?.invoke(staleSession) }
         }
     }
 
@@ -218,18 +260,45 @@ class SharedSteamCmSession(
     }
 
     /**
+     * Executes [block] on the currently logged-on underlying transport without initiating a new
+     * logon. Used by cross-process session proxies to forward RPCs with full revocation fencing.
+     */
+    suspend fun <T> withLoggedOnTransport(
+        expectedAccount: SteamAccountSession?,
+        block: suspend (SteamCmSession) -> T,
+    ): T {
+        val account = currentAccount()
+        if (!sameAccount(loggedOnAccount, account) || !sameAccount(expectedAccount, account)) {
+            throw SteamSessionRevokedException()
+        }
+        val activeTransport = synchronized(stateLock) {
+            checkActive()
+            underlying
+        } ?: throw SteamProtocolException("Steam CM session is not logged on")
+        if (activeTransport.currentSession.value == null) {
+            throw SteamProtocolException("Steam CM session is not logged on")
+        }
+        return block(activeTransport)
+    }
+
+    /**
      * Permanently revokes this manager and all of its borrowed handles, including
      * queued/in-flight connects. The owner must create a new manager afterwards.
      */
     fun invalidate() {
+        runCatching { onInvalidate?.invoke() }
         synchronized(stateLock) {
             revoked = true
             incomingPacketListeners.clear()
+            mirrorJob?.cancel()
+            mirrorJob = null
             underlying?.close()
             underlying = null
             loggedOnAccount = null
             failedLogon = null
+            _currentSession.value = null
         }
+        mirrorScope.cancel()
     }
 
     private suspend fun checkedTransport(expectedAccount: SteamAccountSession?): SteamCmSession {
