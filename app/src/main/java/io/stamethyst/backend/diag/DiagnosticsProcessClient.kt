@@ -1,25 +1,31 @@
 package io.stamethyst.backend.diag
 
-import android.app.ActivityManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.ServiceConnection
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
+import android.os.Parcel
 import android.os.ResultReceiver
 import android.os.SystemClock
+import io.stamethyst.backend.background.LauncherBackgroundWorkRegistry
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 internal object DiagnosticsProcessClient {
-    private const val WAIT_SLICE_MS = 150L
+    private const val WAIT_SLICE_MS = 100L
+    private const val BIND_TIMEOUT_MS = 10_000L
     private const val OPERATION_TIMEOUT_MS = 120_000L
-    private const val PROCESS_DEATH_GRACE_MS = 2_000L
+    private const val PROCESS_DEATH_GRACE_MS = 500L
 
     private sealed interface DiagnosticsResult {
         data class Success(val data: Bundle) : DiagnosticsResult
@@ -114,9 +120,44 @@ internal object DiagnosticsProcessClient {
         configureIntent: (Intent) -> Unit
     ): Bundle {
         val appContext = context.applicationContext
+        return LauncherBackgroundWorkRegistry.withLease(
+            context = appContext,
+            id = "diagnostics-archive",
+            title = "打包诊断日志",
+            message = "正在生成诊断归档",
+            progressPercent = 0,
+            needsWifi = false,
+        ) { lease ->
+            executeBound(
+                appContext = appContext,
+                onProgress = { percent ->
+                    lease.update(progressPercent = percent.coerceIn(0, 100))
+                    onProgress?.invoke(percent)
+                },
+                configureIntent = configureIntent,
+            )
+        }
+    }
+
+    private fun executeBound(
+        appContext: Context,
+        onProgress: ((Int) -> Unit)?,
+        configureIntent: (Intent) -> Unit,
+    ): Bundle {
         val latch = CountDownLatch(1)
         val settled = AtomicBoolean(false)
+        val dispatched = AtomicBoolean(false)
+        val deathDetectedAtMs = AtomicLong(-1L)
         val resultRef = AtomicReference<DiagnosticsResult?>()
+        val remoteBinderRef = AtomicReference<IBinder?>()
+
+        fun fail(exception: IOException) {
+            if (settled.compareAndSet(false, true)) {
+                resultRef.set(DiagnosticsResult.Failure(exception))
+                latch.countDown()
+            }
+        }
+
         val receiver = object : ResultReceiver(Handler(Looper.getMainLooper())) {
             override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
                 if (resultCode == DiagnosticsProcessService.RESULT_PROGRESS) {
@@ -150,29 +191,87 @@ internal object DiagnosticsProcessClient {
         }
         configureIntent(serviceIntent)
 
-        val component = appContext.startService(serviceIntent)
-        if (component == null) {
-            throw IOException("Failed to start diagnostics process service")
+        val deathRecipient = IBinder.DeathRecipient {
+            deathDetectedAtMs.compareAndSet(-1L, SystemClock.elapsedRealtime())
         }
 
-        awaitTerminalResult(appContext, latch, settled)
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
+                if (service == null) {
+                    fail(IOException("Diagnostics process returned a null binder"))
+                    return
+                }
+                if (!dispatched.compareAndSet(false, true)) return
+                remoteBinderRef.set(service)
+                runCatching { service.linkToDeath(deathRecipient, 0) }
+                val parcel = Parcel.obtain()
+                try {
+                    parcel.writeInterfaceToken(DiagnosticsProcessService.BINDER_DESCRIPTOR)
+                    serviceIntent.writeToParcel(parcel, 0)
+                    if (!service.transact(DiagnosticsProcessService.TRANSACT_EXECUTE, parcel, null, IBinder.FLAG_ONEWAY)) {
+                        fail(IOException("Diagnostics process rejected IPC transaction"))
+                    }
+                } catch (error: Throwable) {
+                    fail(IOException("Failed to dispatch diagnostics request", error))
+                } finally {
+                    parcel.recycle()
+                }
+            }
 
-        return when (val result = resultRef.get()) {
-            is DiagnosticsResult.Success -> result.data
-            is DiagnosticsResult.Failure -> throw result.exception
-            null -> throw IOException("Diagnostics process exited without a terminal result")
+            override fun onServiceDisconnected(name: ComponentName?) {
+                deathDetectedAtMs.compareAndSet(-1L, SystemClock.elapsedRealtime())
+            }
+
+            override fun onBindingDied(name: ComponentName?) {
+                deathDetectedAtMs.compareAndSet(-1L, SystemClock.elapsedRealtime())
+            }
+
+            override fun onNullBinding(name: ComponentName?) {
+                fail(IOException("Diagnostics process returned a null binding"))
+            }
+        }
+
+        // Binding with BIND_IMPORTANT avoids Android 8+ background startService() restrictions
+        // and elevates :diag into the caller's foreground-service importance band while active.
+        val bindFlags = Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT
+        val bound = appContext.bindService(
+            Intent(appContext, DiagnosticsProcessService::class.java),
+            connection,
+            bindFlags,
+        )
+        if (!bound) {
+            throw IOException("Failed to bind diagnostics process service")
+        }
+
+        try {
+            awaitTerminalResult(
+                latch = latch,
+                settled = settled,
+                dispatched = dispatched,
+                deathDetectedAtMs = deathDetectedAtMs,
+            )
+            return when (val result = resultRef.get()) {
+                is DiagnosticsResult.Success -> result.data
+                is DiagnosticsResult.Failure -> throw result.exception
+                null -> throw IOException("Diagnostics process exited without a terminal result")
+            }
+        } finally {
+            remoteBinderRef.getAndSet(null)?.let { binder ->
+                runCatching { binder.unlinkToDeath(deathRecipient, 0) }
+            }
+            runCatching { appContext.unbindService(connection) }
         }
     }
 
     private fun awaitTerminalResult(
-        appContext: Context,
         latch: CountDownLatch,
-        settled: AtomicBoolean
+        settled: AtomicBoolean,
+        dispatched: AtomicBoolean,
+        deathDetectedAtMs: AtomicLong,
     ) {
-        val diagProcessName = "${appContext.packageName}:diag"
-        val deadline = SystemClock.elapsedRealtime() + OPERATION_TIMEOUT_MS
-        var confirmedDiagProcessSeen = false
-        var deathDetectedAtMs = -1L
+        val startedAt = SystemClock.elapsedRealtime()
+        val bindDeadline = startedAt + BIND_TIMEOUT_MS
+        val operationDeadline = startedAt + OPERATION_TIMEOUT_MS
 
         while (true) {
             try {
@@ -188,40 +287,23 @@ internal object DiagnosticsProcessClient {
             }
 
             val now = SystemClock.elapsedRealtime()
-            val timedOut = now >= deadline
-            val deathConfirmed = deathDetectedAtMs >= 0L &&
-                now - deathDetectedAtMs >= PROCESS_DEATH_GRACE_MS
-            if (timedOut || deathConfirmed) {
+            val bindTimedOut = !dispatched.get() && now >= bindDeadline
+            val opTimedOut = now >= operationDeadline
+            val deathAt = deathDetectedAtMs.get()
+            val deathConfirmed = deathAt >= 0L && now - deathAt >= PROCESS_DEATH_GRACE_MS
+            if (bindTimedOut || opTimedOut || deathConfirmed) {
                 if (!settled.compareAndSet(false, true)) {
                     continue
                 }
                 throw IOException(
-                    if (timedOut) {
-                        "Diagnostics operation timed out after ${OPERATION_TIMEOUT_MS / 1000L} s"
-                    } else {
-                        "Diagnostics process exited before returning a result"
+                    when {
+                        bindTimedOut -> "Timed out binding diagnostics process after ${BIND_TIMEOUT_MS / 1000L} s"
+                        opTimedOut -> "Diagnostics operation timed out after ${OPERATION_TIMEOUT_MS / 1000L} s"
+                        else -> "Diagnostics process exited before returning a result"
                     }
                 )
             }
-
-            if (deathDetectedAtMs < 0L && !confirmedDiagProcessSeen) {
-                if (isDiagProcessAlive(appContext, diagProcessName)) {
-                    confirmedDiagProcessSeen = true
-                }
-            } else if (deathDetectedAtMs < 0L &&
-                !isDiagProcessAlive(appContext, diagProcessName)
-            ) {
-                deathDetectedAtMs = now
-            }
         }
-    }
-
-    private fun isDiagProcessAlive(context: Context, processName: String): Boolean {
-        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            ?: return true
-        return activityManager.runningAppProcesses
-            ?.any { it.processName == processName }
-            ?: true
     }
 
     private fun buildRemoteFailure(bundle: Bundle?): IOException {

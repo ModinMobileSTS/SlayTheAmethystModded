@@ -1,14 +1,18 @@
 package io.stamethyst.backend.diag
 
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Binder
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.Parcel
 import android.os.ResultReceiver
 import java.io.PrintWriter
 import java.io.StringWriter
+import java.util.concurrent.atomic.AtomicBoolean
 
 class DiagnosticsProcessService : Service() {
     companion object {
@@ -46,36 +50,90 @@ class DiagnosticsProcessService : Service() {
 
         /** Intermediate, non-terminal update. The operation keeps running. */
         const val RESULT_PROGRESS = 3
+
+        internal const val BINDER_DESCRIPTOR = "io.stamethyst.backend.diag.IDiagnosticsProcess"
+        internal const val TRANSACT_EXECUTE = IBinder.FIRST_CALL_TRANSACTION
+
+        private val adbStageRunning = AtomicBoolean(false)
+
+        internal fun stageAdbJvmLog(appContext: Context) {
+            if (!adbStageRunning.compareAndSet(false, true)) return
+            val stagingDir = java.io.File(appContext.filesDir, ADB_STAGING_DIR)
+            stagingDir.mkdirs()
+            val zipFile = java.io.File(stagingDir, ADB_STAGING_ZIP)
+            val readySentinel = java.io.File(stagingDir, ADB_STAGING_SENTINEL_READY)
+            val errorSentinel = java.io.File(stagingDir, ADB_STAGING_SENTINEL_ERROR)
+            // Clear previous run artifacts
+            zipFile.delete(); readySentinel.delete(); errorSentinel.delete()
+            try {
+                val entryCount = java.io.FileOutputStream(zipFile, false).use { out ->
+                    DiagnosticsArchiveBuilder.writeDiagnosticsBundlePublic(appContext, out)
+                }
+                readySentinel.writeText(entryCount.toString())
+            } catch (t: Throwable) {
+                val sw = StringWriter()
+                t.printStackTrace(PrintWriter(sw))
+                errorSentinel.writeText(sw.toString())
+            } finally {
+                adbStageRunning.set(false)
+            }
+        }
     }
 
     @Volatile
     private var workerThread: Thread? = null
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    private val binder = object : Binder() {
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            if (code == INTERFACE_TRANSACTION) {
+                reply?.writeString(BINDER_DESCRIPTOR)
+                return true
+            }
+            if (code != TRANSACT_EXECUTE) {
+                return super.onTransact(code, data, reply, flags)
+            }
+            data.enforceInterface(BINDER_DESCRIPTOR)
+            val requestIntent = Intent.CREATOR.createFromParcel(data)
+            dispatchRequest(requestIntent, startId = null)
+            return true
+        }
+    }
+
+    override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val safeIntent = intent ?: return START_NOT_STICKY
+        val safeIntent = intent ?: run {
+            if (workerThread == null) stopSelfResult(startId)
+            return START_NOT_STICKY
+        }
+        dispatchRequest(safeIntent, startId = startId)
+        return START_NOT_STICKY
+    }
+
+    private fun dispatchRequest(safeIntent: Intent, startId: Int?) {
         if (safeIntent.action == ACTION_ADB_STAGE_JVM_LOG) {
             // adb-triggered path: no ResultReceiver, signal via staging sentinel files
-            if (workerThread != null) return START_NOT_STICKY
+            if (workerThread != null) return
             val thread = Thread({ runAdbStage(startId) }, "STS-Diag-Adb")
             workerThread = thread
             thread.start()
-            return START_NOT_STICKY
+            return
         }
-        val receiver = extractResultReceiver(safeIntent) ?: return START_NOT_STICKY
+        val receiver = extractResultReceiver(safeIntent) ?: run {
+            if (startId != null && workerThread == null) stopSelfResult(startId)
+            return
+        }
         if (workerThread != null) {
             receiver.send(
                 RESULT_FAILURE,
                 errorBundle(IllegalStateException("Diagnostics process is already busy"))
             )
-            return START_NOT_STICKY
+            return
         }
 
         val thread = Thread({ runRequest(startId, safeIntent, receiver) }, "STS-Diag")
         workerThread = thread
         thread.start()
-        return START_NOT_STICKY
     }
 
     override fun onDestroy() {
@@ -86,31 +144,17 @@ class DiagnosticsProcessService : Service() {
         android.os.Process.killProcess(android.os.Process.myPid())
     }
 
-    private fun runAdbStage(startId: Int) {
-        val stagingDir = java.io.File(applicationContext.filesDir, ADB_STAGING_DIR)
-        stagingDir.mkdirs()
-        val zipFile = java.io.File(stagingDir, ADB_STAGING_ZIP)
-        val readySentinel = java.io.File(stagingDir, ADB_STAGING_SENTINEL_READY)
-        val errorSentinel = java.io.File(stagingDir, ADB_STAGING_SENTINEL_ERROR)
-        // Clear previous run artifacts
-        zipFile.delete(); readySentinel.delete(); errorSentinel.delete()
+    private fun runAdbStage(startId: Int?) {
         try {
-            val entryCount = java.io.FileOutputStream(zipFile, false).use { out ->
-                DiagnosticsArchiveBuilder.writeDiagnosticsBundlePublic(applicationContext, out)
-            }
-            readySentinel.writeText(entryCount.toString())
-        } catch (t: Throwable) {
-            val sw = java.io.StringWriter()
-            t.printStackTrace(java.io.PrintWriter(sw))
-            errorSentinel.writeText(sw.toString())
+            stageAdbJvmLog(applicationContext)
         } finally {
             if (Thread.currentThread() === workerThread) workerThread = null
-            stopSelfResult(startId)
+            startId?.let(::stopSelfResult)
         }
     }
 
     private fun runRequest(
-        startId: Int,
+        startId: Int?,
         intent: Intent,
         receiver: ResultReceiver
     ) {
@@ -196,7 +240,7 @@ class DiagnosticsProcessService : Service() {
             if (Thread.currentThread() === workerThread) {
                 workerThread = null
             }
-            stopSelfResult(startId)
+            startId?.let(::stopSelfResult)
         }
     }
 
