@@ -3,6 +3,7 @@ package io.stamethyst.backend.tasks
 import android.content.Context
 import android.util.Log
 import io.stamethyst.BuildConfig
+import io.stamethyst.backend.background.LauncherBackgroundWorkRegistry
 import io.stamethyst.backend.process.AppProcess
 import io.stamethyst.config.RuntimePaths
 import io.stamethyst.iotask.durable.*
@@ -12,10 +13,14 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-/** Default-process, process-lifetime host. No background wakeup or foreground-service promise. */
+/**
+ * Default-process, process-lifetime host. Production mutations hold a
+ * [LauncherBackgroundWorkRegistry] keep-alive lease while running; no reboot wakeup is promised.
+ */
 class TaskRuntime private constructor(
     private val rootProvider: () -> File,
     private val verificationBoundary: ((String) -> Unit)? = null,
+    private val keepAliveContext: Context? = null,
 ) {
     private val job = SupervisorJob()
     private val scope = CoroutineScope(job + Dispatchers.IO)
@@ -57,9 +62,11 @@ class TaskRuntime private constructor(
     /** Execution belongs to the host, not to the Activity/caller coroutine awaiting it. */
     fun execute(definition: Definition, id: String = UUID.randomUUID().toString()): Deferred<Snapshot> = scope.async {
         val manager = ready.await()
-        mutations.withLock {
-            manager.publish(definition, id)
-            manager.run(id)
+        withKeepAlive(id = id, message = "正在执行文件任务") {
+            mutations.withLock {
+                manager.publish(definition, id)
+                manager.run(id)
+            }
         }
     }
 
@@ -68,20 +75,40 @@ class TaskRuntime private constructor(
     suspend fun observe(id: String) = ready.await().handle(id).observe()
     suspend fun requestPause(id: String) = ready.await().requestPause(id)
     suspend fun requestCancel(id: String) = ready.await().requestCancel(id)
-    fun resume(id: String) = control { it.resume(id) }
-    fun retry(id: String) = control { it.retry(id) }
-    fun revert(id: String) = control { it.revert(id) }
+    fun resume(id: String) = control(id, "正在恢复文件任务") { it.resume(id) }
+    fun retry(id: String) = control(id, "正在重试文件任务") { it.retry(id) }
+    fun revert(id: String) = control(id, "正在回退文件任务") { it.revert(id) }
     fun cancel(id: String): Deferred<Snapshot> {
         return scope.async {
             val manager = ready.await()
             manager.requestCancel(id)
-            mutations.withLock { manager.run(id) }
+            withKeepAlive(id = id, message = "正在取消文件任务") {
+                mutations.withLock { manager.run(id) }
+            }
         }
     }
 
-    private fun control(action: suspend (TaskManager) -> Snapshot) = scope.async {
+    private fun control(id: String, message: String, action: suspend (TaskManager) -> Snapshot) = scope.async {
         val manager = ready.await()
-        mutations.withLock { action(manager) }
+        withKeepAlive(id = id, message = message) {
+            mutations.withLock { action(manager) }
+        }
+    }
+
+    private suspend fun <T> withKeepAlive(id: String, message: String, block: suspend () -> T): T {
+        val context = keepAliveContext ?: return block()
+        val lease = LauncherBackgroundWorkRegistry.acquire(
+            context = context,
+            id = "io-task-$id",
+            title = "后台文件任务",
+            message = message,
+            needsWifi = false,
+        )
+        return try {
+            block()
+        } finally {
+            lease.close()
+        }
     }
 
     /** Tests must quiesce ownership before reopening/deleting their namespace. */
@@ -98,9 +125,10 @@ class TaskRuntime private constructor(
         fun get(context: Context): TaskRuntime {
             val app = context.applicationContext
             check(AppProcess.isDefaultProcess(app)) { "TaskRuntime belongs to default process" }
-            return production ?: TaskRuntime(rootProvider = {
-                File(RuntimePaths.taskStorageRoot(app), "production")
-            }).also { production = it }
+            return production ?: TaskRuntime(
+                rootProvider = { File(RuntimePaths.taskStorageRoot(app), "production") },
+                keepAliveContext = app,
+            ).also { production = it }
         }
 
         @JvmStatic
