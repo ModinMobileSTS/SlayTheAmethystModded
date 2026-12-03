@@ -42,6 +42,7 @@ internal object SteamAccountLogoutCoordinator {
         cleanup { OkHttpSteamCmSession.closeAllActiveSessions() }
         cleanup { WorkshopService.revokeAllAccountSessions() }
         cleanup { SteamCmLoginFailureNotice.clear(appContext) }
+        cleanup { SteamLoginGate.clearCredentialRejection(appContext) }
         cleanup { SteamStsOwnershipService.clear() }
         cleanup { LauncherPreferences.setSteamGamePresenceEnabled(appContext, false) }
         cleanup { LauncherPreferences.setSteamLeaderboardUploadEnabled(appContext, false) }

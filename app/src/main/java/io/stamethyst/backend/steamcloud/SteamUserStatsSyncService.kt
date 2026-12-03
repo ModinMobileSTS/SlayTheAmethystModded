@@ -8,6 +8,7 @@ import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesClientserver2
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesClientserverFriends
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesClientserverLbs
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesClientserverUserstats
+import io.stamethyst.backend.steam.SteamLoginGate
 import io.stamethyst.backend.workshop.SharedSteamCmSessions
 import io.stamethyst.config.LauncherConfig
 import java.io.IOException
@@ -167,9 +168,10 @@ internal object SteamUserStatsSyncService {
         val now = System.currentTimeMillis()
         val lastAttempt = lastPrewarmAttemptMs.get()
         if (lastAttempt > 0L && now - lastAttempt < CM_PREWARM_COOLDOWN_MS) return
+        val appContext = context.applicationContext
+        if (SteamLoginGate.isBlockedForCurrentAccount(appContext)) return
         if (!prewarmInFlight.compareAndSet(false, true)) return
         lastPrewarmAttemptMs.set(now)
-        val appContext = context.applicationContext
         backgroundExecutor.execute {
             val startedAt = System.currentTimeMillis()
             try {

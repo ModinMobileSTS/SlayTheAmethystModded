@@ -2,6 +2,7 @@ package io.stamethyst.backend.steamcloud
 
 import android.content.Context
 import io.stamethyst.backend.steam.SteamCmAccountEpoch
+import io.stamethyst.backend.steam.SteamLoginGate
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeoutException
@@ -176,6 +177,9 @@ internal object SteamCloudAuthCoordinator {
         } catch (error: Throwable) {
             val cancelled = cancellationHandle.isCancelled ||
                 SteamCloudFailureClassifier.classify(error) == SteamCloudFailureCategory.CANCELLED
+            if (!cancelled) {
+                runCatching { SteamLoginGate.recordInteractiveAuthFailure(context, error) }
+            }
             runCatching {
                 SteamCloudDiagnosticsStore.writeSummary(
                     context = context,

@@ -313,6 +313,7 @@ internal object SteamCloudAuthStore {
                     ),
                 )
                 runCatching { SteamCmLoginFailureNotice.clear(context) }
+                runCatching { io.stamethyst.backend.steam.SteamLoginGate.clearForNewLogin(context) }
                 runCatching { io.stamethyst.backend.steam.SteamStsOwnershipService.clear() }
             }
         }

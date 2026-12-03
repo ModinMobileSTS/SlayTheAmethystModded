@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesClientserverFriends
+import io.stamethyst.backend.steam.SteamLoginGate
 import io.stamethyst.backend.workshop.SharedSteamCmSessions
 import io.stamethyst.backend.workshop.WorkshopSteamClientIdentity
 import java.io.ByteArrayOutputStream
@@ -127,6 +128,9 @@ internal object SteamFriendsSyncService {
         }
         val lastAttempt = lastActiveSyncAttemptMs.get()
         if (!force && now - lastAttempt < ACTIVE_SYNC_COOLDOWN_MS) {
+            return
+        }
+        if (SteamLoginGate.isBlockedForCurrentAccount(appContext)) {
             return
         }
         if (!activeSyncInFlight.compareAndSet(false, true)) {

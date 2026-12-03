@@ -9,9 +9,11 @@ import okhttp3.Call
 import top.apricityx.workshop.steam.protocol.DEFAULT_MACHINE_NAME
 import top.apricityx.workshop.steam.protocol.OkHttpSteamCmSession
 import top.apricityx.workshop.steam.protocol.SteamAccountSession
+import top.apricityx.workshop.steam.protocol.SteamCmLoginGate
 import top.apricityx.workshop.steam.protocol.buildSteamMachineId
 import top.apricityx.workshop.steam.protocol.SteamWebSocketFactory
 import io.stamethyst.backend.steam.SteamCmSelectionPolicy
+import io.stamethyst.backend.steam.SteamLoginGate
 
 internal class WorkshopSteamClientIdentity(context: Context) {
     private val appContext = context.applicationContext
@@ -44,6 +46,7 @@ internal class WorkshopSteamClientIdentity(context: Context) {
         accountValidator: (SteamAccountSession) -> Boolean = { true },
         onAccountLogonFailure: (SteamAccountSession, Throwable) -> Unit = { _, _ -> },
         sessionValidator: () -> Boolean = { true },
+        loginGate: SteamCmLoginGate? = SteamLoginGate.rateLimitOnlyGate(appContext),
     ): OkHttpSteamCmSession = OkHttpSteamCmSession(
         client = client.webSocketClient(),
         machineName = machineName,
@@ -54,6 +57,7 @@ internal class WorkshopSteamClientIdentity(context: Context) {
         serverSelector = SteamCmSelectionPolicy.create(
             appContext, SteamWebSocketFactory { request, listener -> client.webSocketClient().newWebSocket(request, listener) },
         ),
+        loginGate = loginGate,
     )
 
     private fun resolveAndroidId(): String? = Settings.Secure.getString(

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.FileObserver
 import io.stamethyst.backend.steam.SteamCmAccountEpoch
 import io.stamethyst.backend.steam.SteamCmLoginFailureNotice
+import io.stamethyst.backend.steam.SteamLoginGate
 import io.stamethyst.backend.steamcloud.SteamCloudAcceleratedHttp
 import io.stamethyst.backend.steamcloud.SteamCloudAuthStore
 import io.stamethyst.backend.steamcloud.SteamFriendsSyncService
@@ -74,9 +75,14 @@ internal object SharedSteamCmSessions {
             // Detect half-open sockets after Android suspends background networking.
             pingInterval(30L, TimeUnit.SECONDS)
         }
+        val revision = java.util.concurrent.atomic.AtomicReference<Long?>()
+        val loginGate = SteamLoginGate.cmGate(
+            context = appContext,
+            sessionEpoch = sessionEpoch,
+            revisionProvider = { revision.get() },
+        )
         val shared = SharedSteamCmSession(
             sessionFactory = {
-                val revision = java.util.concurrent.atomic.AtomicReference<Long?>()
                 identity.createSession(
                     cmHttpClient,
                     accountValidator = { account ->
@@ -94,6 +100,7 @@ internal object SharedSteamCmSessions {
                         }
                     },
                     sessionValidator = { SteamCmAccountEpoch.read(appContext) == sessionEpoch },
+                    loginGate = loginGate,
                 )
             },
             accountProvider = {
@@ -102,6 +109,7 @@ internal object SharedSteamCmSessions {
                 }
                 readSharedAccount(appContext, identity)
             },
+            loginGate = loginGate,
         )
         shared.addIncomingPacketListener { sessionContext, packet ->
             SteamFriendsSyncService.onCmPacket(appContext, shared, sessionContext, packet)
