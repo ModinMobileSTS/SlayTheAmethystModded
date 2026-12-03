@@ -1,54 +1,88 @@
 package io.stamethyst.backend.workshop
 
+import android.app.Application
 import android.content.Context
+import android.os.Build
 import android.os.FileObserver
+import io.stamethyst.backend.steam.RemoteSteamCmSession
 import io.stamethyst.backend.steam.SteamCmAccountEpoch
+import io.stamethyst.backend.steam.SteamCmBinderClient
 import io.stamethyst.backend.steam.SteamCmLoginFailureNotice
+import io.stamethyst.backend.steam.SteamCmSessionService
 import io.stamethyst.backend.steam.SteamLoginGate
 import io.stamethyst.backend.steamcloud.SteamCloudAcceleratedHttp
 import io.stamethyst.backend.steamcloud.SteamCloudAuthStore
 import io.stamethyst.backend.steamcloud.SteamFriendsSyncService
 import io.stamethyst.backend.steamcloud.SteamUserStatsSyncService
+import java.io.File
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import top.apricityx.workshop.steam.protocol.SharedSteamCmSession
 import top.apricityx.workshop.steam.protocol.SteamAccountSession
+import top.apricityx.workshop.steam.protocol.SteamDirectoryClient
 import top.apricityx.workshop.steam.protocol.isSteamCmCredentialRejection
 
 /**
- * Holds the one process-wide shared CM connection.
+ * Holds the process's entry point into the app-wide shared CM connection.
  *
- * Each Android process gets its own instance (the market/workshop stack runs in
- * the main process while Steam Cloud sync runs in `:steamcloud`), so within a
- * process every feature reuses a single logged-on CM websocket instead of each
- * operation opening its own. The first caller's transport configuration wins;
- * later callers only borrow it.
+ * The `:steamcloud` process hosts the single authoritative [OkHttpSteamCmSession]
+ * via [SteamCmSessionService]. The main launcher process and `:game` process borrow
+ * that single connection over Binder through [RemoteSteamCmSession] so the entire app
+ * performs one `ClientLogon` instead of opening separate concurrent CM connections per process.
  */
+private const val UNSET_CREDENTIAL_REVISION = -1L
+
 internal object SharedSteamCmSessions {
+    private const val HOST_PROCESS_SUFFIX = ":steamcloud"
+
     @Volatile
     private var instance: SharedSteamCmSession? = null
     private var epoch: String? = null
     private var observer: FileObserver? = null
 
     @JvmStatic
-    fun forProcess(context: Context): SharedSteamCmSession = synchronized(this) {
+    fun forProcess(context: Context): SharedSteamCmSession =
+        if (isHostProcess(context)) forHostProcess(context) else forClientProcess(context)
+
+    @JvmStatic
+    internal fun forHostProcess(context: Context): SharedSteamCmSession = synchronized(this) {
         val appContext = context.applicationContext
-        if (observer == null) {
-            @Suppress("DEPRECATION")
-            val watcher = object : FileObserver(appContext.filesDir.path, MOVED_TO or CLOSE_WRITE or DELETE) {
-                override fun onEvent(event: Int, path: String?) {
-                    if (path == SteamCmAccountEpoch.FILE_NAME) synchronized(this@SharedSteamCmSessions) {
-                        if (runCatching { epoch != SteamCmAccountEpoch.read(appContext) }.getOrDefault(true)) {
-                            invalidateProcessSession()
-                        }
+        ensureEpochWatcher(appContext)
+        val currentEpoch = SteamCmAccountEpoch.read(appContext)
+        if (epoch != currentEpoch) invalidateProcessSession()
+        instance ?: createHostShared(appContext, currentEpoch).also {
+            instance = it
+            epoch = currentEpoch
+            SteamCmSessionService.attachHostSessionIfRunning(it)
+        }
+    }
+
+    private fun forClientProcess(context: Context): SharedSteamCmSession = synchronized(this) {
+        val appContext = context.applicationContext
+        ensureEpochWatcher(appContext)
+        val currentEpoch = SteamCmAccountEpoch.read(appContext)
+        if (epoch != currentEpoch) invalidateProcessSession()
+        instance ?: createClientShared(appContext, currentEpoch).also {
+            instance = it
+            epoch = currentEpoch
+        }
+    }
+
+    private fun ensureEpochWatcher(appContext: Context) {
+        if (observer != null) return
+        @Suppress("DEPRECATION")
+        val watcher = object : FileObserver(appContext.filesDir.path, MOVED_TO or CLOSE_WRITE or DELETE) {
+            override fun onEvent(event: Int, path: String?) {
+                if (path == SteamCmAccountEpoch.FILE_NAME) synchronized(this@SharedSteamCmSessions) {
+                    if (runCatching { epoch != SteamCmAccountEpoch.read(appContext) }.getOrDefault(true)) {
+                        invalidateProcessSession()
                     }
                 }
             }
-            observer = watcher
-            watcher.startWatching()
         }
-        val currentEpoch = SteamCmAccountEpoch.read(appContext)
-        if (epoch != currentEpoch) invalidateProcessSession()
-        instance ?: createShared(appContext, currentEpoch).also { instance = it; epoch = currentEpoch }
+        observer = watcher
+        watcher.startWatching()
     }
 
     /**
@@ -64,7 +98,26 @@ internal object SharedSteamCmSessions {
         SteamUserStatsSyncService.clearSessionMemoryState()
     }
 
-    private fun createShared(appContext: Context, sessionEpoch: String): SharedSteamCmSession {
+    @Synchronized
+    internal fun invalidateLocalHostSession() {
+        invalidateProcessSession()
+    }
+
+    internal fun isHostProcess(context: Context): Boolean {
+        val processName = currentProcessName().orEmpty()
+        return processName.endsWith(HOST_PROCESS_SUFFIX)
+    }
+
+    private fun currentProcessName(): String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching { Application.getProcessName() }.getOrNull()?.takeIf(String::isNotBlank)?.let { return it }
+        }
+        return runCatching {
+            File("/proc/self/cmdline").readText().substringBefore('\u0000').trim()
+        }.getOrNull()?.takeIf(String::isNotBlank)
+    }
+
+    private fun createHostShared(appContext: Context, sessionEpoch: String): SharedSteamCmSession {
         val identity = WorkshopSteamClientIdentity(appContext)
         val cmHttpClient = SteamCloudAcceleratedHttp.createClient(
             context = appContext,
@@ -75,11 +128,11 @@ internal object SharedSteamCmSessions {
             // Detect half-open sockets after Android suspends background networking.
             pingInterval(30L, TimeUnit.SECONDS)
         }
-        val revision = java.util.concurrent.atomic.AtomicReference<Long?>()
+        val revision = AtomicLong(UNSET_CREDENTIAL_REVISION)
         val loginGate = SteamLoginGate.cmGate(
             context = appContext,
             sessionEpoch = sessionEpoch,
-            revisionProvider = { revision.get() },
+            revisionProvider = { revision.get().takeIf { it >= 0L } },
         )
         val shared = SharedSteamCmSession(
             sessionFactory = {
@@ -90,13 +143,15 @@ internal object SharedSteamCmSessions {
                         if (SteamCmAccountEpoch.read(appContext) != sessionEpoch || auth == null ||
                             auth.steamId64 != account.steamId.toString() || auth.refreshToken != account.refreshToken) false
                         else {
-                            revision.compareAndSet(null, auth.credentialRevision)
+                            revision.compareAndSet(UNSET_CREDENTIAL_REVISION, auth.credentialRevision)
                             revision.get() == auth.credentialRevision
                         }
                     },
                     onAccountLogonFailure = { account, error ->
                         if (error.isSteamCmCredentialRejection()) {
-                            revision.get()?.let { SteamCmLoginFailureNotice.report(appContext, account, it, sessionEpoch) }
+                            revision.get().takeIf { it >= 0L }?.let {
+                                SteamCmLoginFailureNotice.report(appContext, account, it, sessionEpoch)
+                            }
                         }
                     },
                     sessionValidator = { SteamCmAccountEpoch.read(appContext) == sessionEpoch },
@@ -110,9 +165,46 @@ internal object SharedSteamCmSessions {
                 readSharedAccount(appContext, identity)
             },
             loginGate = loginGate,
+            fallbackServersProvider = { SteamDirectoryClient(cmHttpClient).loadServers() },
         )
         shared.addIncomingPacketListener { sessionContext, packet ->
             SteamFriendsSyncService.onCmPacket(appContext, shared, sessionContext, packet)
+            SteamUserStatsSyncService.onCmPacket(sessionContext, packet)
+        }
+        return shared
+    }
+
+    private fun createClientShared(appContext: Context, sessionEpoch: String): SharedSteamCmSession {
+        val identity = WorkshopSteamClientIdentity(appContext)
+        val remoteRef = AtomicReference<RemoteSteamCmSession?>()
+        val revision = AtomicLong(UNSET_CREDENTIAL_REVISION)
+        val loginGate = SteamLoginGate.cmGate(
+            context = appContext,
+            sessionEpoch = sessionEpoch,
+            revisionProvider = { revision.get().takeIf { it >= 0L } },
+        )
+        val shared = SharedSteamCmSession(
+            sessionFactory = {
+                RemoteSteamCmSession(SteamCmBinderClient(appContext)).also { remoteRef.set(it) }
+            },
+            accountProvider = {
+                if (SteamCmAccountEpoch.read(appContext) != sessionEpoch) {
+                    throw top.apricityx.workshop.steam.protocol.SteamSessionRevokedException()
+                }
+                val auth = SteamCloudAuthStore.readCmAuthMaterial(appContext)
+                if (auth != null) {
+                    revision.compareAndSet(UNSET_CREDENTIAL_REVISION, auth.credentialRevision)
+                }
+                readSharedAccount(appContext, identity)
+            },
+            loginGate = loginGate,
+            onResetStaleTransport = { stale -> remoteRef.get()?.resetRemoteStaleTransport(stale) },
+            onInvalidate = { remoteRef.getAndSet(null)?.invalidateRemoteHost() },
+        )
+        shared.addIncomingPacketListener { sessionContext, packet ->
+            // `:steamcloud` owns disk persistence for SteamFriendsStore; remote processes
+            // only update in-memory freshness timestamps and persona caches.
+            SteamFriendsSyncService.onRemoteCmPacket(appContext, sessionContext, packet)
             SteamUserStatsSyncService.onCmPacket(sessionContext, packet)
         }
         return shared

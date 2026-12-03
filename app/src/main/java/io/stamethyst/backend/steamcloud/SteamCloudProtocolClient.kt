@@ -43,7 +43,7 @@ internal class SteamCloudProtocolClient(
     private var loggedOnId: Long? = null
 
     fun logOn(accountName: String, refreshToken: String, steamId64: String): Long = runBlocking {
-        val servers = directory.loadServers()
+        val servers = if (session.currentSession.value != null) emptyList() else directory.loadServers()
         session.connectWithRefreshToken(
             servers,
             SteamAccountSession(

@@ -164,6 +164,11 @@
             android:process=":steamcloud" />
 
         <service
+            android:name="io.stamethyst.backend.steam.SteamCmSessionService"
+            android:exported="false"
+            android:process=":steamcloud" />
+
+        <service
             android:name="io.stamethyst.backend.steamcloud.SteamGamePresenceService"
             android:exported="false"
             android:foregroundServiceType="dataSync"

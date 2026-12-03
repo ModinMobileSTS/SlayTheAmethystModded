@@ -188,7 +188,7 @@ internal object SteamStsOwnershipService {
         val result = withTimeoutOrNull(timeoutMs) {
             try {
                 SharedSteamCmSessions.forProcess(appContext).asCmSession().use { session ->
-                    val servers = directoryClient.loadServers()
+                    val servers = if (session.currentSession.value != null) emptyList() else directoryClient.loadServers()
                     session.connectWithRefreshToken(servers, account)
                     checkOwnershipOnConnectedSession(
                         session = session,

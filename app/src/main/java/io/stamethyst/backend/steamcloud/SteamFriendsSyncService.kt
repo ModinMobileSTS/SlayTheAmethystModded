@@ -101,6 +101,29 @@ internal object SteamFriendsSyncService {
     }
 
     /**
+     * Lightweight hook for remote processes receiving forwarded CM push packets from
+     * `:steamcloud`. Disk persistence and missing-persona follow-ups are already handled
+     * authoritatively by `:steamcloud`; remote processes only mark in-memory freshness.
+     */
+    fun onRemoteCmPacket(
+        context: Context,
+        sessionContext: SessionContext?,
+        packet: SteamPacket,
+    ) {
+        if (packet.emsg != SteamPacketCodec.emsgClientFriendsList) return
+        val packetSteamId = sessionContext?.steamId?.takeIf { it > 0L }
+            ?: packet.header.steamid.takeIf { it > 0L }
+            ?: runCatching {
+                SteamCloudAuthStore.readCmAuthMaterial(context.applicationContext)
+                    ?.steamId64?.trim()?.toLongOrNull()
+            }.getOrNull()
+            ?: return
+        if (SteamFriendsStore.isIndividualSteamId(packetSteamId)) {
+            lastFriendsListReceivedAtMs[packetSteamId] = System.currentTimeMillis()
+        }
+    }
+
+    /**
      * Ensures the local friends catalog exists and is reasonably fresh for the currently
      * authenticated Steam account without blocking the caller.
      */
