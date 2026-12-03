@@ -109,10 +109,12 @@ internal class AgentContextCompaction(
                 checkCancelled()
                 control.checkActive()
                 roundBudget.requestTimeoutMillis(timeoutMillis)
-                val requestMessages = if (!forceText && estimate(raw) <= target) raw else
+                val usingRaw = !forceText && estimate(raw) <= target
+                val requestMessages = if (usingRaw) raw else
                     flatten(state, older, target) ?: if (rejections == 0) {
                         if (forceText) flatten(state, older, inputTarget) else raw.takeIf { estimate(it) <= inputTarget }
                     } else null
+                val requestTools = if (requestMessages === raw) tools else emptyList()
                 if (requestMessages == null) throw AgentCompactionException(
                         "The compaction request cannot fit the summary model input budget (${budget.summaryInputLimit} tokens) " +
                             "without losing the latest exchange or checkpoint.",
@@ -120,12 +122,12 @@ internal class AgentContextCompaction(
                 try {
                     var prompted = requestMessages + UserMessage.from(prompt)
                     fun send(): ChatResponse {
-                        if (estimate(prompted) > budget.summaryInputLimit) throw AgentContextCapacityException(
+                        if (estimate(prompted, includeTools = requestTools.isNotEmpty()) > budget.summaryInputLimit) throw AgentContextCapacityException(
                             "The compaction prompt exceeds the summary model input budget (${budget.summaryInputLimit} tokens).",
                         )
                         event = event.copy(summary = "")
                         publish()
-                        val request = ChatRequest.builder().messages(prompted).toolSpecifications(tools)
+                        val request = ChatRequest.builder().messages(prompted).toolSpecifications(requestTools)
                             .maxOutputTokens(budget.summaryOutputLimit).build()
                         val response = chat(request, roundBudget) { delta ->
                             event = event.copy(summary = event.summary + delta)
@@ -213,7 +215,7 @@ internal class AgentContextCompaction(
         }
     }
 
-    private fun estimate(messages: List<ChatMessage>): Int = (AgentTokenEstimate.text(toolSchema).toLong() +
+    private fun estimate(messages: List<ChatMessage>, includeTools: Boolean = true): Int = ((if (includeTools) AgentTokenEstimate.text(toolSchema).toLong() else 0L) +
         messages.sumOf { message ->
             // SDK toString() is a diagnostic preview, not the wire payload; it may truncate text.
             16L + when (message) {
@@ -258,10 +260,10 @@ internal class AgentContextCompaction(
                 else exchanges.last().append('\n').append(line)
             }
         }
-        if (exchanges.isEmpty()) return lead.takeIf { estimate(it) <= target }
+        if (exchanges.isEmpty()) return lead.takeIf { estimate(it, includeTools = false) <= target }
         var start = 0
         var total = exchanges.sumOf { AgentTokenEstimate.text(it.toString()).toLong() + 1 }
-        val room = target - estimate(lead) - 32
+        val room = target - estimate(lead, includeTools = false) - 32
         while (start < exchanges.size && total > room) {
             total -= AgentTokenEstimate.text(exchanges[start++].toString()) + 1
         }
@@ -269,7 +271,7 @@ internal class AgentContextCompaction(
         while (start < exchanges.size) {
             val note = if (start > 0) "[$start older exchanges omitted]\n\n" else ""
             val candidate = lead + UserMessage.from(note + exchanges.drop(start).joinToString("\n\n"))
-            if (estimate(candidate) <= target) return candidate
+            if (estimate(candidate, includeTools = false) <= target) return candidate
             start++
         }
         return null
@@ -334,7 +336,19 @@ internal class AgentContextCompaction(
                 } else section && value.isNotBlank() && value !in setOf("-", "*", "<template>", "</template>")
             }
         }
-        private val HEADINGS = setOf("## Objective", "## Requirements", "## Decisions", "## Work State", "### Completed", "### Active", "### Blocked", "## Next Move", "## Relevant Files", "## Important Context")
+        private val HEADINGS = setOf(
+            "## Objective",
+            "## Requirements",
+            "## Decisions",
+            "## Patch & Target State",
+            "## Work State",
+            "### Completed",
+            "### Active",
+            "### Blocked",
+            "## Next Move",
+            "## Relevant Files",
+            "## Important Context",
+        )
 
         internal fun split(records: List<AgentContextMessage>, keep: Int = 15_000, previousRecent: Boolean = false): Int {
             val entries = records.indices.filter { text(records[it]).isNotBlank() }
@@ -388,7 +402,7 @@ internal class AgentContextCompaction(
                 appendLine("Incorporate newer requirements, decisions, progress, and context. Reconcile Work State and Next Move: move completed work out of Active, remove resolved blockers and answered questions, and preserve unresolved or pending work.")
                 appendLine("Return only the updated Markdown sections. Do not reproduce the `<conversation-checkpoint>`, `<summary>`, or `<recent-context>` wrapper tags from the previous checkpoint.")
             }
-            appendLine("Summarize only what the user and the assistant said and did. Leave out instructions and setup the assistant was given rather than told by the user: repository conventions, instruction files such as AGENTS.md, and environment details like the session ID. The next agent receives current versions of all of these separately.")
+            appendLine("Summarize only what the user and the assistant said and did. Leave out static system instructions and tool schemas; the next agent receives those separately.")
             appendLine(TEMPLATE)
             appendLine(RULES)
             appendLine("Do not continue the task or call tools.")
@@ -397,10 +411,10 @@ internal class AgentContextCompaction(
 
         private const val RULES = """Rules:
 - Keep each section concise. Use terse, single-line bullets, not prose paragraphs or nested lists.
-- Prefer short references over detailed restatement. It is fine to leave out information the next agent can recover from the code or the files listed above.
-- Preserve exact file paths, symbols, commands, error strings, URLs, and identifiers.
-- Carry forward only user questions or requests that remain unanswered or require further action. Do not repeat ones that newer history has answered or resolved. Preserve exact wording when carrying one forward.
-- Preserve consequential workflow state, including whether changes are uncommitted, committed, pushed, under review, or merged.
+- Prefer short references over detailed restatement. Leave out large decompiled class bodies that can be re-read on demand.
+- Preserve exact virtual paths, patch_id, patch_mod_id, manifest modids (exact casing), class/method signatures, descriptors, paramtypez, LocalVariableTable names, and error strings.
+- Carry forward only user questions or requests that remain unanswered or require further action. Do not repeat ones already resolved. Preserve exact wording when carrying one forward.
+- Preserve consequential mod-editing workflow state: active patch_id, packaged version and enabled state, latest compile/preflight/smoke-test outcome, skills already read, and failed approaches already ruled out.
 - Do not mention the summary process or that context was compacted."""
 
         private const val TEMPLATE = """You MUST use this format for your response (you may omit sections that aren't applicable). Do not include the <template> tags in your response.
@@ -412,7 +426,10 @@ internal class AgentContextCompaction(
 - [constraints, preferences, requirements, and scope boundaries stated by the user, or "(none)"]
 
 ## Decisions
-- [decisions already made and why, or "(none)"]
+- [design decisions already made and why, or "(none)"]
+
+## Patch & Target State
+- [active patch_id, workspace path, packaged version & enabled state, verified target signatures/paramtypez/local_variables, skills already read, and latest compile/preflight/smoke-test result; or "(none)"]
 
 ## Work State
 Break the objective into smaller goals and report which are completed, which are being worked on, and which are blocked.
@@ -423,17 +440,17 @@ Break the objective into smaller goals and report which are completed, which are
 - [goals currently being worked on; otherwise "(none)"]
 
 ### Blocked
-- [anything blocking progress, and why; otherwise "(none)"]
+- [anything blocking progress, including exact compile/preflight/smoke-test errors, and why; otherwise "(none)"]
 
 ## Next Move
 1. [ordered list of next actions, or "(none)"]
 
 ## Relevant Files
-List the files and directories, other than the current working directory, that another agent would need to open to continue this work. Include at most 15, most important first. Do not list every file that was read or changed. Include paths outside the current working directory when relevant. If none, write "(none)".
-- `[file or directory path]`: [brief reason it matters]
+List the virtual workspace files or mod JAR entries/classes that another agent would need to inspect or edit to continue. Include at most 15, most important first. If none, write "(none)".
+- `[virtual path or class name]`: [brief reason it matters]
 
 ## Important Context
-- [facts the next agent cannot continue without and cannot easily find on its own; or "(none)"]
+- [facts the next agent cannot continue without and cannot easily find on its own, including ruled-out hypotheses; or "(none)"]
 </template>"""
     }
 }

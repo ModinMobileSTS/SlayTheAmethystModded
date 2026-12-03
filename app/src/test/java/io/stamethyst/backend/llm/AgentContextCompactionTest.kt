@@ -403,6 +403,79 @@ class AgentContextCompactionTest {
         assertEquals(history, manager.state)
     }
 
+    @Test fun compactionPromptTargetsModEditorDomainAndFlattenOmitsToolSchemas() {
+        val prompt = AgentContextCompaction.buildPrompt(update = false, legacy = false)
+        assertTrue(prompt.contains("## Patch & Target State"))
+        assertTrue(prompt.contains("paramtypez"))
+        assertTrue(prompt.contains("LocalVariableTable"))
+        assertFalse(prompt.contains("AGENTS.md"))
+        assertFalse(prompt.contains("pushed, under review, or merged"))
+
+        val tool = ToolSpecification.builder().name("read").description("Read a file").build()
+        var calls = 0
+        var secondRequestTools: List<ToolSpecification>? = null
+        val state = AgentContextState(messages = listOf(
+            AgentContextMessage(1, "user", "Inspect"),
+            AgentContextMessage(2, "assistant", calls = listOf(AgentContextToolCall("a", "read", "{}"))),
+            AgentContextMessage(2, "tool", "result", callId = "a", toolName = "read"),
+        ))
+        val manager = AgentContextManager(
+            initial = state,
+            systemPrompt = "system",
+            toolSchema = "read schema",
+            budget = AgentContextBudget(),
+            sourceMessageId = 5,
+            model = fake { request ->
+                if (++calls == 1) throw IllegalArgumentException("payload too large")
+                secondRequestTools = request.toolSpecifications()
+                answer()
+            },
+            checkpoint = {},
+            toolSpecifications = listOf(tool),
+        )
+        manager.prepare(manual = true)
+        assertEquals(2, calls)
+        assertTrue("flattened fallback must omit tool schemas", secondRequestTools!!.isEmpty())
+    }
+
+    @Test fun automaticThresholdPrunesStaleLargeDecompileOutputsBeforeCallingSummaryModel() {
+        val largeSource = """{"status":"decompiled","class_name":"com.example.HugeCard","source":"${"a".repeat(12_000)}"}"""
+        val messages = buildList {
+            add(AgentContextMessage(1, "user", "Patch HugeCard"))
+            repeat(3) { i ->
+                add(AgentContextMessage(2L + i, "assistant", calls = listOf(AgentContextToolCall("old-$i", "decompile_agent_class", "{}"))))
+                add(AgentContextMessage(2L + i, "tool", largeSource, callId = "old-$i", toolName = "decompile_agent_class"))
+            }
+            repeat(6) { i ->
+                add(AgentContextMessage(10L + i, "assistant", calls = listOf(AgentContextToolCall("recent-$i", "read_agent_workspace_file", "{}"))))
+                add(AgentContextMessage(10L + i, "tool", "short recent $i", callId = "recent-$i", toolName = "read_agent_workspace_file"))
+            }
+        }
+        var summaryCalls = 0
+        val budget = AgentContextBudget(limit = 13_000)
+        val manager = AgentContextManager(
+            initial = AgentContextState(messages = messages),
+            systemPrompt = "system",
+            toolSchema = "tools",
+            budget = budget,
+            sourceMessageId = 20,
+            model = fake { summaryCalls++; answer() },
+            checkpoint = {},
+        )
+
+        val prepared = manager.prepare()
+        assertEquals("deterministic pruning should avoid full LLM compaction", 0, summaryCalls)
+        assertEquals(0, manager.state.compactionCount)
+        assertEquals(setOf("old-0", "old-1", "old-2"), manager.state.prunedToolCallIds)
+        // Archive stays untouched while wire messages get compact placeholders.
+        assertEquals(largeSource, manager.state.messages.first { it.callId == "old-0" }.text)
+        val wireOld = prepared.filterIsInstance<ToolExecutionResultMessage>().first { it.id() == "old-0" }.text()
+        assertTrue(wireOld.contains("Pruned older decompile_agent_class output"))
+        assertTrue(wireOld.contains("com.example.HugeCard"))
+        val wireRecent = prepared.filterIsInstance<ToolExecutionResultMessage>().first { it.id() == "recent-5" }.text()
+        assertEquals("short recent 5", wireRecent)
+    }
+
     private fun manager(
         state: AgentContextState = history,
         model: ChatModel = fake { answer() },

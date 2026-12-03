@@ -136,10 +136,13 @@ data class AgentContextState(
     val recent: String = "",
     val checkpointVersion: Int = 0,
     val measuredMessageCount: Int? = null,
+    /** Tool call IDs whose oversized results were deterministically folded to defer full compaction. */
+    val prunedToolCallIds: Set<String> = emptySet(),
 ) {
     /** Rollback invalidates a summary if any of its source messages were removed. */
     fun retainSources(ids: Set<Long>): AgentContextState {
         val retained = messages.filter { it.sourceMessageId in ids }
+        val retainedCallIds = retained.mapNotNullTo(HashSet()) { it.callId.takeIf(String::isNotEmpty) }
         val summaryValid = messages.take(summarizedCount).all { it.sourceMessageId in ids }
         return copy(
             messages = retained,
@@ -151,6 +154,7 @@ data class AgentContextState(
             lastOutputTokens = null,
             measuredMessageCount = null,
             activePatchId = if (retained == messages) activePatchId else inferActivePatch(retained),
+            prunedToolCallIds = prunedToolCallIds.filterTo(LinkedHashSet()) { it in retainedCallIds },
         )
     }
 
@@ -311,9 +315,16 @@ class AgentContextManager(
         AgentTokenEstimate.text(systemPrompt).toLong() + AgentTokenEstimate.text(memory(value)) +
             AgentTokenEstimate.text(toolSchema) + 64L
 
+    private fun effectiveRecord(record: AgentContextMessage, value: AgentContextState): AgentContextMessage {
+        if (record.role != "tool" || record.callId.isEmpty() || record.callId !in value.prunedToolCallIds) {
+            return record
+        }
+        return record.copy(text = prunedToolPlaceholder(record), attachments = emptyList())
+    }
+
     private fun rawEstimate(value: AgentContextState): Int {
         val total = fixedEstimate(value) +
-            activeRecords(value).sumOf { AgentTokenEstimate.message(it).toLong() }
+            activeRecords(value).sumOf { AgentTokenEstimate.message(effectiveRecord(it, value)).toLong() }
         return total.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     }
 
@@ -324,7 +335,7 @@ class AgentContextManager(
             val measuredOutput = value.lastOutputTokens?.takeIf { output?.role == "assistant" }
             val since = value.messages.drop(anchor + if (measuredOutput != null) 1 else 0)
             return (value.lastInputTokens.toLong() + (measuredOutput ?: 0) + since
-                .sumOf { AgentTokenEstimate.message(it).toLong() }).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                .sumOf { AgentTokenEstimate.message(effectiveRecord(it, value)).toLong() }).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         }
         return ceil(rawEstimate(value) * value.estimateScale).coerceAtMost(Int.MAX_VALUE.toDouble()).toInt()
     }
@@ -390,9 +401,15 @@ class AgentContextManager(
             persist()
         }
         appendPatchStateIfNeeded()
-        if (manual || force || shouldCompactAutomatically()) {
-            compact(if (manual) "manual" else if (force) "overflow" else "auto")
+        if (manual || force) {
+            compact(if (manual) "manual" else "overflow")
             appendPatchStateIfNeeded()
+        } else if (shouldCompactAutomatically()) {
+            // Try zero-cost deterministic pruning of stale large read/decompile outputs before paying for LLM compaction.
+            if (!pruneStaleToolOutputsIfHelpful()) {
+                compact("auto")
+                appendPatchStateIfNeeded()
+            }
         }
         persist()
         if (estimate(state) >= budget.inputLimit) throw AgentContextCapacityException(
@@ -410,13 +427,62 @@ class AgentContextManager(
                 add(agentMediaUserMessage(pendingMedia.toList(), supportsImageInput))
                 pendingMedia.clear()
             }
-            activeRecords().forEach { record ->
+            activeRecords().forEach { rawRecord ->
+                val record = effectiveRecord(rawRecord, state)
                 if (record.role != "tool") flushMedia()
                 addAll(record.toChatMessages(supportsImageInput))
                 if (record.role == "tool") pendingMedia += record.attachments.filter { it.isImage }
             }
             flushMedia()
         }
+    }
+
+    /**
+     * Folds older oversized read/decompile/search tool outputs (leaving the most recent tool
+     * results intact and preserving the durable message archive). Runs only when the automatic
+     * compaction threshold is reached so normal turns keep an untouched KV-cache prefix.
+     */
+    internal fun pruneStaleToolOutputsIfHelpful(): Boolean {
+        val active = activeRecords()
+        val toolIndices = active.indices.filter { active[it].role == "tool" }
+        if (toolIndices.size <= KEEP_RECENT_TOOL_RESULTS) return false
+        val olderToolIndices = toolIndices.dropLast(KEEP_RECENT_TOOL_RESULTS)
+        val candidates = olderToolIndices.mapNotNull { idx ->
+            val record = active[idx]
+            if (record.callId.isEmpty() || record.callId in state.prunedToolCallIds) return@mapNotNull null
+            if (record.toolName !in PRUNABLE_TOOL_NAMES) return@mapNotNull null
+            if (record.attachments.any { it.isImage }) return@mapNotNull null
+            if (record.text.length < PRUNE_MIN_TOOL_CHARS) return@mapNotNull null
+            record.callId
+        }
+        if (candidates.isEmpty()) return false
+        val beforeTokens = estimate(state)
+        val candidateState = state.copy(
+            prunedToolCallIds = state.prunedToolCallIds + candidates,
+            measuredMessageCount = null,
+        )
+        val afterTokens = estimate(candidateState)
+        val tail = candidateState.messages.drop(candidateState.summarizedCount)
+        val batch = tail.takeLastWhile { it.role == "tool" }
+            .sumOf { AgentTokenEstimate.message(effectiveRecord(it, candidateState)).toLong() }
+            .coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        val threshold = budget.compactionThreshold(batch)
+        if (afterTokens >= threshold || beforeTokens - afterTokens < PRUNE_MIN_SAVED_TOKENS) {
+            return false
+        }
+        state = candidateState
+        persist()
+        return true
+    }
+
+    private fun prunedToolPlaceholder(record: AgentContextMessage): String {
+        val target = runCatching {
+            val obj = Json.parseToJsonElement(record.text).jsonObject
+            listOf("path", "class_name", "target_class", "entry", "pattern")
+                .firstNotNullOfOrNull { key -> obj[key]?.jsonPrimitive?.content?.takeIf(String::isNotBlank)?.let { "$key=$it" } }
+        }.getOrNull()
+        val detail = target?.let { " ($it)" }.orEmpty()
+        return "[Pruned older ${record.toolName} output$detail, ${record.text.length} chars; re-run ${record.toolName} if you need the full content again.]"
     }
 
     private fun shouldCompactAutomatically(): Boolean {
@@ -483,6 +549,25 @@ class AgentContextManager(
             checkpoint(next)
             state = next
         }
+    }
+    private companion object {
+        const val KEEP_RECENT_TOOL_RESULTS = 6
+        const val PRUNE_MIN_TOOL_CHARS = 3_000
+        const val PRUNE_MIN_SAVED_TOKENS = 1_000
+        val PRUNABLE_TOOL_NAMES = setOf(
+            "decompile_agent_class",
+            "decompile_agent_api_class",
+            "read_agent_workspace_file",
+            "read_agent_mod_resource",
+            "inspect_agent_patch_target",
+            "describe_agent_api_class",
+            "inspect_agent_class",
+            "search_agent_mod",
+            "grep_agent_workspace",
+            "list_agent_mod_entries",
+            "list_agent_workspace",
+            "glob_agent_workspace",
+        )
     }
 }
 
