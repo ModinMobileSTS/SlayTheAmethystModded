@@ -4,12 +4,15 @@ import android.content.Context
 import io.stamethyst.config.RuntimePaths
 import org.eclipse.jdt.core.compiler.CompilationProgress
 import org.eclipse.jdt.core.compiler.batch.BatchCompiler
+import org.json.JSONObject
 import java.io.File
 import java.io.InterruptedIOException
 import java.io.PrintWriter
 import java.io.StringWriter
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.util.concurrent.CancellationException
 import java.util.zip.ZipFile
 
@@ -38,6 +41,7 @@ object AgentPatchSourceCompiler {
     private val classpathCache = AgentCompileClasspathCache()
     /** Java sources live here inside a patch workspace; compiled classes land at its root. */
     const val PATCH_SOURCE_DIR = "src"
+    internal const val COMPILE_STATE_FILE = ".agent-compile-state.json"
 
     private const val MAX_DIAGNOSTICS_CHARS = 16_000
     private const val STAGING_RETENTION_MS = 60L * 60L * 1000L
@@ -65,7 +69,7 @@ object AgentPatchSourceCompiler {
             )
         }
 
-        val classpath = resolveCompileClasspathEntries(context, parentJar)
+        val classpath = resolveCompileClasspathEntries(context, parentJar, workspace.patchRoot)
         // Compile into a staging directory so a failed build cannot leave half-written classes,
         // and a successful build can replace the previous class tree as a unit. It lives outside
         // the patch root so a packaged JAR can never contain build output.
@@ -135,6 +139,9 @@ object AgentPatchSourceCompiler {
                 0
             }
             val replaced = installed > 0
+            if (replaced) {
+                recordCompileState(workspace.patchRoot, sources)
+            }
             val diagnostics = buildString {
                 append(stdout.toString())
                 append(stderr.toString())
@@ -304,30 +311,154 @@ object AgentPatchSourceCompiler {
      * Jars that Android's [ZipFile] cannot open (duplicate entry names) are replaced by a cached,
      * duplicate-free copy so ECJ can index them.
      */
-    internal fun buildClasspath(context: Context, parentJar: File?): String =
-        resolveCompileClasspath(context, parentJar).joinToString(File.pathSeparator) { it.absolutePath }
+    internal fun computeSourcesFingerprint(patchRoot: File, sources: List<File> = collectSources(patchRoot)): String? {
+        if (sources.isEmpty()) return null
+        val digest = MessageDigest.getInstance("SHA-256")
+        sources.forEach { file ->
+            val relative = file.relativeTo(patchRoot).invariantSeparatorsPath
+            digest.update(relative.toByteArray(StandardCharsets.UTF_8))
+            digest.update(0)
+            digest.update(file.readBytes())
+            digest.update(0)
+        }
+        return digest.digest().joinToString("") { "%02x".format(java.util.Locale.ROOT, it) }
+    }
+
+    internal fun recordCompileState(patchRoot: File, sources: List<File> = collectSources(patchRoot)) {
+        val fingerprint = runCatching { computeSourcesFingerprint(patchRoot, sources) }.getOrNull() ?: return
+        val state = JSONObject()
+            .put("sources_sha256", fingerprint)
+            .put("compiled_at_ms", System.currentTimeMillis())
+        runCatching {
+            File(patchRoot, COMPILE_STATE_FILE).writeText(state.toString(2), StandardCharsets.UTF_8)
+        }
+    }
 
     /**
-     * Resolves the symbol-resolution classpath: the game jar, ModTheSpire, the required mods, and
-     * the parent mod being patched. ART never loads these classes; ECJ and CFR only read their bytecode.
+     * Checks that compiled `.class` files exist and match the current `.java` sources.
+     * Returns an error message when compilation is missing or stale, or null when packaging is safe.
+     */
+    internal fun checkCompiledFreshness(patchRoot: File): String? {
+        val sources = collectSources(patchRoot)
+        if (sources.isEmpty()) return null
+        val sourceTree = File(patchRoot, PATCH_SOURCE_DIR).canonicalFile
+        val classes = collectClassFiles(patchRoot).filter { classFile ->
+            !classFile.canonicalFile.toPath().startsWith(sourceTree.toPath())
+        }
+        if (classes.isEmpty()) {
+            return "patch_sources_not_compiled: call compile_agent_patch_source first"
+        }
+        val stateFile = File(patchRoot, COMPILE_STATE_FILE)
+        val recordedHash = runCatching {
+            if (!stateFile.isFile) null
+            else JSONObject(stateFile.readText(StandardCharsets.UTF_8)).optString("sources_sha256").takeIf(String::isNotBlank)
+        }.getOrNull()
+        if (recordedHash != null) {
+            val currentHash = runCatching { computeSourcesFingerprint(patchRoot, sources) }.getOrNull()
+            if (currentHash != null && !currentHash.equals(recordedHash, ignoreCase = true)) {
+                return "patch_sources_stale: Java sources changed since the last successful compile; call compile_agent_patch_source first"
+            }
+            return null
+        }
+        val newestSource = sources.maxOf { it.lastModified() }
+        val newestClass = classes.maxOf { it.lastModified() }
+        if (newestSource > newestClass + 1_000L) {
+            return "patch_sources_stale: Java sources are newer than compiled classes; call compile_agent_patch_source first"
+        }
+        return null
+    }
+
+    internal fun buildClasspath(context: Context, parentJar: File?, patchRoot: File? = null): String =
+        resolveCompileClasspath(context, parentJar, patchRoot).joinToString(File.pathSeparator) { it.absolutePath }
+
+    /**
+     * Resolves the symbol-resolution classpath: the game jar, ModTheSpire, the required mods,
+     * the parent mod being patched, and any installed transitive dependencies declared by the
+     * parent mod or the patch workspace manifest. ART never loads these classes; ECJ and CFR only
+     * read their bytecode.
      *
      * Jars that Android's [ZipFile] cannot open (duplicate entry names) are replaced by a cached,
      * duplicate-free copy so they can be indexed.
      */
-    internal fun resolveCompileClasspath(context: Context, parentJar: File?): List<File> =
-        resolveCompileClasspathEntries(context, parentJar).entries
+    internal fun resolveCompileClasspath(context: Context, parentJar: File?, patchRoot: File? = null): List<File> =
+        resolveCompileClasspathEntries(context, parentJar, patchRoot).entries
 
     // Parallel API tools share the duplicate-free JAR cache and its write probe. Publish a cache
     // entry completely before another query can inspect it; bytecode reads afterwards run in parallel.
     internal fun resolveCompileClasspathEntries(
         context: Context,
         parentJar: File?,
+        patchRoot: File? = null,
     ): CompileClasspathResolution = classpathCache.resolve(
         namespace = "${context.filesDir.canonicalPath}|${context.cacheDir?.canonicalPath.orEmpty()}",
         gameJars = listOf(RuntimePaths.importedStsJar(context), RuntimePaths.importedMtsJar(context)),
         requiredMods = RuntimePaths.requiredModsDir(context),
         parentJar = parentJar,
+        extraJars = resolveDependencyJars(context, parentJar, patchRoot),
     ) { jar -> resolveCompileClasspathEntry(context, jar) }
+
+    internal fun resolveDependencyJars(
+        context: Context,
+        parentJar: File?,
+        patchRoot: File? = null,
+        installedModsProvider: () -> List<ModManager.InstalledMod> = {
+            runCatching { ModManager.listInstalledMods(context) }.getOrDefault(emptyList())
+        },
+    ): List<File> {
+        val seeds = LinkedHashSet<String>()
+        parentJar?.takeIf { it.isFile }?.let { jar ->
+            runCatching { ModJarManifestParser.readModManifest(jar).dependencies }
+                .getOrDefault(emptyList())
+                .map { ModManager.normalizeModId(it) }
+                .filter { it.isNotEmpty() }
+                .forEach(seeds::add)
+        }
+        patchRoot?.resolve("ModTheSpire.json")?.takeIf { it.isFile }?.let { manifestFile ->
+            runCatching {
+                val manifest = JSONObject(manifestFile.readText(StandardCharsets.UTF_8))
+                listOf("dependencies", "optional_dependencies").forEach { key ->
+                    val arr = manifest.optJSONArray(key) ?: return@forEach
+                    for (i in 0 until arr.length()) {
+                        val dep = ModManager.normalizeModId(arr.optString(i))
+                        if (dep.isNotEmpty()) seeds += dep
+                    }
+                }
+            }
+        }
+        seeds.removeAll(BUILTIN_DEPENDENCY_IDS)
+        if (seeds.isEmpty()) return emptyList()
+
+        val installed = installedModsProvider()
+        if (installed.isEmpty()) return emptyList()
+        val byId = LinkedHashMap<String, ModManager.InstalledMod>()
+        installed.forEach { mod ->
+            if (!mod.installed || !mod.jarFile.isFile) return@forEach
+            val id = ModManager.normalizeModId(mod.modId)
+            val manifestId = ModManager.normalizeModId(mod.manifestModId)
+            if (id.isNotEmpty()) byId.putIfAbsent(id, mod)
+            if (manifestId.isNotEmpty()) byId.putIfAbsent(manifestId, mod)
+        }
+        val parentCanonical = parentJar?.takeIf { it.isFile }?.let { runCatching { it.canonicalFile }.getOrNull() }
+        val visited = HashSet<String>()
+        val queue = ArrayDeque<String>(seeds)
+        val jars = LinkedHashSet<File>()
+        while (queue.isNotEmpty()) {
+            val id = queue.removeFirst()
+            if (!visited.add(id)) continue
+            val mod = byId[id] ?: continue
+            val canonical = runCatching { mod.jarFile.canonicalFile }.getOrNull()
+            if (parentCanonical == null || canonical != parentCanonical) {
+                jars += mod.jarFile
+            }
+            mod.dependencies.forEach { dep ->
+                val normalized = ModManager.normalizeModId(dep)
+                if (normalized.isNotEmpty() && normalized !in visited && normalized !in BUILTIN_DEPENDENCY_IDS) {
+                    queue.addLast(normalized)
+                }
+            }
+        }
+        return jars.toList()
+    }
 
     /**
      * Returns a zip ECJ can index: the jar itself when Android's [ZipFile] accepts it, otherwise a
@@ -413,5 +544,13 @@ object AgentPatchSourceCompiler {
 
     internal const val COMPILE_CLASSPATH_CACHE_DIR = "agent-patch-compile-classpath"
     internal const val COMPILE_STAGING_CACHE_DIR = "agent-patch-compile-staging"
+    private val BUILTIN_DEPENDENCY_IDS = setOf(
+        ModManager.MOD_ID_BASEMOD,
+        ModManager.MOD_ID_STSLIB,
+        ModManager.MOD_ID_AMETHYST_RUNTIME_COMPAT,
+        ModManager.MOD_ID_AMETHYST_FLOATING_TOOLS,
+        ModManager.MOD_ID_RAM_SAVER,
+        ModManager.MOD_ID_AMETHYST_FRAME_PROBE,
+    )
     private val overlayHashes = AgentVerifiedJarHashes()
 }

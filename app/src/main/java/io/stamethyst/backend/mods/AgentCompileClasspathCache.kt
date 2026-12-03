@@ -19,6 +19,7 @@ internal class AgentCompileClasspathCache(
         gameJars: List<File>,
         requiredMods: File,
         parentJar: File?,
+        extraJars: List<File> = emptyList(),
         validate: (File) -> File?,
     ): CompileClasspathResolution {
         val directoryIdentity = AgentSourceFileIdentity.read(requiredMods)
@@ -42,6 +43,7 @@ internal class AgentCompileClasspathCache(
         candidates.addAll(gameJars)
         candidates.addAll(required)
         if (parentJar != null) candidates.add(parentJar)
+        candidates.addAll(extraJars)
         val entries = ArrayList<File>()
         val unindexable = ArrayList<File>()
         for (jar in candidates) {

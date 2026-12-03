@@ -1672,11 +1672,12 @@ class AgentModEntriesListTool(
         .description(
             "List paths in the parent mod, another installed mod, a packaged patch, or the game desktop-1.0.jar without extracting it. " +
                 "Set source=game to discover original game assets; otherwise source defaults to mod. Filter with a path prefix " +
-                "and choose resources, classes, or all entries; use read_agent_mod_resource to read resources.",
+                "or case-insensitive query substring/glob and choose resources, classes, or all entries; use search_agent_mod to search file contents or bytecode references and read_agent_mod_resource to read resources.",
         )
         .parameters(
             JsonObjectSchema.builder()
                 .addStringProperty("prefix", "Optional case-sensitive JAR path prefix.")
+                .addStringProperty("query", "Optional case-insensitive substring or glob matched against entry paths (for example 'cardstrings' or '*zhs*.json').")
                 .addStringProperty("source", "mod or game; defaults to mod. game reads the imported desktop-1.0.jar.")
                 .addStringProperty("mod_id", "Optional id from list_installed_mods; defaults to the parent mod. Only valid for source=mod.")
                 .addStringProperty("patch_mod_id", "Optional packaged patch ID from list_installed_mods or list_agent_patch_mods. Only valid for source=mod and without mod_id.")
@@ -1695,6 +1696,31 @@ class AgentModEntriesListTool(
         val json = runCatching { Json.parseToJsonElement(arguments).jsonObject }.getOrNull()
             ?: return failure("invalid_arguments")
         val prefix = json["prefix"]?.jsonPrimitive?.content.orEmpty()
+        val query = json["query"]?.jsonPrimitive?.content?.takeIf(String::isNotBlank)
+        if (query != null && ('\\' in query || '\u0000' in query)) return failure("invalid_query")
+        val queryMatcher: ((String) -> Boolean)? = if (query == null) {
+            null
+        } else {
+            val lowered = query.removePrefix("/").lowercase()
+            if ('*' in lowered || '?' in lowered) {
+                val glob = compileGlob(lowered) ?: return failure("invalid_query")
+                val pathGlob = if ('/' !in lowered && "**" !in lowered) {
+                    compileGlob(lowered.replace("*", "**")) ?: glob
+                } else {
+                    glob
+                }
+                val matcher: (String) -> Boolean = { entry: String ->
+                    val candidate = entry.lowercase()
+                    glob(candidate) || glob(candidate.substringAfterLast('/')) || pathGlob(candidate)
+                }
+                matcher
+            } else {
+                val matcher: (String) -> Boolean = { entry: String ->
+                    entry.lowercase().contains(lowered)
+                }
+                matcher
+            }
+        }
         val type = json["entry_type"]?.jsonPrimitive?.content?.lowercase() ?: "resources"
         if (type !in setOf("resources", "classes", "all")) return failure("invalid_entry_type")
         val offset = (json["offset"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0).coerceAtLeast(0)
@@ -1719,6 +1745,7 @@ class AgentModEntriesListTool(
                         else -> true
                     }
                 }
+                .filter { entry -> queryMatcher == null || queryMatcher(entry) }
                 .sorted()
                 .toList()
         }.getOrElse { return failure(it.message ?: "archive_list_failed") }
@@ -1729,6 +1756,7 @@ class AgentModEntriesListTool(
             target.modId?.let { put("mod_id", JsonPrimitive(it)) }
             target.patchModId?.let { put("patch_mod_id", JsonPrimitive(it)) }
             put("prefix", JsonPrimitive(prefix))
+            if (query != null) put("query", JsonPrimitive(query))
             put("total_entries", JsonPrimitive(entries.size))
             put("offset", JsonPrimitive(offset))
             put("entries", buildJsonArray {
@@ -1849,15 +1877,14 @@ class AgentPatchModCompileTool(
     override val specification: ToolSpecification = ToolSpecification.builder()
         .name("compile_agent_patch_source")
         .description(
-            "Compile Java sources under a patch workspace's src/ into Java 8 .class files at that patch root. " +
-                "Run this after writing source and before package_agent_patch_mod or update_agent_patch_mod. " +
+            "Compile Java sources under a patch workspace's src/ into Java 8 .class files at that patch root, " +
+                "then automatically run bytecode preflight and return any preflight issues and warnings. " +
+                "Run this after writing or editing Java source and before package_agent_patch_mod or update_agent_patch_mod. " +
                 "Each run replaces the previous class tree, so classes from renamed or deleted sources cannot " +
                 "survive into the package. Debug info (-g) is always emitted because ModTheSpire reads patch " +
                 "parameter names from the LocalVariableTable. " +
                 "Defaults to the bound workspace; to compile a different revision first select it using switch_agent_workspace. " +
-                "The classpath already includes the game jar, ModTheSpire, the required mods, and the parent mod, " +
-                "so imports such as com.megacrit.cardcrawl.*, basemod.* and " +
-                "com.evacipated.cardcrawl.modthespire.lib.* resolve.",
+                "The classpath includes the game jar, ModTheSpire, the required mods, the parent mod, and installed dependencies declared by the parent or patch manifest.",
         )
         .parameters(
             JsonObjectSchema.builder()
@@ -1885,12 +1912,36 @@ class AgentPatchModCompileTool(
         val result = runCatching {
             AgentPatchSourceCompiler.compile(context, activeWorkspace, parentJar)
         }.getOrElse { return failure(AgentWorkspacePaths(activeWorkspace.root).diagnostics(it.message ?: "compile_failed")) }
+        val preflightJson = if (result.success) {
+            runCatching { Json.parseToJsonElement(runPreflight(context, parentJar, activeWorkspace)).jsonObject }.getOrNull()
+        } else {
+            null
+        }
+        val preflightPassed = preflightJson?.get("status")?.jsonPrimitive?.content == "valid"
+        val preflightWarnings = (preflightJson?.get("warnings") as? JsonArray)?.size ?: 0
         return buildJsonObject {
             put("status", JsonPrimitive(if (result.success) "compiled" else "failed"))
             put("patch_id", JsonPrimitive(activeWorkspace.patchId))
             put("patch_workspace_path", JsonPrimitive(AgentWorkspacePaths(activeWorkspace.root).virtual(activeWorkspace.patchRoot)))
             put("compiled_class_count", JsonPrimitive(result.compiledClassCount))
             put("diagnostics", JsonPrimitive(AgentWorkspacePaths(activeWorkspace.root).diagnostics(result.diagnostics)))
+            if (preflightJson != null) {
+                put("preflight_passed", JsonPrimitive(preflightPassed))
+                put("preflight", preflightJson)
+                put(
+                    "next_step",
+                    JsonPrimitive(
+                        when {
+                            !preflightPassed ->
+                                "Compilation succeeded, but bytecode preflight reported issues. Fix the preflight issues and run compile_agent_patch_source again before packaging."
+                            preflightWarnings > 0 ->
+                                "Compiled and passed bytecode preflight with warnings. Review the warnings, then package/update the patch mod and run smoke_test_agent_patch_mod."
+                            else ->
+                                "Compiled and passed bytecode preflight. Package/update the patch mod, then run smoke_test_agent_patch_mod."
+                        },
+                    ),
+                )
+            }
         }.toString()
     }
 
@@ -1945,6 +1996,7 @@ class AgentModSourceDecompileTool(
 class AgentPatchTargetInspectTool(
     private val context: Context,
     private val parentJar: File,
+    private val workspace: () -> AgentPatchWorkspace? = { null },
 ) : AgentTool {
     override val specification: ToolSpecification = ToolSpecification.builder()
         .name("inspect_agent_patch_target")
@@ -1988,7 +2040,7 @@ class AgentPatchTargetInspectTool(
         if (targetClass.isBlank() || member.isBlank()) return failure("invalid_arguments")
         val includeBytecode = json["include_bytecode"]?.jsonPrimitive?.booleanOrNull ?: true
         val overloadIndex = json["overload_index"]?.jsonPrimitive?.content?.toIntOrNull()
-        val classpath = runCatching { AgentPatchSourceCompiler.resolveCompileClasspath(context, parentJar) }
+        val classpath = runCatching { AgentPatchSourceCompiler.resolveCompileClasspath(context, parentJar, workspace()?.patchRoot) }
             .getOrElse { return failure(it.message ?: "classpath_failed") }
         val inspection = runCatching {
             AgentPatchTargetInspector.inspectTarget(
@@ -2110,7 +2162,7 @@ class AgentPatchSkeletonTool(
                 put("hint", JsonPrimitive("Read and edit this file, or explicitly pass overwrite=true to regenerate it."))
             }.toString()
         }
-        val classpath = runCatching { AgentPatchSourceCompiler.resolveCompileClasspath(context, parentJar) }
+        val classpath = runCatching { AgentPatchSourceCompiler.resolveCompileClasspath(context, parentJar, activeWorkspace.patchRoot) }
             .getOrElse { return failure(it.message ?: "classpath_failed") }
         val skeleton = runCatching {
             AgentPatchTargetInspector.generateSkeleton(
@@ -2192,7 +2244,7 @@ private fun runPreflight(
     parentJar: File,
     workspace: AgentPatchWorkspace,
 ): String {
-    val classpath = runCatching { AgentPatchSourceCompiler.resolveCompileClasspath(context, parentJar) }
+    val classpath = runCatching { AgentPatchSourceCompiler.resolveCompileClasspath(context, parentJar, workspace.patchRoot) }
         .getOrElse { return buildJsonObject { put("error", JsonPrimitive(it.message ?: "classpath_failed")) }.toString() }
     val result = runCatching { AgentPatchPreflight.validate(workspace.patchRoot, classpath) }
         .getOrElse { return buildJsonObject { put("error", JsonPrimitive(AgentWorkspacePaths(workspace.root).diagnostics(it.message ?: "preflight_failed"))) }.toString() }
@@ -2245,12 +2297,8 @@ class AgentPatchModPackageTool(
         val json = runCatching { Json.parseToJsonElement(arguments).jsonObject }.getOrNull()
             ?: return failure("invalid_arguments")
         val activeWorkspace = workspace() ?: return failure("patch_workspace_not_created")
-        val sources = AgentPatchSourceCompiler.collectSources(activeWorkspace.patchRoot)
-        val hasSources = sources.isNotEmpty()
-        val hasClasses = activeWorkspace.patchRoot.walkTopDown()
-            .any { it.isFile && it.extension.equals("class", ignoreCase = true) }
-        if (hasSources && !hasClasses) {
-            return failure("patch_sources_not_compiled: call compile_agent_patch_source first")
+        AgentPatchSourceCompiler.checkCompiledFreshness(activeWorkspace.patchRoot)?.let {
+            return failure(it)
         }
         val preflight = runPreflight(context, parentJar, activeWorkspace)
         val preflightJson = runCatching { Json.parseToJsonElement(preflight).jsonObject }.getOrNull()
@@ -2275,7 +2323,13 @@ class AgentPatchModPackageTool(
             put("jar_name", JsonPrimitive(info.jarFile.name))
             put("patch_workspace_path", JsonPrimitive(AgentWorkspacePaths(activeWorkspace.root).virtual(activeWorkspace.patchRoot)))
             put("enabled", JsonPrimitive(info.enabled))
-            put("next_step", JsonPrimitive("Ask the user whether to enable this packaged patch mod."))
+            put(
+                "next_step",
+                JsonPrimitive(
+                    "Call smoke_test_agent_patch_mod to verify the packaged patch loads and reaches the main menu. " +
+                        "Ask the user whether to enable the patch only after smoke testing passes.",
+                ),
+            )
         }.toString()
     }
 
@@ -2344,11 +2398,8 @@ class AgentPatchModUpdateTool(
             ?: return failure("patch_not_found")
         val workspace = AgentPatchModManager.resolvePatchWorkspace(context, parentModId, patchId, parentJar)
             ?: return failure("patch_workspace_not_found")
-        val hasSources = AgentPatchSourceCompiler.collectSources(workspace.patchRoot).isNotEmpty()
-        val hasClasses = workspace.patchRoot.walkTopDown()
-            .any { it.isFile && it.extension.equals("class", ignoreCase = true) }
-        if (hasSources && !hasClasses) {
-            return failure("patch_sources_not_compiled: call compile_agent_patch_source with this patch_id first")
+        AgentPatchSourceCompiler.checkCompiledFreshness(workspace.patchRoot)?.let {
+            return failure(it)
         }
         val preflight = runPreflight(context, parentJar, workspace)
         val preflightJson = runCatching { Json.parseToJsonElement(preflight).jsonObject }.getOrNull()
@@ -2378,6 +2429,10 @@ class AgentPatchModUpdateTool(
             put("jar_name", JsonPrimitive(info.jarFile.name))
             put("patch_workspace_path", JsonPrimitive(AgentWorkspacePaths(workspace.root).virtual(workspace.patchRoot)))
             put("enabled", JsonPrimitive(info.enabled))
+            put(
+                "next_step",
+                JsonPrimitive("Call smoke_test_agent_patch_mod to verify the updated patch loads and reaches the main menu."),
+            )
         }.toString()
     }
 
@@ -2522,7 +2577,7 @@ private fun failure(code: String): String = buildJsonObject {
  * characters, `*` and `?` stay within a segment, and everything else is quoted literally. Returns
  * null when the pattern cannot compile.
  */
-private fun compileGlob(pattern: String): ((String) -> Boolean)? {
+internal fun compileGlob(pattern: String): ((String) -> Boolean)? {
     val regex = StringBuilder("^")
     var index = 0
     while (index < pattern.length) {

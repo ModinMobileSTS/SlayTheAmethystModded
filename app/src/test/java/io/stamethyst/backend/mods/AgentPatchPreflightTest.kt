@@ -138,6 +138,194 @@ class AgentPatchPreflightTest {
         )
     }
 
+    @Test
+    fun validate_acceptsByRefOnSuperclassFieldAndTypedNamedParam() {
+        val classpathDir = Files.createTempDirectory("preflight-cp").toFile()
+        writeTargetHierarchy(classpathDir)
+        val root = Files.createTempDirectory("preflight-byref").toFile()
+        writeByRefPatchClass(root, byRefArray = true, fieldName = "___baseDamage", paramName = "amount", paramDesc = "[I")
+
+        val result = AgentPatchPreflight.validate(root, listOf(classpathDir))
+
+        assertTrue("expected valid preflight, got issues=${result.issues}", result.valid)
+        assertTrue("expected no warnings for valid @ByRef + LVT param, got ${result.warnings}", result.warnings.isEmpty())
+    }
+
+    @Test
+    fun validate_rejectsNonArrayByRefParameter() {
+        val classpathDir = Files.createTempDirectory("preflight-cp-bad-byref").toFile()
+        writeTargetHierarchy(classpathDir)
+        val root = Files.createTempDirectory("preflight-bad-byref").toFile()
+        writeByRefPatchClass(root, byRefArray = false, fieldName = "___baseDamage", paramName = "amount", paramDesc = "I")
+
+        val result = AgentPatchPreflight.validate(root, listOf(classpathDir))
+
+        assertFalse(result.valid)
+        assertTrue(result.issues.any { it.contains("@ByRef") && it.contains("array") })
+    }
+
+    @Test
+    fun validate_rejectsInvalidJsonAndWarnsOnStrayJavaOutsideSrc() {
+        val root = Files.createTempDirectory("preflight-json").toFile()
+        File(root, "localization/cards.json").apply {
+            parentFile?.mkdirs()
+            writeText("""{"card": {"NAME": "broken",}""")
+        }
+        File(root, "Stray.java").writeText("class Stray {}")
+
+        val result = AgentPatchPreflight.validate(root, classpath)
+
+        assertFalse(result.valid)
+        assertTrue(result.issues.any { it.contains("localization/cards.json") && it.contains("invalid JSON") })
+        assertTrue(result.warnings.any { it.contains("Stray.java") && it.contains("outside src/") })
+    }
+
+    @Test
+    fun validate_checksSpireInsertLocatorAndSpireInstrumentReturnType() {
+        val classpathDir = Files.createTempDirectory("preflight-cp-adv").toFile()
+        writeTargetHierarchy(classpathDir)
+        val root = Files.createTempDirectory("preflight-adv").toFile()
+
+        // Bad SpireInstrumentPatch: returns void instead of javassist.expr.ExprEditor
+        val cw = ClassWriter(0)
+        cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "agent/BadInstrument", null, "java/lang/Object", null)
+        cw.visitAnnotation("Lcom/evacipated/cardcrawl/modthespire/lib/SpirePatch2;", true).apply {
+            visit("cls", "demo.SubCard")
+            visit("method", "deal")
+            visitArray("paramtypez").apply {
+                visit(null, org.objectweb.asm.Type.INT_TYPE)
+                visitEnd()
+            }
+            visitEnd()
+        }
+        cw.visitMethod(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, "instrument", "()V", null, null).apply {
+            visitAnnotation("Lcom/evacipated/cardcrawl/modthespire/lib/SpireInstrumentPatch;", true).visitEnd()
+            visitCode()
+            visitInsn(Opcodes.RETURN)
+            visitMaxs(0, 0)
+            visitEnd()
+        }
+        cw.visitEnd()
+        File(root, "agent/BadInstrument.class").apply { parentFile?.mkdirs(); writeBytes(cw.toByteArray()) }
+
+        // Bad SpireInsertPatch: locator does not extend SpireInsertLocator and has no no-arg ctor
+        val locCw = ClassWriter(0)
+        locCw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "agent/BadLocator", null, "java/lang/Object", null)
+        locCw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "(Ljava/lang/String;)V", null, null).apply {
+            visitCode()
+            visitVarInsn(Opcodes.ALOAD, 0)
+            visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/Object", "<init>", "()V", false)
+            visitInsn(Opcodes.RETURN)
+            visitMaxs(1, 2)
+            visitEnd()
+        }
+        locCw.visitEnd()
+        File(root, "agent/BadLocator.class").apply { parentFile?.mkdirs(); writeBytes(locCw.toByteArray()) }
+
+        val insCw = ClassWriter(0)
+        insCw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "agent/BadInsert", null, "java/lang/Object", null)
+        insCw.visitAnnotation("Lcom/evacipated/cardcrawl/modthespire/lib/SpirePatch2;", true).apply {
+            visit("cls", "demo.SubCard")
+            visit("method", "deal")
+            visitArray("paramtypez").apply {
+                visit(null, org.objectweb.asm.Type.INT_TYPE)
+                visitEnd()
+            }
+            visitEnd()
+        }
+        insCw.visitMethod(Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC, "insert", "()V", null, null).apply {
+            visitAnnotation("Lcom/evacipated/cardcrawl/modthespire/lib/SpireInsertPatch;", true).apply {
+                visit("locator", org.objectweb.asm.Type.getObjectType("agent/BadLocator"))
+                visitArray("localvars").apply {
+                    visit(null, "missingVar")
+                    visitEnd()
+                }
+                visitEnd()
+            }
+            visitCode()
+            visitInsn(Opcodes.RETURN)
+            visitMaxs(0, 0)
+            visitEnd()
+        }
+        insCw.visitEnd()
+        File(root, "agent/BadInsert.class").apply { parentFile?.mkdirs(); writeBytes(insCw.toByteArray()) }
+
+        val result = AgentPatchPreflight.validate(root, listOf(classpathDir))
+
+        assertFalse(result.valid)
+        assertTrue(result.issues.any { it.contains("ExprEditor") })
+        assertTrue(result.issues.any { it.contains("no-arg constructor") })
+        assertTrue(result.issues.any { it.contains("SpireInsertLocator") })
+        assertTrue(result.warnings.any { it.contains("missingVar") })
+    }
+
+    private fun writeTargetHierarchy(cpRoot: File) {
+        val base = ClassWriter(0)
+        base.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "demo/BaseCard", null, "java/lang/Object", null)
+        base.visitField(Opcodes.ACC_PROTECTED, "baseDamage", "I", null, null).visitEnd()
+        base.visitEnd()
+        File(cpRoot, "demo/BaseCard.class").apply { parentFile?.mkdirs(); writeBytes(base.toByteArray()) }
+
+        val sub = ClassWriter(0)
+        sub.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "demo/SubCard", null, "demo/BaseCard", null)
+        val mv = sub.visitMethod(Opcodes.ACC_PUBLIC, "deal", "(I)V", null, null)
+        mv.visitCode()
+        val start = org.objectweb.asm.Label()
+        val end = org.objectweb.asm.Label()
+        mv.visitLabel(start)
+        mv.visitInsn(Opcodes.RETURN)
+        mv.visitLabel(end)
+        mv.visitLocalVariable("this", "Ldemo/SubCard;", null, start, end, 0)
+        mv.visitLocalVariable("amount", "I", null, start, end, 1)
+        mv.visitMaxs(0, 2)
+        mv.visitEnd()
+        sub.visitEnd()
+        File(cpRoot, "demo/SubCard.class").apply { parentFile?.mkdirs(); writeBytes(sub.toByteArray()) }
+    }
+
+    private fun writeByRefPatchClass(
+        root: File,
+        byRefArray: Boolean,
+        fieldName: String,
+        paramName: String,
+        paramDesc: String,
+    ) {
+        val cw = ClassWriter(0)
+        cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "agent/ByRefPatch", null, "java/lang/Object", null)
+        cw.visitAnnotation("Lcom/evacipated/cardcrawl/modthespire/lib/SpirePatch2;", true).apply {
+            visit("cls", "demo.SubCard")
+            visit("method", "deal")
+            visitArray("paramtypez").apply {
+                visit(null, org.objectweb.asm.Type.INT_TYPE)
+                visitEnd()
+            }
+            visitEnd()
+        }
+        val fieldDesc = if (byRefArray) "[I" else "I"
+        val mv = cw.visitMethod(
+            Opcodes.ACC_PUBLIC or Opcodes.ACC_STATIC,
+            "Prefix",
+            "($fieldDesc$paramDesc)V",
+            null,
+            null,
+        )
+        mv.visitAnnotation("Lcom/evacipated/cardcrawl/modthespire/lib/SpirePrefixPatch;", true).visitEnd()
+        mv.visitParameterAnnotation(0, "Lcom/evacipated/cardcrawl/modthespire/lib/ByRef;", true).visitEnd()
+        mv.visitParameterAnnotation(1, "Lcom/evacipated/cardcrawl/modthespire/lib/ByRef;", true).visitEnd()
+        mv.visitCode()
+        val start = org.objectweb.asm.Label()
+        val end = org.objectweb.asm.Label()
+        mv.visitLabel(start)
+        mv.visitInsn(Opcodes.RETURN)
+        mv.visitLabel(end)
+        mv.visitLocalVariable(fieldName, fieldDesc, null, start, end, 0)
+        mv.visitLocalVariable(paramName, paramDesc, null, start, end, 1)
+        mv.visitMaxs(0, 2)
+        mv.visitEnd()
+        cw.visitEnd()
+        File(root, "agent/ByRefPatch.class").apply { parentFile?.mkdirs(); writeBytes(cw.toByteArray()) }
+    }
+
     private fun writeClass(
         root: File,
         internalName: String,

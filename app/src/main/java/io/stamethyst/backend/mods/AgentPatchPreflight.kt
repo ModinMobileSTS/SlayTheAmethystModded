@@ -1,10 +1,13 @@
 package io.stamethyst.backend.mods
 
+import kotlinx.serialization.json.Json
+import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
 import org.objectweb.asm.tree.AnnotationNode
 import org.objectweb.asm.tree.ClassNode
 import org.objectweb.asm.tree.MethodNode
 import java.io.File
+import java.nio.charset.StandardCharsets
 
 data class AgentPatchPreflightResult(
     val valid: Boolean,
@@ -30,6 +33,10 @@ object AgentPatchPreflight {
     private const val SPIRE_INSTRUMENT_PATCH = "Lcom/evacipated/cardcrawl/modthespire/lib/SpireInstrumentPatch;"
     private const val SPIRE_RAW_PATCH = "Lcom/evacipated/cardcrawl/modthespire/lib/SpireRawPatch;"
     private const val SPIRE_RETURN = "com.evacipated.cardcrawl.modthespire.lib.SpireReturn"
+    private const val BY_REF = "Lcom/evacipated/cardcrawl/modthespire/lib/ByRef;"
+    private const val SPIRE_INSERT_LOCATOR = "com.evacipated.cardcrawl.modthespire.lib.SpireInsertLocator"
+    private const val JAVASSIST_EXPR_EDITOR = "javassist.expr.ExprEditor"
+    private const val JAVASSIST_CT_BEHAVIOR = "javassist.CtBehavior"
     private val TYPE_DECLARATION = Regex(
         """\b(?:class|interface|enum|record)\s+([A-Za-z_$][A-Za-z0-9_$]*)""",
     )
@@ -49,8 +56,10 @@ object AgentPatchPreflight {
         val warnings = ArrayList<String>()
         var annotationCount = 0
         var initializerCount = 0
-        val lookup = TargetLookup(classpath)
+        val lookup = TargetLookup(classpath + listOf(patchRoot))
         val declaredSourceTypes = declaredSourceTypes(patchRoot)
+
+        validateResourcesAndLayout(patchRoot, issues, warnings)
 
         classFiles.forEach { classFile ->
             val node = runCatching { AgentPatchTargetInspector.readClassNode(classFile.readBytes()) }
@@ -269,11 +278,47 @@ object AgentPatchPreflight {
                 targetClass = targetClass,
                 targetMethod = matching.single(),
                 member = member,
+                isPatch2 = spec.isPatch2,
+                lookup = lookup,
                 location = location,
                 issues = issues,
                 warnings = warnings,
             )
         }
+    }
+
+    private fun validateResourcesAndLayout(
+        patchRoot: File,
+        issues: MutableList<String>,
+        warnings: MutableList<String>,
+    ) {
+        val sourcePrefix = "${AgentPatchSourceCompiler.PATCH_SOURCE_DIR}/"
+        patchRoot.walkTopDown()
+            .filter { it.isFile }
+            .sortedBy { it.absolutePath }
+            .forEach { file ->
+                val relative = file.relativeTo(patchRoot).invariantSeparatorsPath
+                if (relative == AgentPatchSourceCompiler.PATCH_SOURCE_DIR ||
+                    relative.startsWith(sourcePrefix) ||
+                    relative == AgentPatchSourceCompiler.COMPILE_STATE_FILE
+                ) {
+                    return@forEach
+                }
+                if (file.extension.equals("java", ignoreCase = true)) {
+                    warnings += "$relative: .java source is outside src/ and would be packaged into the JAR; move it under src/"
+                    return@forEach
+                }
+                if (file.extension.equals("json", ignoreCase = true)) {
+                    val content = runCatching { file.readText(StandardCharsets.UTF_8) }.getOrElse { error ->
+                        issues += "$relative: unreadable JSON file (${error.message ?: "read failed"})"
+                        return@forEach
+                    }
+                    runCatching { Json.parseToJsonElement(content.removePrefix("\uFEFF")) }.onFailure { error ->
+                        val detail = error.message.orEmpty().lineSequence().firstOrNull().orEmpty().take(240)
+                        issues += "$relative: invalid JSON syntax ($detail)"
+                    }
+                }
+            }
     }
 
     private fun validateHookMethods(
@@ -282,6 +327,8 @@ object AgentPatchPreflight {
         targetClass: String,
         targetMethod: MethodNode,
         member: String,
+        isPatch2: Boolean,
+        lookup: TargetLookup,
         location: String,
         issues: MutableList<String>,
         warnings: MutableList<String>,
@@ -297,27 +344,18 @@ object AgentPatchPreflight {
             }
             annotatedKind?.let { listOf(HookMethod(it, method)) }.orEmpty()
         }
-        if (hooks.isEmpty()) {
-            val advancedHooks = patchClassNode.methods.orEmpty().mapNotNull { method ->
-                val annotations = method.visibleAnnotations.orEmpty() + method.invisibleAnnotations.orEmpty()
-                val kind = when {
-                    annotations.any { it.desc == SPIRE_INSERT_PATCH } -> "insert"
-                    annotations.any { it.desc == SPIRE_INSTRUMENT_PATCH } -> "instrument"
-                    annotations.any { it.desc == SPIRE_RAW_PATCH } -> "raw"
-                    else -> null
-                }
-                kind?.let { HookMethod(it, method) }
+        val advancedHooks = patchClassNode.methods.orEmpty().mapNotNull { method ->
+            val annotations = method.visibleAnnotations.orEmpty() + method.invisibleAnnotations.orEmpty()
+            val kind = when {
+                annotations.any { it.desc == SPIRE_INSERT_PATCH } -> "insert"
+                annotations.any { it.desc == SPIRE_INSTRUMENT_PATCH } -> "instrument"
+                annotations.any { it.desc == SPIRE_RAW_PATCH } -> "raw"
+                else -> null
             }
-            if (advancedHooks.isEmpty()) {
-                issues += "$location: patch class has no Prefix/Postfix/Insert/Instrument/Raw hook method"
-            } else {
-                advancedHooks.forEach { hook ->
-                    if (hook.method.access and org.objectweb.asm.Opcodes.ACC_STATIC == 0) {
-                        issues += "$location: ${hook.kind} hook ${hook.method.name}${hook.method.desc} must be static"
-                    }
-                    warnings += "$location: ${hook.kind} hook is only structurally checked; run a game smoke test before enabling"
-                }
-            }
+            kind?.let { HookMethod(it, method) }
+        }
+        if (hooks.isEmpty() && advancedHooks.isEmpty()) {
+            issues += "$location: patch class has no Prefix/Postfix/Insert/Instrument/Raw hook method"
             return
         }
         hooks.forEach { hook ->
@@ -327,11 +365,111 @@ object AgentPatchPreflight {
                 targetClass = AgentPatchTargetInspector.normalizeClassName(targetClass),
                 targetMethod = targetMethod,
                 member = member,
+                isPatch2 = isPatch2,
+                lookup = lookup,
                 location = location,
                 issues = issues,
                 warnings = warnings,
             )
         }
+        advancedHooks.forEach { hook ->
+            validateAdvancedHook(
+                hook = hook,
+                targetMethod = targetMethod,
+                lookup = lookup,
+                location = location,
+                issues = issues,
+                warnings = warnings,
+            )
+        }
+    }
+
+    private fun validateAdvancedHook(
+        hook: HookMethod,
+        targetMethod: MethodNode,
+        lookup: TargetLookup,
+        location: String,
+        issues: MutableList<String>,
+        warnings: MutableList<String>,
+    ) {
+        val method = hook.method
+        val hookName = "${method.name}${method.desc}"
+        if (method.access and Opcodes.ACC_STATIC == 0) {
+            issues += "$location: ${hook.kind} hook $hookName must be static"
+        }
+        val argTypes = Type.getArgumentTypes(method.desc).map { it.className.replace('$', '.') }
+        val returnType = Type.getReturnType(method.desc).className.replace('$', '.')
+        when (hook.kind) {
+            "instrument" -> {
+                if (returnType != JAVASSIST_EXPR_EDITOR) {
+                    issues += "$location: SpireInstrumentPatch $hookName must return $JAVASSIST_EXPR_EDITOR, got $returnType"
+                }
+                if (argTypes.isNotEmpty()) {
+                    issues += "$location: SpireInstrumentPatch $hookName must take no parameters"
+                }
+            }
+            "raw" -> {
+                if (JAVASSIST_CT_BEHAVIOR !in argTypes) {
+                    issues += "$location: SpireRawPatch $hookName must accept a $JAVASSIST_CT_BEHAVIOR parameter"
+                }
+            }
+            "insert" -> {
+                val annotations = method.visibleAnnotations.orEmpty() + method.invisibleAnnotations.orEmpty()
+                val insertAnnotation = annotations.firstOrNull { it.desc == SPIRE_INSERT_PATCH }
+                val values = insertAnnotation?.values.orEmpty().chunked(2).associate { it[0] as String to it[1] }
+                val locatorType = values["locator"] as? Type
+                if (locatorType != null) {
+                    validateInsertLocator(locatorType.className, lookup, location, hookName, issues)
+                }
+                val localvars = (values["localvars"] as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+                if (localvars.isNotEmpty() && !targetMethod.localVariables.isNullOrEmpty()) {
+                    val available = targetMethod.localVariables.orEmpty().map { it.name }.toSet()
+                    val missing = localvars.filter { it !in available }
+                    if (missing.isNotEmpty()) {
+                        warnings += "$location: SpireInsertPatch localvars ${missing.joinToString(", ")} not found in target LocalVariableTable (available: ${available.filter { it != "this" }.sorted().take(15).joinToString(", ")})"
+                    }
+                }
+            }
+        }
+        warnings += "$location: ${hook.kind} hook is only structurally checked; run a game smoke test before enabling"
+    }
+
+    private fun validateInsertLocator(
+        locatorClassName: String,
+        lookup: TargetLookup,
+        location: String,
+        hookName: String,
+        issues: MutableList<String>,
+    ) {
+        val node = lookup.read(locatorClassName)
+        if (node == null) {
+            issues += "$location: SpireInsertPatch locator class not found: $locatorClassName"
+            return
+        }
+        if (node.access and (Opcodes.ACC_INTERFACE or Opcodes.ACC_ABSTRACT) != 0) {
+            issues += "$location: SpireInsertPatch locator $locatorClassName must be a concrete class"
+            return
+        }
+        val hasNoArgCtor = node.methods.orEmpty().any { it.name == "<init>" && it.desc == "()V" }
+        if (!hasNoArgCtor) {
+            issues += "$location: SpireInsertPatch locator $locatorClassName must have a no-arg constructor (make nested locators static)"
+        }
+        if (!extendsType(node, SPIRE_INSERT_LOCATOR, lookup)) {
+            issues += "$location: SpireInsertPatch locator $locatorClassName must extend $SPIRE_INSERT_LOCATOR"
+        }
+    }
+
+    private fun extendsType(start: ClassNode, expectedBinaryName: String, lookup: TargetLookup): Boolean {
+        var current: ClassNode? = start
+        val visited = HashSet<String>()
+        while (current != null && visited.add(current.name)) {
+            val superInternal = current.superName ?: return false
+            val superBinary = superInternal.replace('/', '.').replace('$', '.')
+            if (superBinary == expectedBinaryName) return true
+            if (superBinary == "java.lang.Object") return false
+            current = lookup.read(superInternal.replace('/', '.'))
+        }
+        return false
     }
 
     private fun validateHook(
@@ -340,13 +478,15 @@ object AgentPatchPreflight {
         targetClass: String,
         targetMethod: MethodNode,
         member: String,
+        isPatch2: Boolean,
+        lookup: TargetLookup,
         location: String,
         issues: MutableList<String>,
         warnings: MutableList<String>,
     ) {
         val method = hook.method
         val hookName = "${method.name}${method.desc}"
-        if ((method.access and org.objectweb.asm.Opcodes.ACC_STATIC) == 0) {
+        if ((method.access and Opcodes.ACC_STATIC) == 0) {
             issues += "$location: $hookName must be static"
         }
 
@@ -375,20 +515,29 @@ object AgentPatchPreflight {
 
         val names = parameterNames(method)
         val argumentTypes = Type.getArgumentTypes(method.desc)
+        val targetLocals = targetLocalVariableTypes(targetMethod)
         argumentTypes.forEachIndexed { index, argumentType ->
             val name = names.getOrNull(index)
-            val typeName = argumentType.className.replace('$', '.')
+            val rawTypeName = argumentType.className.replace('$', '.')
+            val byRef = isByRefParameter(method, index)
+            if (byRef && !rawTypeName.endsWith("[]")) {
+                issues += "$location: @ByRef parameter '${name ?: index}' in $hookName must be an array type, got $rawTypeName"
+                return@forEachIndexed
+            }
+            val typeName = if (byRef) rawTypeName.removeSuffix("[]") else rawTypeName
             when {
                 name == null -> {
-                    issues += "$location: cannot resolve hook parameter $index in $hookName; use Object[] __args or compile with parameter debug information"
+                    if (isPatch2) {
+                        issues += "$location: cannot resolve hook parameter $index in $hookName; use Object[] __args or compile with parameter debug information"
+                    }
                 }
                 name == "__args" -> {
-                    if (typeName != "java.lang.Object[]") {
-                        issues += "$location: __args must be Object[], got $typeName"
+                    if (byRef || rawTypeName != "java.lang.Object[]") {
+                        issues += "$location: __args must be Object[], got $rawTypeName"
                     }
                 }
                 name == "__instance" -> {
-                    if (member == "<clinit>" || targetMethod.access and org.objectweb.asm.Opcodes.ACC_STATIC != 0) {
+                    if (member == "<clinit>" || targetMethod.access and Opcodes.ACC_STATIC != 0) {
                         issues += "$location: __instance is invalid for a static target"
                     } else if (typeName != "java.lang.Object" && typeName != targetClass) {
                         warnings += "$location: __instance type $typeName is not the exact target type $targetClass"
@@ -397,25 +546,71 @@ object AgentPatchPreflight {
                 name == "__result" -> {
                     if (hook.kind != "postfix") {
                         issues += "$location: __result is only valid in a Postfix hook"
+                    } else if (byRef) {
+                        issues += "$location: __result does not support @ByRef; return the modified value from Postfix instead"
                     } else if (!returnsCompatible(typeName, targetReturn)) {
                         issues += "$location: __result type $typeName does not match target return $targetReturn"
                     }
                 }
                 name.startsWith("___") -> {
                     val fieldName = name.removePrefix("___")
-                    val field = targetClassNode.fields.orEmpty()
-                        .firstOrNull { it.name == fieldName }
-                        ?.desc
-                        ?.let { Type.getType(it).className.replace('$', '.') }
+                    val field = findFieldInHierarchy(targetClassNode, fieldName, lookup)
                     if (field == null) {
-                        issues += "$location: field injection $name does not exist on target $targetClass"
+                        issues += "$location: field injection $name does not exist on target $targetClass (or its superclasses)"
                     } else if (!returnsCompatible(typeName, field)) {
                         issues += "$location: field injection $name expects $field but hook uses $typeName"
                     }
                 }
-                else -> warnings += "$location: named hook parameter '$name' cannot be matched safely; prefer Object[] __args"
+                !isPatch2 -> {
+                    // Legacy @SpirePatch matches parameters positionally rather than by LocalVariableTable name.
+                }
+                else -> {
+                    val expectedLocal = targetLocals[name]
+                    when {
+                        expectedLocal != null -> {
+                            if (!returnsCompatible(typeName, expectedLocal)) {
+                                issues += "$location: named parameter '$name' expects $expectedLocal but hook uses $typeName"
+                            }
+                        }
+                        targetLocals.isEmpty() -> {
+                            warnings += "$location: target has no LocalVariableTable; named hook parameter '$name' cannot be matched safely; prefer Object[] __args"
+                        }
+                        else -> {
+                            warnings += "$location: named hook parameter '$name' not found in target LocalVariableTable; verify name or prefer Object[] __args"
+                        }
+                    }
+                }
             }
         }
+    }
+
+    private fun isByRefParameter(method: MethodNode, index: Int): Boolean {
+        val visible = method.visibleParameterAnnotations?.getOrNull(index).orEmpty()
+        val invisible = method.invisibleParameterAnnotations?.getOrNull(index).orEmpty()
+        return (visible + invisible).any { it.desc == BY_REF }
+    }
+
+    private fun findFieldInHierarchy(start: ClassNode, fieldName: String, lookup: TargetLookup): String? {
+        var current: ClassNode? = start
+        val visited = HashSet<String>()
+        while (current != null && visited.add(current.name)) {
+            val found = current.fields.orEmpty().firstOrNull { it.name == fieldName }
+            if (found != null) return Type.getType(found.desc).className.replace('$', '.')
+            val superInternal = current.superName ?: return null
+            if (superInternal == "java/lang/Object") return null
+            current = lookup.read(superInternal.replace('/', '.'))
+        }
+        return null
+    }
+
+    private fun targetLocalVariableTypes(targetMethod: MethodNode): Map<String, String> {
+        val map = LinkedHashMap<String, String>()
+        targetMethod.localVariables.orEmpty().forEach { local ->
+            if (local.name != "this") {
+                map.putIfAbsent(local.name, Type.getType(local.desc).className.replace('$', '.'))
+            }
+        }
+        return map
     }
 
     private fun parameterNames(method: MethodNode): List<String?> {
@@ -488,24 +683,29 @@ object AgentPatchPreflight {
         val annotations = node.visibleAnnotations.orEmpty() + node.invisibleAnnotations.orEmpty()
         return annotations.flatMap { annotation ->
             when (annotation.desc) {
-                SPIRE_PATCH, SPIRE_PATCH2 -> listOf(annotation.toPatchSpec())
+                SPIRE_PATCH -> listOf(annotation.toPatchSpec(isPatch2 = false))
+                SPIRE_PATCH2 -> listOf(annotation.toPatchSpec(isPatch2 = true))
                 SPIRE_PATCHES, SPIRE_PATCHES2 -> annotation.containerValues()
                     .mapNotNull { nested ->
-                        if (nested.desc == SPIRE_PATCH || nested.desc == SPIRE_PATCH2) nested.toPatchSpec() else null
+                        when (nested.desc) {
+                            SPIRE_PATCH -> nested.toPatchSpec(isPatch2 = false)
+                            SPIRE_PATCH2 -> nested.toPatchSpec(isPatch2 = true)
+                            else -> null
+                        }
                     }
                 else -> emptyList()
             }
         }
     }
 
-    private fun AnnotationNode.toPatchSpec(): PatchSpec {
+    private fun AnnotationNode.toPatchSpec(isPatch2: Boolean): PatchSpec {
         val values = values.orEmpty().chunked(2).associate { pair -> pair[0] as String to pair[1] }
         val targetClass = (values["clz"] as? Type)?.className
             ?: (values["cls"] as? String).orEmpty()
         val member = (values["method"] as? String).orEmpty()
         val typez = (values["paramtypez"] as? List<*>)?.mapNotNull { it as? Type }
         val paramtypes = (values["paramtypes"] as? List<*>)?.mapNotNull { it as? String }
-        return PatchSpec(targetClass, member, typez, paramtypes)
+        return PatchSpec(targetClass, member, typez, paramtypes, isPatch2)
     }
 
     private fun AnnotationNode.containerValues(): List<AnnotationNode> {
@@ -518,6 +718,7 @@ object AgentPatchPreflight {
         val memberName: String,
         val paramtypez: List<Type>?,
         val paramtypes: List<String>?,
+        val isPatch2: Boolean,
     )
 
     private data class ParameterTypes(

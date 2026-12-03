@@ -78,6 +78,36 @@ class AgentPatchTargetInspectorTest {
     }
 
     @Test
+    fun generateSkeleton_includesInstanceForConstructorPostfixOnly() {
+        val root = Files.createTempDirectory("agent-patch-ctor-skeleton").toFile()
+        val postfix = AgentPatchTargetInspector.generateSkeleton(
+            patchRoot = root,
+            packageName = "agent.generated",
+            patchClassName = "CtorPostfixPatch",
+            targetClassName = "com.evacipated.cardcrawl.modthespire.Patcher",
+            memberName = "<ctor>",
+            overloadIndex = 0,
+            patchKind = "postfix",
+            classpath = classpath,
+            overwrite = false,
+        )
+        val prefix = AgentPatchTargetInspector.generateSkeleton(
+            patchRoot = root,
+            packageName = "agent.generated",
+            patchClassName = "CtorPrefixPatch",
+            targetClassName = "com.evacipated.cardcrawl.modthespire.Patcher",
+            memberName = "<ctor>",
+            overloadIndex = 0,
+            patchKind = "prefix",
+            classpath = classpath,
+            overwrite = false,
+        )
+
+        assertTrue(postfix.source.contains("com.evacipated.cardcrawl.modthespire.Patcher __instance"))
+        assertFalse(prefix.source.contains("__instance"))
+    }
+
+    @Test
     fun preflight_rejectsOverloadedTargetWithoutExplicitSignature() {
         val root = Files.createTempDirectory("agent-patch-preflight").toFile()
         writePatchClass(root, includeParameterTypes = false)

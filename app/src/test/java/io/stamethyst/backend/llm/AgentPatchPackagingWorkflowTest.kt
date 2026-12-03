@@ -59,6 +59,76 @@ class AgentPatchPackagingWorkflowTest {
         assertEquals("updated", updated.text("status"))
         assertEquals(preflight, updated["preflight"])
         assertEquals(packaged.text("patch_id"), updated.text("patch_id"))
+        assertTrue(packaged.text("next_step")!!.contains("smoke_test_agent_patch_mod"))
+        assertTrue(updated.text("next_step")!!.contains("smoke_test_agent_patch_mod"))
+    }
+
+    @Test fun staleSourcesAfterCompileBlockPackagingAndUpdate() {
+        val (context, jar, workspace) = fixture()
+        val javaFile = File(workspace.patchRoot, "src/demo/Tweak.java").apply {
+            parentFile?.mkdirs()
+            writeText("package demo; public class Tweak {}")
+        }
+        File(workspace.patchRoot, "demo/Tweak.class").apply {
+            parentFile?.mkdirs()
+            writeBytes(minimalClassBytes("demo/Tweak"))
+        }
+        io.stamethyst.backend.mods.AgentPatchSourceCompiler.recordCompileState(workspace.patchRoot)
+
+        val packaged = result(AgentPatchModPackageTool(context, jar) { workspace }.execute("""{"version":"1.0.0"}"""))
+        assertEquals(packaged.toString(), "packaged", packaged.text("status"))
+        java.util.zip.ZipFile(AgentPatchModManager.listPackaged(context, "parent").single().jarFile).use { zip ->
+            assertNull(zip.getEntry(io.stamethyst.backend.mods.AgentPatchSourceCompiler.COMPILE_STATE_FILE))
+        }
+
+        // Edit the Java source without recompiling: both package and update must refuse stale classes.
+        javaFile.writeText("package demo; public class Tweak { int x = 1; }")
+        val stalePack = result(AgentPatchModPackageTool(context, jar) { workspace }.execute("""{"version":"1.0.1"}"""))
+        assertTrue(stalePack.toString(), stalePack.text("error")!!.startsWith("patch_sources_stale"))
+        val staleUpdate = result(AgentPatchModUpdateTool(context, "parent", jar)
+            .execute("""{"patch_id":"${workspace.patchId}","version":"1.0.1"}"""))
+        assertTrue(staleUpdate.toString(), staleUpdate.text("error")!!.startsWith("patch_sources_stale"))
+    }
+
+    @Test fun resolveDependencyJarsIncludesTransitiveParentAndPatchDependencies() {
+        val (context, _, workspace) = fixture()
+        val depB = File(temporary.root, "depB.jar").apply { writeText("b") }
+        val depA = File(temporary.root, "depA.jar").apply { writeText("a") }
+        val optMod = File(temporary.root, "optMod.jar").apply { writeText("opt") }
+        val parentWithDep = File(temporary.root, "parent-with-dep.jar")
+        ZipOutputStream(parentWithDep.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("ModTheSpire.json"))
+            zip.write("""{"modid":"parent","dependencies":["basemod","DepA"]}""".toByteArray())
+            zip.closeEntry()
+        }
+        workspace.patchRoot.resolve("ModTheSpire.json").writeText(
+            """{"modid":"patch","dependencies":["parent"],"optional_dependencies":["OptMod"]}""",
+        )
+        val installed = listOf(
+            io.stamethyst.backend.mods.ModManager.InstalledMod(
+                "depa", "DepA", "DepA", "1", "", listOf("depb"), depA, false, true, true, null, null,
+            ),
+            io.stamethyst.backend.mods.ModManager.InstalledMod(
+                "depb", "DepB", "DepB", "1", "", emptyList(), depB, false, true, true, null, null,
+            ),
+            io.stamethyst.backend.mods.ModManager.InstalledMod(
+                "optmod", "OptMod", "OptMod", "1", "", emptyList(), optMod, false, true, false, null, null,
+            ),
+        )
+        val resolved = io.stamethyst.backend.mods.AgentPatchSourceCompiler.resolveDependencyJars(
+            context = context,
+            parentJar = parentWithDep,
+            patchRoot = workspace.patchRoot,
+            installedModsProvider = { installed },
+        )
+        assertEquals(listOf(depA, optMod, depB), resolved)
+    }
+
+    private fun minimalClassBytes(internalName: String): ByteArray {
+        val cw = org.objectweb.asm.ClassWriter(0)
+        cw.visit(org.objectweb.asm.Opcodes.V1_8, org.objectweb.asm.Opcodes.ACC_PUBLIC, internalName, null, "java/lang/Object", null)
+        cw.visitEnd()
+        return cw.toByteArray()
     }
 
     @Test fun finalPreflightStillBlocksPackagingInvalidBytecode() {

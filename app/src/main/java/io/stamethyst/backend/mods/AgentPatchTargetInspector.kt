@@ -275,7 +275,7 @@ object AgentPatchTargetInspector {
             if (patchKind == "postfix" && selected.returnType != "void") {
                 add("${sourceTypeName(selected.returnType)} __result")
             }
-            if (!selected.isStatic && inspection.memberName != CONSTRUCTOR) {
+            if (!selected.isStatic && (inspection.memberName != CONSTRUCTOR || patchKind == "postfix")) {
                 add("$targetSourceName __instance")
             }
             if (selected.parameterTypes.isNotEmpty()) {

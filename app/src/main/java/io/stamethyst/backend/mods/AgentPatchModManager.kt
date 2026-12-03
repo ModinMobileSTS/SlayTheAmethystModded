@@ -267,15 +267,10 @@ object AgentPatchModManager {
         )
     }
 
-    /** Rejects packaging a revision whose Java sources have not been compiled yet. */
+    /** Rejects packaging a revision whose Java sources have not been compiled or changed after compiling. */
     @Throws(IOException::class)
     private fun requireCompiledPatchSources(patchRoot: File) {
-        val hasSources = AgentPatchSourceCompiler.collectSources(patchRoot).isNotEmpty()
-        val hasClasses = patchRoot.walkTopDown()
-            .any { it.isFile && it.extension.equals("class", ignoreCase = true) }
-        if (hasSources && !hasClasses) {
-            throw IOException("patch_sources_not_compiled: call compile_agent_patch_source first")
-        }
+        AgentPatchSourceCompiler.checkCompiledFreshness(patchRoot)?.let { throw IOException(it) }
     }
 
     /** Reads the parent dependency's original casing from the revision's own manifest. */
@@ -587,11 +582,13 @@ object AgentPatchModManager {
         }
     }
 
-    /** Java sources under the patch workspace's `src/` are build input; only compiled classes ship. */
+    /** Java sources under `src/` and internal compile state are build metadata; only compiled classes and resources ship. */
     private fun isSourceEntry(file: File, source: File): Boolean {
         val relative = file.relativeTo(source).invariantSeparatorsPath
         val sourceDir = AgentPatchSourceCompiler.PATCH_SOURCE_DIR
-        return relative == sourceDir || relative.startsWith("$sourceDir/")
+        return relative == sourceDir ||
+            relative.startsWith("$sourceDir/") ||
+            relative == AgentPatchSourceCompiler.COMPILE_STATE_FILE
     }
 
     private fun verifyZip(file: File) {
