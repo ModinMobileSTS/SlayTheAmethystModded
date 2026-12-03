@@ -27,22 +27,27 @@ class LauncherLogcatCaptureService : Service() {
         when (intent?.action) {
             ACTION_START_CAPTURE -> {
                 ensureCaptureWorker().start(restartIfRunning = false)
-                return START_STICKY
+                return START_NOT_STICKY
             }
 
             ACTION_STOP_CAPTURE -> {
                 ensureCaptureWorker().stop(waitForThread = true)
-                stopSelf()
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
 
             ACTION_STOP_AND_CLEAR_CAPTURE -> {
                 ensureCaptureWorker().stopAndClear()
-                stopSelf()
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
 
-            else -> return START_NOT_STICKY
+            else -> {
+                if (captureWorker?.isRunning() != true) {
+                    stopSelf(startId)
+                }
+                return START_NOT_STICKY
+            }
         }
     }
 

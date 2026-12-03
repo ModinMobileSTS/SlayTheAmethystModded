@@ -34,22 +34,27 @@ class LogcatCaptureService : Service() {
             ACTION_START_CAPTURE -> {
                 val sessionStartedAtMs = intent.getLongExtra(EXTRA_SESSION_STARTED_AT_MS, 0L)
                 ensureCaptureWorker().start(sessionStartedAtMs = sessionStartedAtMs, restartIfRunning = true)
-                return START_STICKY
+                return START_NOT_STICKY
             }
 
             ACTION_STOP_CAPTURE -> {
                 ensureCaptureWorker().stop(waitForThread = true)
-                stopSelf()
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
 
             ACTION_STOP_AND_CLEAR_CAPTURE -> {
                 ensureCaptureWorker().stopAndClear()
-                stopSelf()
+                stopSelf(startId)
                 return START_NOT_STICKY
             }
 
-            else -> return START_NOT_STICKY
+            else -> {
+                if (captureWorker?.isRunning() != true) {
+                    stopSelf(startId)
+                }
+                return START_NOT_STICKY
+            }
         }
     }
 
