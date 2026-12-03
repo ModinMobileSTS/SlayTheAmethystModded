@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import io.stamethyst.R
+import io.stamethyst.backend.background.LauncherBackgroundWorkRegistry
 import io.stamethyst.backend.launch.MtsClasspathWarmupCoordinator
 import io.stamethyst.backend.launch.MtsStartupCacheCoordinator
 import io.stamethyst.config.RuntimePaths
@@ -450,6 +451,14 @@ object GameJarDownloadCoordinator {
         keepAccelerationSwitchDisabled: Boolean,
     ) {
         val importLog = runCatching { StsJarImportLogStore.create(appContext) }.getOrNull()
+        val backgroundLease = LauncherBackgroundWorkRegistry.acquire(
+            context = appContext,
+            id = "game-jar-download",
+            title = "下载游戏本体",
+            message = runCatching { appContext.getString(R.string.quick_start_steam_download_connecting) }
+                .getOrDefault("正在连接 Steam..."),
+            needsWifi = true,
+        )
         StsJarImportLogStore.append(
             importLog,
             "start type=background_game_jar mode=$mode generation=$taskGeneration thread=${Thread.currentThread().name}"
@@ -511,6 +520,16 @@ object GameJarDownloadCoordinator {
                                 },
                             )
                         }
+                        val notifMessage = when (nextStatus) {
+                            GameJarDownloadStatus.PAUSED -> "下载已暂停"
+                            GameJarDownloadStatus.CONNECTING -> "正在连接 Steam"
+                            GameJarDownloadStatus.RESOLVING -> "正在解析下载信息"
+                            else -> "正在下载游戏本体"
+                        }
+                        backgroundLease.update(
+                            message = notifMessage,
+                            progressPercent = progress.progressPercent,
+                        )
                     }
                 }
             }
@@ -565,6 +584,7 @@ object GameJarDownloadCoordinator {
                     }
                 }
             }
+            backgroundLease.update(message = "正在导入游戏本体", progressPercent = 5)
             val sourceCleaned = QuickStartSteamImport.importDownloadedJar(
                 context = appContext,
                 source = downloadedJar,
@@ -592,6 +612,7 @@ object GameJarDownloadCoordinator {
                             }
                         }
                     }
+                    backgroundLease.update(message = message, progressPercent = mapped)
                 }
                 null
             }.getOrElse { error ->
@@ -656,6 +677,8 @@ object GameJarDownloadCoordinator {
                     requiresSteamLogin = anonymousRequiresLogin,
                 )
             )
+        } finally {
+            backgroundLease.close()
         }
     }
 

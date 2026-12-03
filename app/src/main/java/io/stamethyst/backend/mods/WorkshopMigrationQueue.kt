@@ -2,6 +2,8 @@ package io.stamethyst.backend.mods
 
 import android.content.Context
 import android.util.Log
+import io.stamethyst.backend.background.BackgroundWorkLease
+import io.stamethyst.backend.background.LauncherBackgroundWorkRegistry
 import io.stamethyst.backend.workshop.WorkshopService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -23,6 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class WorkshopMigrationQueue(
     private val scope: CoroutineScope,
     private val waitForRefreshWindow: suspend (Long) -> Unit = { delay(it) },
+    private val onActiveTasksChanged: (List<Task>) -> Unit = {},
     private val migrate: suspend (WorkshopLegacyMigration.Entry, (Int?) -> Unit, () -> Unit, () -> Unit) -> Unit,
 ) {
     enum class Phase { Queued, Downloading, Preparing, Installing, Succeeded, Failed, Cancelled }
@@ -125,7 +128,9 @@ internal class WorkshopMigrationQueue(
     }
 
     private fun set(task: Task) {
-        mutableTasks.value = mutableTasks.value + (task.entry.id to task)
+        val next = mutableTasks.value + (task.entry.id to task)
+        mutableTasks.value = next
+        onActiveTasksChanged(next.values.filter(Task::active))
     }
 
     companion object {
@@ -143,7 +148,33 @@ internal class WorkshopMigrationQueue(
         fun get(context: Context): WorkshopMigrationQueue {
             val app = context.applicationContext
             val service by lazy { WorkshopService(app) }
-            return queue ?: WorkshopMigrationQueue(CoroutineScope(SupervisorJob() + Dispatchers.IO)) { entry, progress, prepare, commit ->
+            val leaseLock = Any()
+            var activeLease: BackgroundWorkLease? = null
+            return queue ?: WorkshopMigrationQueue(
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                onActiveTasksChanged = { activeTasks ->
+                    synchronized(leaseLock) {
+                        if (activeTasks.isEmpty()) {
+                            activeLease?.close()
+                            activeLease = null
+                        } else {
+                            val lease = activeLease ?: LauncherBackgroundWorkRegistry.acquire(
+                                context = app,
+                                id = "workshop-legacy-migration",
+                                title = "迁移创意工坊模组",
+                                needsWifi = true,
+                            ).also { activeLease = it }
+                            val message = if (activeTasks.size == 1) {
+                                activeTasks.first().entry.title.ifBlank { "正在迁移 1 个模组" }
+                            } else {
+                                "剩余 ${activeTasks.size} 个模组迁移中"
+                            }
+                            val progress = if (activeTasks.size == 1) activeTasks.first().progress else null
+                            lease.update(message = message, progressPercent = progress)
+                        }
+                    }
+                },
+            ) { entry, progress, prepare, commit ->
                 try {
                     WorkshopLegacyMigration.migrate(app, service, entry, progress, prepare, commit)
                 } catch (cancelled: CancellationException) {
