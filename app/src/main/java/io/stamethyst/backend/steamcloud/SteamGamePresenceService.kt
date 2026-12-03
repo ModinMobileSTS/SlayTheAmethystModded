@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import io.stamethyst.R
+import io.stamethyst.backend.background.ForegroundServiceSupport
 import io.stamethyst.backend.notify.ForegroundNotificationIds
 import io.stamethyst.backend.presence.GamePresenceState
 import io.stamethyst.backend.presence.GamePresenceStateMarker
@@ -69,12 +70,7 @@ class SteamGamePresenceService : Service() {
             }
             val requestedAtMs = System.currentTimeMillis()
             val intent = Intent(appContext, SteamGamePresenceService::class.java).setAction(ACTION_START)
-            runCatching {
-                val component = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    appContext.startForegroundService(intent)
-                } else {
-                    appContext.startService(intent)
-                }
+            ForegroundServiceSupport.startForegroundServiceCompat(appContext, intent).onSuccess { component ->
                 SteamGamePresenceDiagnosticsStore.appendEvent(
                     appContext,
                     "service_start_dispatched",
@@ -111,6 +107,7 @@ class SteamGamePresenceService : Service() {
     private val presenceChangeLock = ReentrantLock()
     private val presenceChangeCondition = presenceChangeLock.newCondition()
     @Volatile private var workerThread: Thread? = null
+    @Volatile private var lastStartId: Int = 0
     @Volatile private var client: SteamCloudClient? = null
     private var sessionObserver: AutoCloseable? = null
     @Volatile private var loggedOn = false
@@ -139,19 +136,25 @@ class SteamGamePresenceService : Service() {
             "service_start_command",
             "action=${intent?.action.orEmpty()}; startId=$startId; flags=$flags",
         )
+        if (startId > 0) lastStartId = startId
         if (intent?.action != ACTION_START) {
             SteamGamePresenceDiagnosticsStore.appendEvent(
                 applicationContext,
                 "service_start_ignored",
                 "reason=unexpected_action",
             )
+            if (workerThread?.isAlive != true) stopSelf(startId)
             return START_NOT_STICKY
         }
 
         val acceptedAtMs = System.currentTimeMillis()
-        try {
-            startForeground(NOTIFICATION_ID, buildNotification())
-        } catch (error: Throwable) {
+        val foregroundResult = ForegroundServiceSupport.startForegroundDataSync(
+            this,
+            NOTIFICATION_ID,
+            buildNotification(),
+        )
+        if (foregroundResult.isFailure) {
+            val error = foregroundResult.exceptionOrNull()!!
             Log.w(TAG, "Unable to enter foreground for experimental Steam presence service.", error)
             SteamGamePresenceDiagnosticsStore.writeSummary(
                 applicationContext,
@@ -165,7 +168,7 @@ class SteamGamePresenceService : Service() {
                 null,
                 "foreground_notification_failed",
             )
-            stopSelf(startId)
+            if (workerThread?.isAlive != true) stopSelf(startId)
             return START_NOT_STICKY
         }
         if (workerThread?.isAlive == true) {
@@ -207,6 +210,15 @@ class SteamGamePresenceService : Service() {
             throw error
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground dataSync timeout reached (startId=$startId, fgsType=$fgsType); stopping Steam presence")
+        stopRequested.set(true)
+        signalPresenceChange()
+        workerThread?.interrupt()
+        ForegroundServiceSupport.stopForegroundRemoveCompat(this)
+        stopSelf(startId)
     }
 
     override fun onDestroy() {
@@ -315,7 +327,13 @@ class SteamGamePresenceService : Service() {
                 failure,
                 steamClient?.snapshotDiagnostics(),
             )
-            stopSelf()
+            if (workerThread === Thread.currentThread()) {
+                workerThread = null
+            }
+            if (workerThread == null) {
+                ForegroundServiceSupport.stopForegroundRemoveCompat(this)
+                stopSelf(lastStartId)
+            }
         }
     }
 

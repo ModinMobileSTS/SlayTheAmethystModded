@@ -16,6 +16,8 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import io.stamethyst.LauncherActivity
 import io.stamethyst.R
+import io.stamethyst.backend.background.BackgroundExecutionLock
+import io.stamethyst.backend.background.ForegroundServiceSupport
 import io.stamethyst.backend.notify.ForegroundNotificationIds
 import io.stamethyst.config.LauncherConfig
 import java.util.UUID
@@ -77,8 +79,10 @@ class SteamCloudSyncProcessService : Service() {
         const val RESULT_FAILURE = 9
         const val RESULT_CANCELLED = 10
         const val RESULT_DEFERRED = 11
+        private const val TAG = "SteamCloudSyncService"
         private const val CHANNEL_ID = "steam_cloud_sync"
         private val NOTIFICATION_ID = ForegroundNotificationIds.STEAM_CLOUD_SYNC
+        private val FOREGROUND_SYNC_ACTIONS = setOf(ACTION_CHECK_AND_SYNC, ACTION_USE_LOCAL, ACTION_USE_CLOUD)
         fun startCheckAndSync(context: Context, expectedSteamId: String, userInitiated: Boolean,
             returnedLaunch: Long? = null, returnScope: String? = null, allowBackgroundUpload: Boolean = true,
             receiver: ResultReceiver? = null): Boolean = start(context, ACTION_CHECK_AND_SYNC, receiver) {
@@ -99,16 +103,22 @@ class SteamCloudSyncProcessService : Service() {
             putExtra(EXTRA_PLAN, expectedPlan)
         }
         fun cancel(context: Context, receiver: ResultReceiver? = null) {
-            context.applicationContext.startService(Intent(context, SteamCloudSyncProcessService::class.java).apply {
+            val app = context.applicationContext
+            val intent = Intent(app, SteamCloudSyncProcessService::class.java).apply {
                 action = ACTION_CANCEL
                 putExtra(EXTRA_RESULT_RECEIVER, receiver)
-            })
+            }
+            if (!ForegroundServiceSupport.safeStartService(app, intent, TAG, "cancel")) {
+                ForegroundServiceSupport.safeStopService(app, SteamCloudSyncProcessService::class.java, TAG)
+            }
         }
         fun queryState(context: Context, receiver: ResultReceiver) {
-            context.startService(Intent(context, SteamCloudSyncProcessService::class.java).apply {
+            val app = context.applicationContext
+            val intent = Intent(app, SteamCloudSyncProcessService::class.java).apply {
                 action = ACTION_QUERY_STATE
                 putExtra(EXTRA_RESULT_RECEIVER, receiver)
-            })
+            }
+            ForegroundServiceSupport.safeStartService(app, intent, TAG, "queryState")
         }
         private fun start(context: Context, action: String, receiver: ResultReceiver?, configure: Intent.() -> Unit = {}): Boolean {
             val id = (receiver as? OperationReceiver)?.operationId ?: UUID.randomUUID().toString()
@@ -127,19 +137,20 @@ class SteamCloudSyncProcessService : Service() {
                 deliver(app, receiver, id, 1, RESULT_CANCELLED, source)
                 return false
             }
-            return try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) app.startForegroundService(intent) else app.startService(intent)
-                true
-            } catch (error: IllegalStateException) {
-                val failure = Bundle(source).apply {
-                    putString(EXTRA_ERROR_SUMMARY, app.getString(R.string.main_steam_cloud_service_start_blocked))
-                    putString(EXTRA_FAILURE_CATEGORY, SteamCloudFailureCategory.UNKNOWN.name)
-                    putBoolean(EXTRA_USER_INITIATED, intent.getBooleanExtra(EXTRA_USER_INITIATED, false) || action != ACTION_CHECK_AND_SYNC)
-                }
-                reportResult(app, RESULT_FAILURE, failure)
-                deliver(app, receiver, id, 1, RESULT_FAILURE, failure)
-                false
-            }
+            return ForegroundServiceSupport.startForegroundServiceCompat(app, intent).fold(
+                onSuccess = { true },
+                onFailure = { error ->
+                    if (error !is IllegalStateException) throw error
+                    val failure = Bundle(source).apply {
+                        putString(EXTRA_ERROR_SUMMARY, app.getString(R.string.main_steam_cloud_service_start_blocked))
+                        putString(EXTRA_FAILURE_CATEGORY, SteamCloudFailureCategory.UNKNOWN.name)
+                        putBoolean(EXTRA_USER_INITIATED, intent.getBooleanExtra(EXTRA_USER_INITIATED, false) || action != ACTION_CHECK_AND_SYNC)
+                    }
+                    reportResult(app, RESULT_FAILURE, failure)
+                    deliver(app, receiver, id, 1, RESULT_FAILURE, failure)
+                    false
+                },
+            )
         }
         private fun reportResult(context: Context, code: Int, data: Bundle, plan: SteamCloudUploadPlan? = null) {
             val notice = steamCloudSyncResultNotice(code, plan, data.getBoolean(EXTRA_REQUIRES_RESOLUTION)) ?: return
@@ -188,16 +199,59 @@ class SteamCloudSyncProcessService : Service() {
     // Serialize Android commands with the terminal decision and its durable snapshot. These
     // may fsync/read controls, so don't hold the service main looper or a lock across them.
     private val commands = Executors.newSingleThreadExecutor()
+    private val executionLock by lazy {
+        BackgroundExecutionLock(this, tagSuffix = "steam-cloud-sync", logTag = TAG)
+    }
     @Volatile private var destroyed = false
     @Volatile private var worker: Thread? = null
-    private var batch: SteamCloudReturnBatch? = null
+    @Volatile private var batch: SteamCloudReturnBatch? = null
     private val running get() = batch != null
     @Volatile private var latest: Bundle? = null
     @Volatile private var stateObserver: ResultReceiver? = null
+    @Volatile private var currentNotificationMessage: String? = null
     private var lastStartId = 0
     override fun onBind(intent: Intent?): IBinder? = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent != null) commands.execute { if (!destroyed) handleCommand(intent, startId) }
+        if (intent == null) {
+            if (!running) stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        // Fulfill Android's startForegroundService() contract synchronously on the main thread
+        // before handing work to the serialized IO command queue or rejecting duplicate starts.
+        if (intent.action in FOREGROUND_SYNC_ACTIONS) {
+            val message = currentNotificationMessage
+                ?: getString(R.string.main_steam_cloud_progress_preparing_auto_sync)
+            val foregroundResult = ForegroundServiceSupport.startForegroundDataSync(
+                this,
+                NOTIFICATION_ID,
+                notification(message),
+            )
+            if (foregroundResult.isFailure) {
+                android.util.Log.w(TAG, "Unable to enter foreground for Steam Cloud sync", foregroundResult.exceptionOrNull())
+                if (!running) {
+                    @Suppress("DEPRECATION")
+                    val receiver = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(EXTRA_RESULT_RECEIVER, ResultReceiver::class.java)
+                        else intent.getParcelableExtra(EXTRA_RESULT_RECEIVER)
+                    val id = intent.getStringExtra(EXTRA_OPERATION_ID) ?: UUID.randomUUID().toString()
+                    val failure = Bundle().apply {
+                        putString(EXTRA_ACCOUNT_STEAM_ID, intent.getStringExtra(EXTRA_ACCOUNT_STEAM_ID))
+                        putString(EXTRA_RETURN_SCOPE, intent.getStringExtra(EXTRA_RETURN_SCOPE))
+                        putString(EXTRA_ERROR_SUMMARY, getString(R.string.main_steam_cloud_service_start_blocked))
+                        putString(EXTRA_FAILURE_CATEGORY, SteamCloudFailureCategory.UNKNOWN.name)
+                        putBoolean(EXTRA_USER_INITIATED, intent.getBooleanExtra(EXTRA_USER_INITIATED, false) || intent.action != ACTION_CHECK_AND_SYNC)
+                    }
+                    reportResult(this, RESULT_FAILURE, failure)
+                    deliver(this, receiver, id, 1, RESULT_FAILURE, failure)
+                    stopSelf(startId)
+                }
+                return START_NOT_STICKY
+            }
+        }
+        try {
+            commands.execute { if (!destroyed) handleCommand(intent, startId) }
+        } catch (error: RejectedExecutionException) {
+            if (!destroyed) throw error
+        }
         return START_NOT_STICKY
     }
     private fun handleCommand(request: Intent, startId: Int) {
@@ -233,7 +287,10 @@ class SteamCloudSyncProcessService : Service() {
             // Terminal cancellation is emitted by the worker after unwinding, not prematurely.
             return
         }
-        if (request.action !in setOf(ACTION_CHECK_AND_SYNC, ACTION_USE_LOCAL, ACTION_USE_CLOUD)) return
+        if (request.action !in FOREGROUND_SYNC_ACTIONS) {
+            if (!running) stopSelf(startId)
+            return
+        }
         val id = request.getStringExtra(EXTRA_OPERATION_ID) ?: UUID.randomUUID().toString()
         val expectedId = request.getStringExtra(EXTRA_ACCOUNT_STEAM_ID).orEmpty()
         val returnedLaunch = request.getLongExtra(EXTRA_RETURNED_LAUNCH, 0L).takeIf { it > 0L }
@@ -260,7 +317,10 @@ class SteamCloudSyncProcessService : Service() {
             Bundle().apply { putString(EXTRA_ACCOUNT_STEAM_ID, expectedId) })
         cancelled.set(false)
         SteamCloudSyncResultNotification.clear(this)
-        startForeground(NOTIFICATION_ID, notification(getString(R.string.main_steam_cloud_progress_preparing_auto_sync)))
+        val preparingMessage = getString(R.string.main_steam_cloud_progress_preparing_auto_sync)
+        currentNotificationMessage = preparingMessage
+        ForegroundServiceSupport.startForegroundDataSync(this, NOTIFICATION_ID, notification(preparingMessage))
+        executionLock.acquire()
         val mode = when (request.action) {
             ACTION_USE_LOCAL -> SteamCloudSyncMode.LOCAL_WINS
             ACTION_USE_CLOUD -> SteamCloudSyncMode.CLOUD_WINS
@@ -313,9 +373,13 @@ class SteamCloudSyncProcessService : Service() {
             deliver(this, receiver, id, sequence, code, payload)
             val notificationMessage = data.getString(EXTRA_PROGRESS_MESSAGE)
                 ?: getString(R.string.main_steam_cloud_progress_preparing_auto_sync)
-            if (active && notificationMessage != lastNotificationMessage) {
-                getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(notificationMessage))
-                lastNotificationMessage = notificationMessage
+            if (active) {
+                executionLock.renewIfDue()
+                if (notificationMessage != lastNotificationMessage) {
+                    currentNotificationMessage = notificationMessage
+                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(notificationMessage))
+                    lastNotificationMessage = notificationMessage
+                }
             }
             stateObserver?.takeUnless { it === receiver }?.send(code, Bundle(snapshot))
         }
@@ -399,7 +463,9 @@ class SteamCloudSyncProcessService : Service() {
                     } finally {
                         worker = null
                         batch = null
-                        stopForeground(STOP_FOREGROUND_REMOVE)
+                        currentNotificationMessage = null
+                        executionLock.release()
+                        ForegroundServiceSupport.stopForegroundRemoveCompat(this)
                         stopSelf(lastStartId)
                     }
                 }
@@ -420,10 +486,21 @@ class SteamCloudSyncProcessService : Service() {
         try { commands.execute { if (!destroyed) block() } }
         catch (error: RejectedExecutionException) { if (!destroyed) throw error }
     }
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        android.util.Log.w(TAG, "Foreground dataSync timeout reached (startId=$startId, fgsType=$fgsType); cancelling sync")
+        cancelled.set(true)
+        worker?.interrupt()
+        currentNotificationMessage = null
+        executionLock.release()
+        ForegroundServiceSupport.stopForegroundRemoveCompat(this)
+        stopSelf(startId)
+    }
     override fun onDestroy() {
         destroyed = true
         cancelled.set(true)
         worker?.interrupt()
+        currentNotificationMessage = null
+        executionLock.release()
         commands.shutdown()
         super.onDestroy()
     }
