@@ -37,6 +37,8 @@ class SteamCmServerSelector(
 
     // Capture once per round: callbacks from an old network must not poison a new network.
     fun scope(): String = networkScope()
+    internal fun nowNanos(): Long = nowNanos.invoke()
+    fun probed(scope: String, server: CmServer, latencyMs: Double) = health.probed(scope, server, latencyMs)
     fun loggedOn(scope: String, server: CmServer) = health.loggedOn(scope, server)
     fun failed(scope: String, server: CmServer) = health.failed(scope, server)
     fun preferred(scope: String, servers: List<CmServer>): CmServer? = health.rank(scope, servers).firstOrNull()
@@ -116,7 +118,11 @@ class SteamCmServerSelector(
 }
 
 /** Bounded, process-local history. No account material or persistent network identifiers. */
-class SteamCmServerHealth(private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 }) {
+class SteamCmServerHealth(
+    private val preferredClusterPrefixes: () -> List<String> = { emptyList() },
+    private val onLoggedOnCallback: ((scope: String, server: CmServer, latencyMs: Double) -> Unit)? = null,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
+) {
     private data class Entry(
         var latencyMs: Double = Double.MAX_VALUE,
         var successAt: Long? = null,
@@ -130,6 +136,24 @@ class SteamCmServerHealth(private val nowMs: () -> Long = { System.nanoTime() / 
 
     private fun entry(scope: String, server: CmServer) = entries.getOrPut(scope to server.websocketUri) { Entry() }
 
+    @Synchronized fun clear() {
+        entries.clear()
+        hostPenaltyUntil.clear()
+        clusterPenaltyUntil.clear()
+    }
+
+    @Synchronized fun seedWinner(scope: String, server: CmServer, latencyMs: Double = 100.0) {
+        val key = scope to server.websocketUri
+        val existing = entries[key]
+        if (existing != null && (existing.retryAt > nowMs() || existing.successAt != null)) return
+        entry(scope, server).apply {
+            if (this.latencyMs == Double.MAX_VALUE) this.latencyMs = latencyMs.coerceAtLeast(1.0)
+            successAt = nowMs()
+            failures = 0
+            retryAt = 0
+        }
+    }
+
     @Synchronized fun probed(scope: String, server: CmServer, latencyMs: Double) {
         val entry = entry(scope, server)
         entry.latencyMs = if (entry.latencyMs == Double.MAX_VALUE) latencyMs else .7 * entry.latencyMs + .3 * latencyMs
@@ -138,10 +162,19 @@ class SteamCmServerHealth(private val nowMs: () -> Long = { System.nanoTime() / 
         clusterPenaltyUntil.remove(scope to cmServerCluster(server))
     }
 
-    @Synchronized fun loggedOn(scope: String, server: CmServer) {
-        entry(scope, server).apply { successAt = nowMs(); failures = 0; retryAt = 0 }
-        hostPenaltyUntil.remove(scope to cmServerHost(server))
-        clusterPenaltyUntil.remove(scope to cmServerCluster(server))
+    fun loggedOn(scope: String, server: CmServer) {
+        val recordedLatency = synchronized(this) {
+            val item = entry(scope, server)
+            item.successAt = nowMs()
+            item.failures = 0
+            item.retryAt = 0
+            hostPenaltyUntil.remove(scope to cmServerHost(server))
+            clusterPenaltyUntil.remove(scope to cmServerCluster(server))
+            item.latencyMs
+        }
+        onLoggedOnCallback?.let { callback ->
+            runCatching { callback(scope, server, recordedLatency) }
+        }
     }
 
     @Synchronized fun failed(scope: String, server: CmServer) {
@@ -209,10 +242,27 @@ class SteamCmServerHealth(private val nowMs: () -> Long = { System.nanoTime() / 
         )
         cooling.sortWith(byLatency)
 
+        val preferredPrefixes = preferredClusterPrefixes()
+        val orderedUnmeasuredClean = if (preferredPrefixes.isEmpty()) {
+            interleaveCmServersByClusterAndHost(unmeasuredClean)
+        } else {
+            val preferred = mutableListOf<CmServer>()
+            val others = mutableListOf<CmServer>()
+            for (server in unmeasuredClean) {
+                val cluster = cmServerCluster(server)
+                if (preferredPrefixes.any { prefix -> cluster.startsWith(prefix) }) {
+                    preferred += server
+                } else {
+                    others += server
+                }
+            }
+            interleaveCmServersByClusterAndHost(preferred) + interleaveCmServersByClusterAndHost(others)
+        }
+
         return buildList(servers.size) {
             addAll(winners)
             addAll(measured)
-            addAll(interleaveCmServersByClusterAndHost(unmeasuredClean))
+            addAll(orderedUnmeasuredClean)
             addAll(interleaveCmServersByClusterAndHost(unmeasuredClusterPenalized))
             addAll(interleaveCmServersByClusterAndHost(unmeasuredHostPenalized))
             addAll(cooling)

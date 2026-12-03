@@ -378,6 +378,7 @@ class OkHttpSteamCmSession(
     }
 
     private suspend fun connectSingleServer(server: CmServer) {
+        val startedNanos = serverSelector?.nowNanos() ?: System.nanoTime()
         val deferred = CompletableDeferred<Unit>()
         val generation = synchronized(transportLock) {
             checkOpen()
@@ -437,6 +438,10 @@ class OkHttpSteamCmSession(
             else webSocket = socket
         }
         withCmDeadline(serverSelector?.probeTimeoutMs ?: REQUEST_TIMEOUT_MS, "CM websocket") { deferred.await() }
+        serverSelector?.let { selector ->
+            val elapsedMs = ((selector.nowNanos() - startedNanos) / 1_000_000.0).coerceAtLeast(1.0)
+            selector.probed(selectionScope, server, elapsedMs)
+        }
     }
 
     private fun sendHello() {

@@ -19,12 +19,12 @@ import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 
-class SteamDirectoryClient(
+open class SteamDirectoryClient(
     private val client: Call.Factory = newDefaultOkHttpClient(),
     private val json: Json = Json { ignoreUnknownKeys = true },
     private val apiBaseUrl: HttpUrl = "https://api.steampowered.com/".toHttpUrl(),
 ) {
-    suspend fun loadServers(cellId: UInt = 0u, maxCount: UInt = DEFAULT_CM_MAX_COUNT): List<CmServer> = withContext(Dispatchers.IO) {
+    open suspend fun loadServers(cellId: UInt = 0u, maxCount: UInt = DEFAULT_CM_MAX_COUNT): List<CmServer> = withContext(Dispatchers.IO) {
         val request = Request.Builder()
             .url(
                 apiBaseUrl.newBuilder()

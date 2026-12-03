@@ -177,6 +177,79 @@ class SteamCmServerSelectorTest {
         assertTrue(health.isCooling("wifi", tyo1p1))
     }
 
+    @Test fun preferredClusterPrefixesPrioritizeChinaFriendlyDatacentersWithoutStarvingFallback() {
+        var now = 0L
+        val health = SteamCmServerHealth(
+            nowMs = { now },
+            preferredClusterPrefixes = { listOf("sha", "hkg", "sgp") },
+        )
+        val us1 = CmServer("ext1-iad1.steamserver.net:27019", "websockets")
+        val eu1 = CmServer("ext1-fra1.steamserver.net:27019", "websockets")
+        val jp1 = CmServer("cmp1-tyo3.steamserver.net:27020", "websockets")
+        val hkg1 = CmServer("cmp1-hkg1.steamserver.net:27025", "websockets")
+        val sha1 = CmServer("cmp1-sha1.steamserver.net:27019", "websockets")
+        val sgp1 = CmServer("cmp1-sgp1.steamserver.net:27019", "websockets")
+
+        val ranked = health.rank("wifi", listOf(us1, eu1, jp1, hkg1, sha1, sgp1))
+        assertEquals(setOf(hkg1, sha1, sgp1), ranked.take(3).toSet())
+        assertEquals(setOf(us1, eu1, jp1), ranked.drop(3).toSet())
+
+        // Once an overseas node actually wins (e.g. over VPN), it still ranks first.
+        health.loggedOn("wifi", us1)
+        assertEquals(us1, health.rank("wifi", listOf(us1, eu1, jp1, hkg1, sha1, sgp1)).first())
+    }
+
+    @Test fun seedWinnerEnablesOptimisticColdStartAndLoggedOnInvokesPersistenceCallback() {
+        val persisted = mutableListOf<Triple<String, String, Double>>()
+        val health = SteamCmServerHealth(
+            onLoggedOnCallback = { scope, server, latency -> persisted += Triple(scope, server.endpoint, latency) },
+        )
+        val hkg = CmServer("cmp1-hkg1.steamserver.net:27025", "websockets")
+        health.seedWinner("wifi:101", hkg, 42.0)
+
+        assertEquals(hkg, health.rank("wifi:101", servers + hkg).first())
+        assertTrue(health.isRecentWinner("wifi:101", hkg))
+
+        health.probed("wifi:101", servers[2], 18.0)
+        health.loggedOn("wifi:101", servers[2])
+        assertEquals(listOf(Triple("wifi:101", servers[2].endpoint, 18.0)), persisted)
+
+        health.clear()
+        assertFalse(health.isRecentWinner("wifi:101", hkg))
+        assertFalse(health.isRecentWinner("wifi:101", servers[2]))
+    }
+
+    @Test fun optimisticConnectRecordsMeasuredHandshakeLatencyForPersistence() = runBlocking {
+        val persisted = mutableListOf<Double>()
+        var fakeNanos = 1_000_000_000L
+        val health = SteamCmServerHealth(
+            onLoggedOnCallback = { _, _, latency -> persisted += latency },
+        )
+        val fixture = Fixture(mapOf("cm1.example" to 0L))
+        val factory = SteamWebSocketFactory { request, listener ->
+            fakeNanos += 63_400_000L
+            fixture.factory.newWebSocket(request, listener)
+        }
+        val selector = SteamCmServerSelector(
+            webSocketFactory = factory,
+            health = health,
+            nowNanos = { fakeNanos },
+        )
+        val session = OkHttpSteamCmSession(
+            webSocketFactory = factory,
+            serverSelector = selector,
+        )
+        try {
+            session.connect(listOf(servers[0]))
+            selector.loggedOn(selector.scope(), servers[0])
+            assertEquals(1, persisted.size)
+            assertEquals(63.4, persisted.first(), 0.2)
+        } finally {
+            session.close()
+            fixture.close()
+        }
+    }
+
     internal class Fixture(private val delays: Map<String, Long>) : AutoCloseable {
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val active = AtomicInteger()
