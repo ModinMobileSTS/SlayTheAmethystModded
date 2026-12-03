@@ -3,6 +3,7 @@ package io.stamethyst.backend.nativelib
 import android.content.Context
 import android.content.res.AssetManager
 import io.stamethyst.backend.fs.FileTreeCleaner
+import io.stamethyst.backend.background.LauncherBackgroundWorkRegistry
 import io.stamethyst.backend.github.WattToolkitAcceleratedHttp
 import io.stamethyst.backend.network.NetworkAccelerationPolicy
 import io.stamethyst.backend.update.GithubMirrorFallback
@@ -169,6 +170,21 @@ object NativeLibraryMarketService {
 
         val stagingDir = RuntimePaths.nativeMarketStagingDir(context, entry.id)
         prepareCleanDirectory(stagingDir)
+        val lease = LauncherBackgroundWorkRegistry.acquire(
+            context = context,
+            id = "native-lib-${entry.id}",
+            title = "安装依赖库 · ${entry.displayName}",
+            message = "正在下载依赖库",
+            progressPercent = 0,
+            needsWifi = true,
+        )
+        val trackedProgress: (NativeLibraryMarketInstallProgress) -> Unit = { progress ->
+            lease.update(
+                message = progress.fileName.ifBlank { "正在安装 ${entry.displayName}" },
+                progressPercent = progress.progressPercent,
+            )
+            progressCallback?.invoke(progress)
+        }
         try {
             val clients = WattToolkitAcceleratedHttp.createClientPair(
                 context = context,
@@ -200,7 +216,7 @@ object NativeLibraryMarketService {
                         fileName = file.fileName,
                         fileIndex = downloadIndex,
                         fileCount = entry.files.size,
-                        progressCallback = progressCallback
+                        progressCallback = trackedProgress
                     )
                     cachedDownloads[requestUrl] = downloadedFile
                     downloadedFile
@@ -211,7 +227,7 @@ object NativeLibraryMarketService {
                     targetDir = expandedLibrariesDir
                 )
                 reportInstallProgress(
-                    progressCallback = progressCallback,
+                    progressCallback = trackedProgress,
                     fileName = file.fileName,
                     fileIndex = downloadIndex,
                     fileCount = entry.files.size,
@@ -234,6 +250,7 @@ object NativeLibraryMarketService {
 
             rebuildActiveDirectory(context)
         } finally {
+            lease.close()
             FileTreeCleaner.deleteRecursively(stagingDir)
         }
     }

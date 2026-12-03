@@ -2,6 +2,7 @@ package io.stamethyst.backend.resources
 
 import android.content.Context
 import android.net.Uri
+import io.stamethyst.backend.background.LauncherBackgroundWorkRegistry
 import io.stamethyst.backend.github.WattToolkitAcceleratedHttp
 import io.stamethyst.backend.network.NetworkAccelerationPolicy
 import io.stamethyst.backend.update.GithubMirrorFallback
@@ -112,6 +113,14 @@ internal object ArthasResourcePackService {
             metadataSource = normalizedSource,
             bypassAcceleratedLinks = NetworkAccelerationPolicy.shouldBypassAcceleratedLinks(context),
         )
+        val lease = LauncherBackgroundWorkRegistry.acquire(
+            context = context,
+            id = "arthas-resource-pack",
+            title = "下载 Arthas 诊断组件",
+            message = "正在下载 Arthas 组件包",
+            progressPercent = 0,
+            needsWifi = true,
+        )
         try {
             GithubMirrorFallback.run(candidates) { source ->
                 archive.delete()
@@ -139,13 +148,16 @@ internal object ArthasResourcePackService {
                                     throw IOException("Arthas resource archive is too large")
                                 }
                                 output.write(buffer, 0, read)
-                                onProgress(
-                                    ArthasResourceDownloadProgress(
-                                        source = source,
-                                        downloadedBytes = downloadedBytes,
-                                        totalBytes = totalBytes,
-                                    )
+                                val progress = ArthasResourceDownloadProgress(
+                                    source = source,
+                                    downloadedBytes = downloadedBytes,
+                                    totalBytes = totalBytes,
                                 )
+                                lease.update(
+                                    message = "正在下载 Arthas 组件包",
+                                    progressPercent = progress.percent,
+                                )
+                                onProgress(progress)
                             }
                         }
                     }
@@ -154,8 +166,10 @@ internal object ArthasResourcePackService {
                     }
                 }
             }
+            lease.update(message = "正在安装 Arthas 组件包", progressPercent = 100)
             return installArchive(context, archive)
         } finally {
+            lease.close()
             archive.delete()
         }
     }

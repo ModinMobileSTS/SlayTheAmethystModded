@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import io.stamethyst.BuildConfig
+import io.stamethyst.backend.background.LauncherBackgroundWorkRegistry
 import io.stamethyst.clearSlingBreakWebViewData
 import io.stamethyst.backend.minigame.SlingBreakService
 import io.stamethyst.backend.minigame.SlingBreakInstallation
@@ -952,6 +953,7 @@ class SettingsScreenViewModel : ViewModel() {
                 }
             }
         }
+        val hostRef = java.lang.ref.WeakReference(host)
         slingBreakMirrorSwitchController.addSlowDownloadListener(listener)
         SlingBreakService.ensureAsync(context, StartupProgressCallback { progress, message ->
             uiState = uiState.copy(slingBreakDependencyProgress = progress, slingBreakDownloadMessage = message)
@@ -979,7 +981,7 @@ class SettingsScreenViewModel : ViewModel() {
                 slingBreakUpdateRelease = if (failure == null) null else uiState.slingBreakUpdateRelease,
                 slingBreakUpdateAvailable = if (failure == null) false else uiState.slingBreakUpdateAvailable,
             )
-            refreshConfiguration(host)
+            hostRef.get()?.takeUnless { it.isFinishing || it.isDestroyed }?.let(::refreshConfiguration)
         })
     }
 
@@ -3223,11 +3225,20 @@ class SettingsScreenViewModel : ViewModel() {
         )
         executor.execute {
             try {
-                val exportedCount = SettingsFileService.exportPerformanceLogBundle(
-                    host,
-                    uri,
-                    exportProgressReporter(host, R.string.settings_busy_exporting_performance_logs_progress)
-                )
+                val exportedCount = LauncherBackgroundWorkRegistry.withLease(
+                    context = host.applicationContext,
+                    id = "export-performance-logs",
+                    title = "导出性能日志",
+                    message = "正在打包性能日志",
+                    progressPercent = 0,
+                    needsWifi = false,
+                ) { lease ->
+                    val reporter = exportProgressReporter(host, R.string.settings_busy_exporting_performance_logs_progress)
+                    SettingsFileService.exportPerformanceLogBundle(host, uri) { percent ->
+                        lease.update(progressPercent = percent.coerceIn(0, 100))
+                        reporter(percent)
+                    }
+                }
                 host.runOnUiThread {
                     setBusy(false, null)
                     showToast(
@@ -3268,11 +3279,20 @@ class SettingsScreenViewModel : ViewModel() {
         )
         executor.execute {
             try {
-                val exportedCount = SettingsFileService.exportAgentWorkspaceBundle(
-                    host,
-                    uri,
-                    exportProgressReporter(host, R.string.settings_busy_exporting_agent_workspace_progress)
-                )
+                val exportedCount = LauncherBackgroundWorkRegistry.withLease(
+                    context = host.applicationContext,
+                    id = "export-agent-workspace",
+                    title = "导出 AI 工作区",
+                    message = "正在打包 AI 工作区",
+                    progressPercent = 0,
+                    needsWifi = false,
+                ) { lease ->
+                    val reporter = exportProgressReporter(host, R.string.settings_busy_exporting_agent_workspace_progress)
+                    SettingsFileService.exportAgentWorkspaceBundle(host, uri) { percent ->
+                        lease.update(progressPercent = percent.coerceIn(0, 100))
+                        reporter(percent)
+                    }
+                }
                 host.runOnUiThread {
                     setBusy(false, null)
                     if (exportedCount > 0) {
@@ -3320,11 +3340,20 @@ class SettingsScreenViewModel : ViewModel() {
         )
         executor.execute {
             try {
-                val exportedCount = SettingsFileService.exportJvmLogBundle(
-                    host,
-                    uri,
-                    exportProgressReporter(host, R.string.settings_busy_exporting_jvm_logs_progress)
-                )
+                val exportedCount = LauncherBackgroundWorkRegistry.withLease(
+                    context = host.applicationContext,
+                    id = "export-jvm-logs",
+                    title = "导出诊断日志",
+                    message = "正在打包诊断日志",
+                    progressPercent = 0,
+                    needsWifi = false,
+                ) { lease ->
+                    val reporter = exportProgressReporter(host, R.string.settings_busy_exporting_jvm_logs_progress)
+                    SettingsFileService.exportJvmLogBundle(host, uri) { percent ->
+                        lease.update(progressPercent = percent.coerceIn(0, 100))
+                        reporter(percent)
+                    }
+                }
                 host.runOnUiThread {
                     if (exportedCount > 0) {
                         showToast(
@@ -3391,20 +3420,30 @@ class SettingsScreenViewModel : ViewModel() {
         )
         executor.execute {
             try {
-                val exportedCount = SettingsFileService.exportModsBundle(host, uri) { percent ->
-                    host.runOnUiThread {
-                        if (!uiState.busy) {
-                            return@runOnUiThread
+                val exportedCount = LauncherBackgroundWorkRegistry.withLease(
+                    context = host.applicationContext,
+                    id = "export-mods-bundle",
+                    title = "导出模组包",
+                    message = "正在打包模组",
+                    progressPercent = 0,
+                    needsWifi = false,
+                ) { lease ->
+                    SettingsFileService.exportModsBundle(host, uri) { percent ->
+                        lease.update(progressPercent = percent.coerceIn(0, 100))
+                        host.runOnUiThread {
+                            if (!uiState.busy) {
+                                return@runOnUiThread
+                            }
+                            setBusy(
+                                busy = true,
+                                message = UiText.StringResource(
+                                    R.string.settings_busy_exporting_mods_archive_with_progress,
+                                    percent.coerceIn(0, 100)
+                                ),
+                                operation = UiBusyOperation.MOD_IMPORT,
+                                progressPercent = percent
+                            )
                         }
-                        setBusy(
-                            busy = true,
-                            message = UiText.StringResource(
-                                R.string.settings_busy_exporting_mods_archive_with_progress,
-                                percent.coerceIn(0, 100)
-                            ),
-                            operation = UiBusyOperation.MOD_IMPORT,
-                            progressPercent = percent
-                        )
                     }
                 }
                 host.runOnUiThread {
@@ -4594,14 +4633,22 @@ class SettingsScreenViewModel : ViewModel() {
         )
         val generation = nextQuickStartSteamImportGeneration()
         quickStartSteamImportTask = executor.submit {
-            runQuickStartSteamImport(
-                host = host,
-                generation = generation,
-                onCompleted = onCompleted,
-                keepAccelerationSwitchDisabled = false,
-                pauseController = pauseController,
-                mode = mode,
-            )
+            LauncherBackgroundWorkRegistry.withLease(
+                context = host.applicationContext,
+                id = "quick-start-steam-import",
+                title = "下载游戏本体",
+                message = "正在下载并导入游戏本体",
+                needsWifi = true,
+            ) {
+                runQuickStartSteamImport(
+                    host = host,
+                    generation = generation,
+                    onCompleted = onCompleted,
+                    keepAccelerationSwitchDisabled = false,
+                    pauseController = pauseController,
+                    mode = mode,
+                )
+            }
         }
     }
 
@@ -5204,7 +5251,15 @@ class SettingsScreenViewModel : ViewModel() {
         )
         executor.execute {
             try {
-                val exportedCount = SettingsFileService.exportSaveBundle(host, uri, sourceMode)
+                val exportedCount = LauncherBackgroundWorkRegistry.withLease(
+                    context = host.applicationContext,
+                    id = "export-save-bundle",
+                    title = "导出游戏存档",
+                    message = "正在打包存档",
+                    needsWifi = false,
+                ) {
+                    SettingsFileService.exportSaveBundle(host, uri, sourceMode)
+                }
                 host.runOnUiThread {
                     showToast(
                         host,
@@ -6694,7 +6749,7 @@ class SettingsScreenViewModel : ViewModel() {
         steamProfileTask.cancel()
         steamProfileExecutor.shutdownNow()
         launcherUpdateCheckExecutor.shutdownNow()
-        executor.shutdownNow()
+        executor.shutdown()
         steamCloudLoginCleanupExecutor.shutdown()
         steamCloudControlExecutor.shutdown()
         super.onCleared()

@@ -10,6 +10,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.annotation.StringRes
 import io.stamethyst.R
+import io.stamethyst.backend.background.LauncherBackgroundWorkRegistry
 import io.stamethyst.backend.mods.AtlasOfflineDownscaleStrategy
 import io.stamethyst.backend.mods.importing.DuplicateImportDecision
 import io.stamethyst.backend.mods.importing.ImportPatchCategory
@@ -64,9 +65,19 @@ internal data class ModImportFolderOptionUi(
 
 @Stable
 internal class ModImportSessionViewModel : ViewModel() {
+    companion object {
+        // Execution outlives ViewModel clearing (e.g. configuration changes or launcher finish)
+        // so in-flight mod patching and atlas downscaling cannot be truncated mid-write.
+        private val executionExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "STS-ModImportExecute")
+        }
+    }
+
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
     @Volatile
     private var activeRequestToken: Long = 0L
+    @Volatile
+    private var executionInFlight: Boolean = false
 
     var uiState by mutableStateOf(ModImportUiState())
         private set
@@ -117,7 +128,9 @@ internal class ModImportSessionViewModel : ViewModel() {
 
     fun dismiss() {
         activeRequestToken = 0L
-        uiState.plan?.let { ModImportPlanner.cleanup(it.session) }
+        if (!executionInFlight) {
+            uiState.plan?.let { ModImportPlanner.cleanup(it.session) }
+        }
         uiState = ModImportUiState()
     }
 
@@ -214,28 +227,57 @@ internal class ModImportSessionViewModel : ViewModel() {
             validFolderIds = uiState.folderOptions.mapNotNull { it.id }.toSet()
         )
         val requestToken = activeRequestToken
+        val appContext = context.applicationContext ?: context
+        executionInFlight = true
         uiState = uiState.copy(step = ModImportStep.Executing, progress = null, report = null)
-        executor.execute {
-            val report = ModImportExecutor.execute(
-                context = context,
-                plan = plan,
-                decisions = decisions,
-                onProgress = { progress ->
-                    updateState { state ->
-                        if (activeRequestToken != requestToken) state else state.copy(progress = progress)
+        executionExecutor.execute {
+            try {
+                val report = LauncherBackgroundWorkRegistry.withLease(
+                    context = appContext,
+                    id = "mod-import-execute",
+                    title = "导入并修补模组",
+                    message = "正在导入 ${plan.importableItems.size} 个模组",
+                    progressPercent = 0,
+                    needsWifi = false,
+                ) { lease ->
+                    ModImportExecutor.execute(
+                        context = appContext,
+                        plan = plan,
+                        decisions = decisions,
+                        onProgress = { progress ->
+                            val percent = if (progress.totalSteps > 0) {
+                                ((progress.currentStep.toLong() * 100L) / progress.totalSteps)
+                                    .toInt()
+                                    .coerceIn(0, 100)
+                            } else {
+                                null
+                            }
+                            lease.update(
+                                message = progress.message.ifBlank { progress.currentFileName },
+                                progressPercent = percent,
+                            )
+                            updateState { state ->
+                                if (activeRequestToken != requestToken) state else state.copy(progress = progress)
+                            }
+                        }
+                    )
+                }
+                updateState { state ->
+                    if (activeRequestToken != requestToken) {
+                        state
+                    } else {
+                        state.copy(step = ModImportStep.Result, report = report, progress = null)
                     }
                 }
-            )
-            updateState { state ->
-                if (activeRequestToken != requestToken) {
-                    state
-                } else {
-                    state.copy(step = ModImportStep.Result, report = report, progress = null)
+                viewModelScope.launch(Dispatchers.Main) {
+                    if (activeRequestToken == requestToken) {
+                        onCompleted()
+                    }
                 }
-            }
-            viewModelScope.launch(Dispatchers.Main) {
-                if (activeRequestToken == requestToken) {
-                    onCompleted()
+            } finally {
+                executionInFlight = false
+                if (activeRequestToken != requestToken) {
+                    runCatching { ModImportPlanner.cleanup(plan.session) }
                 }
             }
         }
@@ -243,7 +285,9 @@ internal class ModImportSessionViewModel : ViewModel() {
 
     override fun onCleared() {
         activeRequestToken = 0L
-        uiState.plan?.let { ModImportPlanner.cleanup(it.session) }
+        if (!executionInFlight) {
+            uiState.plan?.let { ModImportPlanner.cleanup(it.session) }
+        }
         executor.shutdownNow()
         super.onCleared()
     }

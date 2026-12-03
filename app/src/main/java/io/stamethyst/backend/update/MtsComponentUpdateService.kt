@@ -1,6 +1,7 @@
 package io.stamethyst.backend.update
 
 import android.content.Context
+import io.stamethyst.backend.background.LauncherBackgroundWorkRegistry
 import io.stamethyst.backend.github.WattToolkitAcceleratedHttp
 import io.stamethyst.backend.launch.ComponentInstaller
 import io.stamethyst.backend.launch.MtsStartupCacheCoordinator
@@ -74,29 +75,45 @@ object MtsComponentUpdateService {
             metadataSource = normalizedPreferredSource,
             bypassAcceleratedLinks = bypassAcceleratedLinks,
         )
-        return GithubMirrorFallback.run(candidates) { source ->
-            val requestUrl = source.buildUrl(UPDATE_URL)
-            val tempFile = File(targetParent, "${targetFile.name}.download")
-            try {
-                downloadToFile(
-                    client = clients.pick(source.usesGithubAcceleration),
-                    requestUrl = requestUrl,
-                    targetFile = tempFile,
-                    source = source,
-                    onProgress = onProgress,
-                )
-                validateMtsJar(tempFile)
-                MtsLoaderCrashPatcher.ensurePatchedMtsJar(tempFile)
-                validateMtsJar(tempFile)
-                replaceFile(tempFile, targetFile)
-                MtsStartupCacheCoordinator.invalidate(context)
-                MtsComponentUpdateResult(source = source)
-            } finally {
-                if (tempFile.exists() && !tempFile.delete()) {
-                    tempFile.deleteOnExit()
+        return LauncherBackgroundWorkRegistry.withLease(
+            context = context,
+            id = "mts-component-update",
+            title = "更新 ModTheSpire",
+            message = "正在下载 ModTheSpire.jar",
+            progressPercent = 0,
+            needsWifi = true,
+        ) { lease ->
+            GithubMirrorFallback.run(candidates) { source ->
+                val requestUrl = source.buildUrl(UPDATE_URL)
+                val tempFile = File(targetParent, "${targetFile.name}.download")
+                try {
+                    downloadToFile(
+                        client = clients.pick(source.usesGithubAcceleration),
+                        requestUrl = requestUrl,
+                        targetFile = tempFile,
+                        source = source,
+                        onProgress = { progress ->
+                            lease.update(
+                                message = "正在下载 ModTheSpire.jar",
+                                progressPercent = progress.progressPercent,
+                            )
+                            onProgress(progress)
+                        },
+                    )
+                    lease.update(message = "正在校验并修补 ModTheSpire.jar", progressPercent = 100)
+                    validateMtsJar(tempFile)
+                    MtsLoaderCrashPatcher.ensurePatchedMtsJar(tempFile)
+                    validateMtsJar(tempFile)
+                    replaceFile(tempFile, targetFile)
+                    MtsStartupCacheCoordinator.invalidate(context)
+                    MtsComponentUpdateResult(source = source)
+                } finally {
+                    if (tempFile.exists() && !tempFile.delete()) {
+                        tempFile.deleteOnExit()
+                    }
                 }
-            }
-        }.value
+            }.value
+        }
     }
 
     private fun downloadToFile(
