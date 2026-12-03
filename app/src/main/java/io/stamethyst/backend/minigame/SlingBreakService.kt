@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.Process
 import android.util.Log
 import io.stamethyst.R
+import io.stamethyst.backend.background.LauncherBackgroundWorkRegistry
 import io.stamethyst.backend.launch.StartupProgressCallback
 import io.stamethyst.backend.resources.DownloadedResourceArchiveValidator
 import io.stamethyst.backend.resources.ExternalResourcePackService
@@ -69,12 +70,32 @@ object SlingBreakService {
         require(release.assetSha256.matches(Regex("[a-f0-9]{64}"))) { "Missing GitHub PCK SHA-256" }
         require(release.assetSize in 40..SlingBreakReleases.MAX_COMPONENT_BYTES) { "Invalid PCK size" }
         check(root.isDirectory || root.mkdirs()) { "Cannot create minigame directory" }
-        RandomAccessFile(File(root, "install.lock"), "rw").use { lockFile ->
-            lockFile.channel.lock().use {
-                val lease = SlingBreakStorage.tryAcquireComponents(context)
-                    ?: throw IOException(context.getString(R.string.godot_components_busy))
-                lease.use { installWithComponentsLocked(context, release, progress, mirrors, root) }
+        val lease = LauncherBackgroundWorkRegistry.acquire(
+            context = context,
+            id = "slingbreak-install",
+            title = "下载小游戏组件",
+            message = "正在准备安装 ${release.rawTagName}",
+            needsWifi = true,
+        )
+        val trackedProgress = StartupProgressCallback { value, message ->
+            lease.update(
+                message = message,
+                progressPercent = value.takeIf { it in 0..100 },
+            )
+            progress.onProgress(value, message)
+        }
+        try {
+            RandomAccessFile(File(root, "install.lock"), "rw").use { lockFile ->
+                lockFile.channel.lock().use {
+                    val componentLease = SlingBreakStorage.tryAcquireComponents(context)
+                        ?: throw IOException(context.getString(R.string.godot_components_busy))
+                    componentLease.use {
+                        installWithComponentsLocked(context, release, trackedProgress, mirrors, root)
+                    }
+                }
             }
+        } finally {
+            lease.close()
         }
     }
 

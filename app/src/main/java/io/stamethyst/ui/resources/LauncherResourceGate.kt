@@ -69,6 +69,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -96,13 +97,10 @@ import io.stamethyst.backend.resources.MirrorLatencySample
 import io.stamethyst.backend.resources.MirrorLatencyTier
 import io.stamethyst.backend.resources.MirrorProbeStatus
 import io.stamethyst.backend.resources.ResourcePackMirrorLatencyProber
-import io.stamethyst.backend.launch.StartupProgressCallback
 import io.stamethyst.backend.launch.progressText
-import io.stamethyst.backend.resources.ExternalResourcePackService
-import io.stamethyst.backend.resources.ResourcePackDownloadMirrorSwitchController
+import io.stamethyst.backend.resources.ResourcePackDownloadCoordinator
+import io.stamethyst.backend.resources.ResourcePackPreparationState
 import io.stamethyst.backend.resources.ResourcePackSlowDownloadMirrorSwitch
-import io.stamethyst.backend.resources.ResourcePackStore
-import io.stamethyst.backend.update.GithubMirrorFallback
 import io.stamethyst.backend.update.LauncherUpdateService
 import io.stamethyst.backend.update.UpdateMirrorManager
 import io.stamethyst.backend.update.UpdateSource
@@ -123,83 +121,31 @@ fun LauncherResourceGate(
     val applicationContext = context.applicationContext
     val coroutineScope = rememberCoroutineScope()
     val quarkDownloadUrl = stringResource(R.string.update_dialog_quark_download_url)
-    val activeGenerationReady = remember(applicationContext) {
-        ResourcePackStore.isQuickStartReady(applicationContext)
+    remember(applicationContext, forceReinstall) {
+        ResourcePackDownloadCoordinator.syncInitialState(applicationContext, forceReinstall)
     }
-    var gateState by remember {
-        mutableStateOf<ResourceGateState>(
-            if (activeGenerationReady && !forceReinstall) {
-                ResourceGateState.Ready
-            } else {
-                ResourceGateState.Preparing(
-                    percent = 0,
-                    message = context.progressText(R.string.startup_progress_checking_external_resources)
-                )
-            }
+    val coordinatorState by ResourcePackDownloadCoordinator.state.collectAsState()
+    val slowDownloadSwitch by ResourcePackDownloadCoordinator.slowDownloadSwitch.collectAsState()
+    val gateState = when (val state = coordinatorState) {
+        is ResourcePackPreparationState.Ready -> ResourceGateState.Ready
+        is ResourcePackPreparationState.Preparing -> ResourceGateState.Preparing(
+            percent = state.percent,
+            message = state.message.ifBlank {
+                context.progressText(R.string.startup_progress_checking_external_resources)
+            },
         )
+        is ResourcePackPreparationState.Failed -> ResourceGateState.Failed(summary = state.summary)
     }
     var selectedMirror by remember {
         mutableStateOf(UpdateMirrorManager.current(context))
     }
-    val mirrorSwitchController = remember { ResourcePackDownloadMirrorSwitchController() }
-    var slowDownloadSwitch by remember {
-        mutableStateOf<ResourcePackSlowDownloadMirrorSwitch?>(null)
-    }
-    var retryNonce by remember { mutableIntStateOf(0) }
     var readyNotified by remember { mutableStateOf(false) }
     var resolvingFullRelease by remember { mutableStateOf(false) }
 
-    LaunchedEffect(mirrorSwitchController) {
-        val listener: (ResourcePackSlowDownloadMirrorSwitch?) -> Unit = { prompt ->
-            coroutineScope.launch {
-                slowDownloadSwitch = prompt
-            }
-        }
-        mirrorSwitchController.addSlowDownloadListener(listener)
-        try {
-            kotlinx.coroutines.awaitCancellation()
-        } finally {
-            mirrorSwitchController.removeSlowDownloadListener(listener)
-        }
-    }
-
-    LaunchedEffect(retryNonce) {
-        if (!forceReinstall && retryNonce == 0 && activeGenerationReady) {
-            return@LaunchedEffect
-        }
-        mirrorSwitchController.clearSlowDownloadPrompt()
-        slowDownloadSwitch = null
-        readyNotified = false
-        gateState = ResourceGateState.Preparing(
-            percent = 0,
-            message = context.progressText(R.string.startup_progress_checking_external_resources)
-        )
-        runCatching {
-            withContext(Dispatchers.IO) {
-                ExternalResourcePackService.ensureAvailable(
-                    context = applicationContext,
-                    progressCallback = StartupProgressCallback { percent, message ->
-                        gateState = ResourceGateState.Preparing(
-                            percent = percent.coerceIn(0, 100),
-                            message = message
-                        )
-                    },
-                    mirrorSwitchController = mirrorSwitchController,
-                    forceReinstall = forceReinstall,
-                )
-            }
-        }.fold(
-            onSuccess = {
-                mirrorSwitchController.clearSlowDownloadPrompt()
-                gateState = ResourceGateState.Ready
-            },
-            onFailure = { error ->
-                mirrorSwitchController.clearSlowDownloadPrompt()
-                gateState = ResourceGateState.Failed(
-                    summary = GithubMirrorFallback.summarize(error)
-                        .ifBlank { error.javaClass.simpleName }
-                )
-            }
+    LaunchedEffect(applicationContext, forceReinstall) {
+        ResourcePackDownloadCoordinator.ensureStarted(
+            context = applicationContext,
+            forceReinstall = forceReinstall,
         )
     }
 
@@ -242,7 +188,8 @@ fun LauncherResourceGate(
                 onMirrorSelected = { source ->
                     selectedMirror = source
                     UpdateMirrorManager.saveCurrent(context, source)
-                    retryNonce++
+                    readyNotified = false
+                    ResourcePackDownloadCoordinator.restart(applicationContext, forceReinstall)
                 },
                 onSlowDownloadMirrorSwitch = {
                     val prompt = slowDownloadSwitch
@@ -251,10 +198,13 @@ fun LauncherResourceGate(
                             selectedMirror = nextMirror
                             UpdateMirrorManager.saveCurrent(context, nextMirror)
                         }
-                        mirrorSwitchController.requestSwitchToNextMirror()
+                        ResourcePackDownloadCoordinator.requestSwitchToNextMirror()
                     }
                 },
-                onRetry = { retryNonce++ },
+                onRetry = {
+                    readyNotified = false
+                    ResourcePackDownloadCoordinator.restart(applicationContext, forceReinstall)
+                },
                 onOpenFullRelease = {
                     if (!resolvingFullRelease) {
                         resolvingFullRelease = true
