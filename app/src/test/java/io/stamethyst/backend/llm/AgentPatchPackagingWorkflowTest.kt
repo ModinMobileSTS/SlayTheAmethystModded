@@ -63,6 +63,28 @@ class AgentPatchPackagingWorkflowTest {
         assertTrue(updated.text("next_step")!!.contains("smoke_test_agent_patch_mod"))
     }
 
+    @Test fun unifiedPackageToolUpdatesAlreadyPackagedRevisionInPlaceAndPreservesEnabledState() {
+        val (context, jar, workspace) = fixture()
+        var refreshCount = 0
+        val packageTool = AgentPatchModPackageTool(context, jar, onPackaged = { refreshCount++ }) { workspace }
+
+        val first = result(packageTool.execute("""{"version":"1.0.0"}"""))
+        assertEquals("packaged", first.text("status"))
+        assertEquals("资源补丁", first.text("name"))
+        assertEquals(1, refreshCount)
+
+        AgentPatchModManager.setEnabled(context, "parent", workspace.patchId, true)
+        File(workspace.patchRoot, "asset.txt").writeText("v2")
+
+        val second = result(packageTool.execute("""{"version":"1.1.0","description":"更新资源"}"""))
+        assertEquals("updated", second.text("status"))
+        assertEquals(workspace.patchId, second.text("patch_id"))
+        assertEquals("1.1.0", second.text("version"))
+        assertEquals("资源补丁", second.text("name"))
+        assertEquals("true", second.text("enabled"))
+        assertEquals(2, refreshCount)
+    }
+
     @Test fun staleSourcesAfterCompileBlockPackagingAndUpdate() {
         val (context, jar, workspace) = fixture()
         val javaFile = File(workspace.patchRoot, "src/demo/Tweak.java").apply {

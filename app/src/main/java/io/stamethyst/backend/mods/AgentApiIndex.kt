@@ -4,6 +4,8 @@ import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.Opcodes
 import org.objectweb.asm.Type
+import org.objectweb.asm.signature.SignatureReader
+import org.objectweb.asm.util.TraceSignatureVisitor
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipFile
@@ -362,8 +364,13 @@ object AgentApiIndex {
         return score
     }
 
-    /** Reads one type's public and protected surface from the classpath. */
-    fun describe(classpath: List<File>, binaryName: String, memberFilter: String?): ApiTypeDetail? {
+    /** Reads one type's public/protected (or all, when [includePrivate]) surface from the classpath. */
+    fun describe(
+        classpath: List<File>,
+        binaryName: String,
+        memberFilter: String?,
+        includePrivate: Boolean = false,
+    ): ApiTypeDetail? {
         val internal = resolveInternalName(classpath, binaryName) ?: return null
         val entry = findEntry(classpath, internal) ?: return null
         val bytes = readClassBytes(entry, internal) ?: return null
@@ -383,37 +390,87 @@ object AgentApiIndex {
         val methods = ArrayList<ApiMember>()
         val fields = ArrayList<ApiMember>()
         node.methods.orEmpty().forEach { method ->
-            if (method.access and (Opcodes.ACC_PUBLIC or Opcodes.ACC_PROTECTED) == 0) return@forEach
+            if (method.access and (Opcodes.ACC_SYNTHETIC or Opcodes.ACC_BRIDGE) != 0) return@forEach
+            if (!includePrivate && method.access and (Opcodes.ACC_PUBLIC or Opcodes.ACC_PROTECTED) == 0) return@forEach
             if (method.name.startsWith("<") && method.name != "<init>") return@forEach
             if (filter != null && !method.name.lowercase().contains(filter)) return@forEach
             val member = ApiMember(
                 kind = if (method.name == "<init>") "constructor" else "method",
                 name = if (method.name == "<init>") simpleNameOf(name) else method.name,
-                declaration = describeMethod(name, method.name, method.desc, method.access),
+                declaration = describeMethod(name, method.name, method.desc, method.signature, method.access, includePrivate),
                 isStatic = method.access and Opcodes.ACC_STATIC != 0,
             )
             if (method.name == "<init>") constructors += member else methods += member
         }
         node.fields.orEmpty().forEach { field ->
-            if (field.access and (Opcodes.ACC_PUBLIC or Opcodes.ACC_PROTECTED) == 0) return@forEach
+            if (field.access and Opcodes.ACC_SYNTHETIC != 0) return@forEach
+            if (!includePrivate && field.access and (Opcodes.ACC_PUBLIC or Opcodes.ACC_PROTECTED) == 0) return@forEach
             if (filter != null && !field.name.lowercase().contains(filter)) return@forEach
+            val visibility = visibilityPrefix(field.access, includePrivate)
+            val fieldType = describeFieldType(field.desc, field.signature)
             fields += ApiMember(
                 kind = "field",
                 name = field.name,
-                declaration = "${if (field.access and Opcodes.ACC_STATIC != 0) "static " else ""}" +
-                    "${javaType(Type.getType(field.desc))} ${field.name}",
+                declaration = "$visibility${if (field.access and Opcodes.ACC_STATIC != 0) "static " else ""}" +
+                    "$fieldType ${field.name}",
                 isStatic = field.access and Opcodes.ACC_STATIC != 0,
             )
         }
         return ApiTypeDetail(summary, constructors, methods, fields)
     }
 
-    private fun describeMethod(owner: String, name: String, desc: String, access: Int): String {
-        val arguments = Type.getArgumentTypes(desc).joinToString(", ") { javaType(it) }
+    private fun visibilityPrefix(access: Int, includePrivate: Boolean): String {
+        if (!includePrivate) return ""
+        return when {
+            access and Opcodes.ACC_PUBLIC != 0 -> ""
+            access and Opcodes.ACC_PROTECTED != 0 -> "protected "
+            access and Opcodes.ACC_PRIVATE != 0 -> "private "
+            else -> "package-private "
+        }
+    }
+
+    private fun describeFieldType(desc: String, signature: String?): String {
+        if (!signature.isNullOrBlank()) {
+            val generic = runCatching {
+                val visitor = TraceSignatureVisitor(0)
+                SignatureReader(signature).acceptType(visitor)
+                visitor.declaration.trim().replace('$', '.')
+            }.getOrNull()
+            if (!generic.isNullOrBlank()) return generic
+        }
+        return javaType(Type.getType(desc))
+    }
+
+    private fun describeMethod(
+        owner: String,
+        name: String,
+        desc: String,
+        signature: String?,
+        access: Int,
+        includePrivate: Boolean,
+    ): String {
         val modifiers = buildString {
+            append(visibilityPrefix(access, includePrivate))
             if (access and Opcodes.ACC_STATIC != 0) append("static ")
             if (access and Opcodes.ACC_ABSTRACT != 0) append("abstract ")
         }
+        if (!signature.isNullOrBlank()) {
+            val generic = runCatching {
+                val visitor = TraceSignatureVisitor(0)
+                SignatureReader(signature).accept(visitor)
+                val params = visitor.declaration.trim().replace('$', '.')
+                val ret = visitor.returnType?.trim()?.replace('$', '.').orEmpty()
+                if (params.startsWith("(") || params.startsWith("<")) {
+                    if (name == "<init>") {
+                        "$modifiers${simpleNameOf(owner)}$params"
+                    } else if (ret.isNotEmpty()) {
+                        "$modifiers$ret $name$params"
+                    } else null
+                } else null
+            }.getOrNull()
+            if (generic != null) return generic
+        }
+        val arguments = Type.getArgumentTypes(desc).joinToString(", ") { javaType(it) }
         return if (name == "<init>") {
             "$modifiers${simpleNameOf(owner)}($arguments)"
         } else {

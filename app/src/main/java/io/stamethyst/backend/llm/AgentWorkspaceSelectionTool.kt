@@ -11,7 +11,10 @@ internal class AgentWorkspaceSelectionTool(
     private val select: (String) -> Boolean,
 ) : AgentTool {
     override val specification: ToolSpecification = ToolSpecification.builder().name(SWITCH_WORKSPACE)
-        .description("Omit patch_id to list this parent's drafts and packaged workspaces. Pass an exact ID to bind this conversation; call alone and wait before edits. Does not package or enable.")
+        .description(
+            "Omit patch_id to list this parent's drafts and packaged workspaces (including patch_mod_id, version, and enabled state); " +
+                "listing may run alongside read tools. Pass patch_id to bind this conversation (call alone and wait before edits). Does not package or enable.",
+        )
         .parameters(JsonObjectSchema.builder().addStringProperty("patch_id", "Existing patch ID.")
             .additionalProperties(false).build()).build()
     override val safety = AgentToolSafety.WORKSPACE_WRITE

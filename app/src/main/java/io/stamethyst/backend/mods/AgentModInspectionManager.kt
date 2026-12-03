@@ -43,6 +43,38 @@ object AgentModInspectionManager {
         }
     }
 
+    fun materializeOnDemandClass(
+        workspace: AgentModInspectionWorkspace,
+        classEntry: String,
+        className: String,
+        source: String,
+    ): File = AgentSourceSnapshotLocks.withLock(workspace.root) {
+        val sourceFile = AgentModSourceSnapshot.sourceFileForEntry(workspace.sourceRoot, classEntry)
+        sourceFile.parentFile?.mkdirs()
+        val temp = File.createTempFile(".agent-src-", ".tmp", sourceFile.parentFile)
+        try {
+            temp.writeText(source, StandardCharsets.UTF_8)
+            try {
+                java.nio.file.Files.move(
+                    temp.toPath(),
+                    sourceFile.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            } catch (_: Exception) {
+                java.nio.file.Files.move(
+                    temp.toPath(),
+                    sourceFile.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
+            }
+        } finally {
+            temp.delete()
+        }
+        recordOnDemandClass(workspace, className)
+        sourceFile
+    }
+
     fun recordOnDemandClass(
         workspace: AgentModInspectionWorkspace,
         className: String,

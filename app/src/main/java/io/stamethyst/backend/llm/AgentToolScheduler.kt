@@ -1,6 +1,8 @@
 package io.stamethyst.backend.llm
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import java.util.concurrent.Callable
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
@@ -52,8 +54,9 @@ class AgentToolScheduler(
                 requests.forEach { onResult(it, registry.rejectMixedQuestionBatch(it, checkBatchActive)) }
                 return
             }
-            if (requests.size > 1 && requests.any { it.name() == SWITCH_WORKSPACE || it.name() == "create_agent_patch_workspace" }) {
-                // Reject the whole batch, including a write before or after the switch.
+            if (requests.size > 1 && requests.any(::isExclusiveWorkspaceSelection)) {
+                // Reject the whole batch when switching or creating a workspace, including writes before/after.
+                // Pure read-only workspace listing (switch_agent_workspace with no patch_id) may share a batch with reads.
                 requests.forEach { onResult(it, registry.rejectMixedWorkspaceBatch(it, checkBatchActive)) }
                 return
             }
@@ -140,6 +143,13 @@ class AgentToolScheduler(
             if (pending.isNotEmpty()) stopped.set(true)
             pending.forEach { it.cancel(true) }
         }
+    }
+
+    private fun isExclusiveWorkspaceSelection(request: ToolExecutionRequest): Boolean {
+        if (request.name() == "create_agent_patch_workspace") return true
+        if (request.name() != SWITCH_WORKSPACE) return false
+        val obj = runCatching { Json.parseToJsonElement(request.arguments().orEmpty()).jsonObject }.getOrNull()
+        return obj == null || "patch_id" in obj
     }
 
     private fun checkActive() {

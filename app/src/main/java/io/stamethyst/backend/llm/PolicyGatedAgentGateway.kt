@@ -986,7 +986,7 @@ class AgentWorkspaceWriteTool(
     private val paths = AgentWorkspacePaths(workspaceRoot, binding)
     override val specification: ToolSpecification = ToolSpecification.builder()
         .name("write_agent_workspace_file")
-        .description("Create or replace a file inside the bound patch. Prefer edit_agent_workspace_file for small changes. /source/ and /tool_output/ are read-only.")
+        .description("Create or replace a file inside the bound patch; returns bytes and sha256. Prefer edit_agent_workspace_file for edits to existing files. /source/ and /tool_output/ are read-only.")
         .parameters(
             JsonObjectSchema.builder()
                 .addStringProperty("path", "Patch-relative path or full /patch_source/<bound_patch_id>/ path.")
@@ -1020,6 +1020,7 @@ class AgentWorkspaceWriteTool(
         return buildJsonObject {
             put("path", JsonPrimitive(paths.virtual(target)))
             put("bytes", JsonPrimitive(bytes.size))
+            put("sha256", JsonPrimitive(workspaceTextSha256(bytes)))
         }.toString()
     }
 }
@@ -1159,90 +1160,313 @@ class AgentModClassInspectTool(
     }
 }
 
-/** Decompiles one mod or patch class; only editor parent classes may enter the workspace source cache. */
+/**
+ * Unified, parallel-safe class decompiler for the parent mod, other installed mods, packaged
+ * patches, and compile-classpath APIs (game, BaseMod, StSLib, ModTheSpire, dependencies).
+ *
+ * Supports batching (`class_names`) and large-class member slicing (`member`). Only parent-mod
+ * classes may be materialized into the workspace `/source/` cache.
+ */
 class AgentModClassDecompileTool(
     private val context: Context,
     private val parentModId: String,
     private val parentJar: File,
     private val readTargets: AgentModReadTargets = AgentModReadTargets(parentModId, parentJar) { emptyList() },
+    private val workspace: () -> AgentPatchWorkspace? = { null },
 ) : AgentTool {
     override val specification: ToolSpecification = ToolSpecification.builder()
         .name("decompile_agent_class")
         .description(
-            "Decompile one class from the parent mod, another installed mod, or a packaged patch on demand. " +
-                "Get the mod_id or patch_mod_id from list_installed_mods and discover classes with list_agent_mod_entries. " +
-                "Other mods and patches are read-only: their source is returned inline, never added to the patch workspace. " +
-                "For parent classes this tool prepares the source snapshot itself; no separate " +
-                "decompile_agent_mod_source call is needed. Reuse current-version source already in context.",
+            "Decompile one or more classes (up to $MAX_BATCH_CLASSES via class_names or class_name) from the parent mod, " +
+                "game/BaseMod/StSLib/dependency classpath, another installed mod (mod_id), or a packaged patch (patch_mod_id). " +
+                "When mod_id and patch_mod_id are omitted, checks the parent mod first and falls back to the compile classpath. " +
+                "Classes above the inline cap return a member_index plus a signature skeleton (and source_path if materialized); " +
+                "pass 'member' to read one method, constructor, or field body. Reuse current-version source already in context.",
         )
         .parameters(
             JsonObjectSchema.builder()
-                .addStringProperty("class_name", "Binary class name from search_agent_api or inspect_agent_class.")
-                .addBooleanProperty("materialize", "Cache parent source under source/; defaults to true. Always false for other mods and patches.")
-                .addStringProperty("mod_id", "Optional id from list_installed_mods; defaults to the parent mod.")
-                .addStringProperty("patch_mod_id", "Optional packaged patch ID from list_installed_mods or list_agent_patch_mods. Omit mod_id when using this.")
-                .required("class_name")
+                .addStringProperty("class_name", "Binary class name (or JSON array of names), e.g. com.example.MyCard.")
+                .addProperty(
+                    "class_names",
+                    JsonArraySchema.builder()
+                        .description("Several binary class names to decompile in one call; at most $MAX_BATCH_CLASSES.")
+                        .items(JsonStringSchema.builder().build())
+                        .build(),
+                )
+                .addStringProperty("member", "Optional method, constructor, or field name to extract when a class exceeds the inline cap.")
+                .addBooleanProperty("materialize", "Cache parent mod source under /source/; defaults to true. Always false for other mods, patches, and API jars.")
+                .addStringProperty("mod_id", "Optional id from list_installed_mods to target a specific installed mod.")
+                .addStringProperty("patch_mod_id", "Optional packaged patch ID from switch_agent_workspace or list_installed_mods. Omit mod_id when using this.")
                 .additionalProperties(false)
                 .build(),
         )
         .build()
 
     override val safety: AgentToolSafety = AgentToolSafety.MOD_INSPECTION
-    // Decompilation materializes source and updates the shared inspection manifest/scratch cache.
-    override val concurrency = AgentToolConcurrency.EXCLUSIVE
+    // CFR keeps a warm driver per thread; parent source materialization uses per-root locks + atomic move.
+    override val concurrency = AgentToolConcurrency.PARALLEL
 
     override fun execute(arguments: String): String {
         val json = runCatching { Json.parseToJsonElement(arguments).jsonObject }.getOrNull()
             ?: return failure("invalid_arguments")
-        val className = json["class_name"]?.jsonPrimitive?.content?.takeIf(String::isNotBlank)
-            ?: return failure("invalid_arguments")
-        val target = runCatching {
-            readTargets.resolve(json["mod_id"]?.jsonPrimitive?.content, json["patch_mod_id"]?.jsonPrimitive?.content)
-        }.getOrElse { return failure(it.message ?: "mod_resolution_failed") }
-        val isParent = target.patchParentModId == null && target.jar.canonicalFile == parentJar.canonicalFile
-        val materialize = isParent && (json["materialize"]?.jsonPrimitive?.booleanOrNull ?: true)
-        val inspection = if (isParent) runCatching {
-            AgentModInspectionManager.createInspection(context, parentModId, parentJar)
-        }.getOrElse { return failure(it.message ?: "inspection_failed") } else null
-        val classpath = runCatching {
-            val baseClasspath = AgentPatchSourceCompiler.buildClasspath(context, target.jar)
-            // Resolve the owning mod only for CFR's reads, not for the editor's actual compiler.
-            val ownerJar = target.patchParentModId?.let { runCatching { readTargets.resolve(it).jar }.getOrNull() }
+        val requested = requestedClasses(json)
+        if (requested.isEmpty()) return failure("invalid_arguments")
+        val member = json["member"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+        val explicitModId = json["mod_id"]?.jsonPrimitive?.content?.takeIf(String::isNotBlank)
+        val explicitPatchModId = json["patch_mod_id"]?.jsonPrimitive?.content?.takeIf(String::isNotBlank)
+        val explicitTarget = if (explicitModId != null || explicitPatchModId != null) {
+            runCatching { readTargets.resolve(explicitModId, explicitPatchModId) }
+                .getOrElse { return failure(it.message ?: "mod_resolution_failed") }
+        } else {
+            null
+        }
+        val wantMaterialize = json["materialize"]?.jsonPrimitive?.booleanOrNull ?: true
+        val resolution = runCatching {
+            AgentPatchSourceCompiler.resolveCompileClasspathEntries(context, explicitTarget?.jar ?: parentJar, workspace()?.patchRoot)
+        }.getOrElse { return failure(it.message ?: "classpath_unavailable") }
+        val baseClasspath = resolution.entries.joinToString(File.pathSeparator) { it.absolutePath }
+        val ownerClasspathEntry = explicitTarget?.patchParentModId?.let { ownerId ->
+            runCatching { readTargets.resolve(ownerId).jar }.getOrNull()
                 ?.takeIf(File::isFile)
                 ?.let { AgentPatchSourceCompiler.resolveCompileClasspathEntry(context, it) }
-            listOfNotNull(baseClasspath.takeIf(String::isNotEmpty), ownerJar?.absolutePath).joinToString(File.pathSeparator)
-        }.getOrElse { return failure(it.message ?: "classpath_unavailable") }
-        val result = runCatching {
-            AgentPatchClassDecompiler.decompileClass(
-                jarFile = target.jar,
-                binaryName = className,
-                classpath = classpath,
-                scratchDir = File(context.cacheDir, "agent-class-decompile"),
-            )
-        }.getOrElse { return failure(it.message ?: "decompile_failed") }
-        val sourceFile = inspection?.let { AgentModSourceSnapshot.sourceFileForEntry(it.sourceRoot, result.classEntry) }
-        if (materialize && sourceFile != null && inspection != null) {
-            sourceFile.parentFile?.mkdirs()
-            sourceFile.writeText(result.source, StandardCharsets.UTF_8)
-            AgentModInspectionManager.recordOnDemandClass(inspection, className)
         }
+        val effectiveClasspath = listOfNotNull(baseClasspath.takeIf(String::isNotEmpty), ownerClasspathEntry?.absolutePath)
+            .joinToString(File.pathSeparator)
+        val budget = (MAX_BATCH_CHARS / requested.size).coerceIn(MIN_CLASS_CHARS, MAX_API_SOURCE_CHARS)
+        val cacheRoot = AgentApiSourceCache.root(context)
+        val scratchDir = File(context.cacheDir, "agent-class-decompile")
+
+        val results = requested.map { className ->
+            decompileOne(
+                className = className,
+                explicitTarget = explicitTarget,
+                classpathEntries = resolution.entries,
+                classpath = effectiveClasspath,
+                wantMaterialize = wantMaterialize,
+                member = member,
+                budget = budget,
+                cacheRoot = cacheRoot,
+                scratchDir = scratchDir,
+            )
+        }
+        if (results.size == 1) return results.single().toString()
+        val failed = results.count { "error" in it }
+        return buildJsonObject {
+            put(
+                "status",
+                JsonPrimitive(
+                    when {
+                        failed == 0 -> "decompiled"
+                        failed == results.size -> "failed"
+                        else -> "partial"
+                    },
+                ),
+            )
+            put("results", buildJsonArray { results.forEach { add(it) } })
+        }.toString()
+    }
+
+    private fun decompileOne(
+        className: String,
+        explicitTarget: AgentModReadTarget?,
+        classpathEntries: List<File>,
+        classpath: String,
+        wantMaterialize: Boolean,
+        member: String?,
+        budget: Int,
+        cacheRoot: File?,
+        scratchDir: File,
+    ): JsonObject {
+        val binaryName = AgentPatchTargetInspector.normalizeClassName(className)
+        val targetJar: File
+        val isParent: Boolean
+        val isApiFallback: Boolean
+        val resultModId: String?
+        val resultPatchModId: String?
+
+        if (explicitTarget != null) {
+            targetJar = explicitTarget.jar
+            isParent = explicitTarget.patchParentModId == null &&
+                parentJar.isFile &&
+                targetJar.canonicalFile == parentJar.canonicalFile
+            isApiFallback = false
+            resultModId = if (explicitTarget.patchParentModId == null) explicitTarget.modId else null
+            resultPatchModId = if (explicitTarget.patchParentModId != null) explicitTarget.modId else null
+            if (AgentModJarReader.classEntryName(targetJar, binaryName) == null) {
+                return classNotFound(binaryName)
+            }
+        } else if (parentJar.isFile && AgentModJarReader.classEntryName(parentJar, binaryName) != null) {
+            targetJar = parentJar
+            isParent = true
+            isApiFallback = false
+            resultModId = parentModId
+            resultPatchModId = null
+        } else {
+            val apiJar = classpathEntries.asSequence()
+                .filter { it.isFile }
+                .firstOrNull { AgentModJarReader.classEntryName(it, binaryName) != null }
+                ?: return classNotFound(binaryName)
+            targetJar = apiJar
+            isParent = false
+            isApiFallback = true
+            resultModId = null
+            resultPatchModId = null
+        }
+
+        val materialize = isParent && wantMaterialize
+        val inspection = if (isParent) {
+            runCatching { AgentModInspectionManager.createInspection(context, parentModId, parentJar) }
+                .getOrElse { return errorJson(it.message ?: "inspection_failed", binaryName) }
+        } else {
+            null
+        }
+        val entry = AgentModJarReader.classEntryName(targetJar, binaryName) ?: binaryName
+        val sourceToken = if (isApiFallback) AgentApiSourceCache.capture(targetJar, classpath) else null
+        val cachedApiSource = if (isApiFallback && cacheRoot != null) {
+            AgentApiSourceCache.read(cacheRoot, targetJar, binaryName, classpath = classpath, sourceToken = sourceToken)
+        } else {
+            null
+        }
+        val source = cachedApiSource ?: runCatching {
+            AgentPatchClassDecompiler.decompileClass(
+                jarFile = targetJar,
+                binaryName = binaryName,
+                classpath = classpath,
+                scratchDir = scratchDir,
+            ).source
+        }.getOrElse { error ->
+            return errorJson(error.message ?: "decompile_failed", binaryName)
+        }.also { decompiled ->
+            if (isApiFallback && cacheRoot != null) {
+                AgentApiSourceCache.write(cacheRoot, targetJar, binaryName, decompiled, classpath = classpath, sourceToken = sourceToken)
+            }
+        }
+
+        val sourceFile = if (materialize && inspection != null) {
+            AgentModInspectionManager.materializeOnDemandClass(inspection, entry, binaryName, source)
+        } else {
+            inspection?.let { AgentModSourceSnapshot.sourceFileForEntry(it.sourceRoot, entry) }
+        }
+
         return buildJsonObject {
             put("status", JsonPrimitive("decompiled"))
-            put("class_name", JsonPrimitive(result.requestedClass))
-            put("class_entry", JsonPrimitive(result.classEntry))
-            put(if (target.patchParentModId == null) "mod_id" else "patch_mod_id", JsonPrimitive(target.modId))
+            put("class_name", JsonPrimitive(binaryName))
+            put("class_entry", JsonPrimitive(entry))
+            put("origin", JsonPrimitive(targetJar.name))
+            resultModId?.let { put("mod_id", JsonPrimitive(it)) }
+            resultPatchModId?.let { put("patch_mod_id", JsonPrimitive(it)) }
             put("materialized", JsonPrimitive(materialize))
+            if (isApiFallback) put("cached", JsonPrimitive(cachedApiSource != null))
             if (sourceFile != null && inspection != null) {
                 put("source_path", JsonPrimitive(AgentWorkspacePaths(inspection.root).virtual(sourceFile)))
                 put("source_sha256", JsonPrimitive(inspection.sourceSha256))
             }
-            put("source", JsonPrimitive(result.source))
-        }.toString()
+            put("source_chars", JsonPrimitive(source.length))
+            if (source.length <= budget) {
+                put("truncated", JsonPrimitive(false))
+                put("source", JsonPrimitive(source))
+            } else {
+                appendSlicedJavaSource(this, source, member, budget, sourceFile?.let { inspection?.let { i -> AgentWorkspacePaths(i.root).virtual(it) } })
+            }
+        }
+    }
+
+    private fun requestedClasses(json: JsonObject): List<String> {
+        val names = LinkedHashSet<String>()
+        fun collect(element: JsonElement?) {
+            when (element) {
+                is JsonArray -> element.forEach(::collect)
+                is JsonPrimitive -> element.contentOrNull?.trim()?.takeIf(String::isNotEmpty)?.let(names::add)
+                else -> Unit
+            }
+        }
+        collect(json["class_name"])
+        collect(json["class_names"])
+        return names.take(MAX_BATCH_CLASSES)
+    }
+
+    private fun classNotFound(binaryName: String): JsonObject = buildJsonObject {
+        put("error", JsonPrimitive("class_not_found"))
+        put("class_name", JsonPrimitive(binaryName))
+        put(
+            "next_step",
+            JsonPrimitive("Use search_agent_api or list_agent_mod_entries(entry_type='classes') to find the exact binary class name."),
+        )
+    }
+
+    private fun errorJson(code: String, binaryName: String): JsonObject = buildJsonObject {
+        put("error", JsonPrimitive(code))
+        put("class_name", JsonPrimitive(binaryName))
     }
 
     private fun failure(code: String): String = buildJsonObject {
         put("error", JsonPrimitive(code))
     }.toString()
+
+    private companion object {
+        const val MAX_BATCH_CLASSES = 8
+        const val MAX_BATCH_CHARS = 30_000
+        const val MIN_CLASS_CHARS = 3_000
+    }
+}
+
+private fun appendSlicedJavaSource(
+    target: kotlinx.serialization.json.JsonObjectBuilder,
+    source: String,
+    member: String?,
+    budget: Int,
+    materializedPath: String? = null,
+) {
+    val members = JavaSourceMembers.members(source)
+    val indexLimit = (budget / 128).coerceIn(20, 200)
+    val index = buildJsonArray {
+        members.take(indexLimit).forEach { m ->
+            add(buildJsonObject {
+                put("name", JsonPrimitive(m.name))
+                put("kind", JsonPrimitive(m.kind))
+                put("declaration", JsonPrimitive(JavaSourceMembers.declaration(m).take(160)))
+            })
+        }
+    }
+    val textBudget = (budget - index.toString().length).coerceAtLeast(budget / 2)
+    val chosen = member?.let { JavaSourceMembers.select(members, it, 4) }.orEmpty()
+    if (chosen.isNotEmpty()) {
+        val text = chosen.joinToString("\n\n") { JavaSourceMembers.text(source, it) }
+        val returned = text.take(textBudget)
+        target.put("truncated", JsonPrimitive(returned.length < text.length))
+        target.put("sliced", JsonPrimitive(true))
+        target.put("member", JsonPrimitive(member!!))
+        target.put("member_index", index)
+        target.put("returned_chars", JsonPrimitive(returned.length))
+        target.put("source", JsonPrimitive(returned))
+        target.put(
+            "next_step",
+            JsonPrimitive(
+                if (returned.length < text.length) {
+                    materializedPath?.let { "This member exceeds the inline cap; read $it with read_agent_workspace_file or inspect_agent_patch_target(include_bytecode=true)." }
+                        ?: "This member exceeds the inline cap; use inspect_agent_patch_target(include_bytecode=true) for its bytecode."
+                } else {
+                    "Read other members by name with 'member', or use inspect_agent_patch_target for exact overloads."
+                },
+            ),
+        )
+        return
+    }
+    val full = JavaSourceMembers.skeleton(source) ?: source
+    val body = full.take(textBudget)
+    target.put("truncated", JsonPrimitive(body.length < full.length))
+    target.put("sliced", JsonPrimitive(false))
+    target.put("member_index", index)
+    target.put("returned_chars", JsonPrimitive(body.length))
+    target.put("skeleton", JsonPrimitive(body))
+    target.put(
+        "next_step",
+        JsonPrimitive(
+            materializedPath?.let {
+                "Class exceeds inline cap. Pass 'member' to read one body, or read $it with read_agent_workspace_file."
+            } ?: "Class exceeds inline cap. Pass 'member' to read one method, constructor, or field body.",
+        ),
+    )
 }
 
 /**
@@ -2001,14 +2225,10 @@ class AgentPatchTargetInspectTool(
     override val specification: ToolSpecification = ToolSpecification.builder()
         .name("inspect_agent_patch_target")
         .description(
-            "Inspect the exact constructors, methods, and fields of a target class from the installed " +
-                "game/mod bytecode. Call this when reliable evidence for the current target version is missing " +
-                "or the target changed; reuse existing current-version inspection results. Use the returned overload_index " +
-                "and descriptor instead of guessing signatures. By default it also returns a structured " +
-                "local_variables list and a javap-style bytecode listing for each overload, including " +
-                "LocalVariableTable names when the class was compiled with debug information; pass " +
-                "include_bytecode=false to omit them. Pass overload_index to limit the result to one " +
-                "overload when the listing is large.",
+            "Inspect exact overloads, descriptors, fields, and LocalVariableTable local_variables of a target class " +
+                "before writing a @SpirePatch2. Reuse current-version results. Set include_bytecode=true only when you " +
+                "need a javap-style instruction listing (e.g. for SpireInsertPatch Locator or SpireInstrumentPatch); " +
+                "pass overload_index to inspect a single overload.",
         )
         .parameters(
             JsonObjectSchema.builder()
@@ -2016,8 +2236,7 @@ class AgentPatchTargetInspectTool(
                 .addStringProperty("member", "Method name, constructor, <ctor>, or <class>.")
                 .addBooleanProperty(
                     "include_bytecode",
-                    "Include a javap-style listing for each returned overload. Defaults to true; the listing " +
-                        "contains LocalVariableTable names when present.",
+                    "Include a javap-style bytecode listing per overload (default false; local_variables are always included).",
                 )
                 .addStringProperty(
                     "overload_index",
@@ -2038,7 +2257,7 @@ class AgentPatchTargetInspectTool(
         val targetClass = json["target_class"]?.jsonPrimitive?.content.orEmpty()
         val member = json["member"]?.jsonPrimitive?.content.orEmpty()
         if (targetClass.isBlank() || member.isBlank()) return failure("invalid_arguments")
-        val includeBytecode = json["include_bytecode"]?.jsonPrimitive?.booleanOrNull ?: true
+        val includeBytecode = json["include_bytecode"]?.jsonPrimitive?.booleanOrNull ?: false
         val overloadIndex = json["overload_index"]?.jsonPrimitive?.content?.toIntOrNull()
         val classpath = runCatching { AgentPatchSourceCompiler.resolveCompileClasspath(context, parentJar, workspace()?.patchRoot) }
             .getOrElse { return failure(it.message ?: "classpath_failed") }
@@ -2071,17 +2290,17 @@ class AgentPatchTargetInspectTool(
                         })
                         put("return_type", JsonPrimitive(signature.returnType))
                         put("static", JsonPrimitive(signature.isStatic))
+                        put("has_code", JsonPrimitive(signature.hasCode))
+                        put("local_variables", buildJsonArray {
+                            signature.localVariables.forEach { local ->
+                                add(buildJsonObject {
+                                    put("name", JsonPrimitive(local.name))
+                                    put("type", JsonPrimitive(local.type))
+                                    put("slot", JsonPrimitive(local.slot))
+                                })
+                            }
+                        })
                         if (includeBytecode) {
-                            put("has_code", JsonPrimitive(signature.hasCode))
-                            put("local_variables", buildJsonArray {
-                                signature.localVariables.forEach { local ->
-                                    add(buildJsonObject {
-                                        put("name", JsonPrimitive(local.name))
-                                        put("type", JsonPrimitive(local.type))
-                                        put("slot", JsonPrimitive(local.slot))
-                                    })
-                                }
-                            })
                             put("bytecode", JsonPrimitive(signature.bytecode.orEmpty()))
                             put("bytecode_truncated", JsonPrimitive(signature.bytecodeTruncated))
                         }
@@ -2261,29 +2480,26 @@ private fun runPreflight(
 class AgentPatchModPackageTool(
     private val context: Context,
     private val parentJar: File,
+    private val onPackaged: () -> Unit = {},
     private val workspace: () -> AgentPatchWorkspace?,
 ) : AgentTool {
     override val specification: ToolSpecification = ToolSpecification.builder()
         .name("package_agent_patch_mod")
         .description(
-            "Validate and package the files under the current patch_source/<patch_id>/ into a versioned patch mod. Packaging " +
-                "always runs the bytecode preflight and refuses to create a JAR when it fails. After compiling, " +
-                "call this directly; a separate validate_agent_patch_mod call is optional. Returns preflight warnings too.",
+            "Validate and package the bound workspace under /patch_source/<patch_id>/ into a patch mod JAR. " +
+                "Automatically creates a new packaged revision for a draft, or updates an already packaged revision in place " +
+                "(keeping the same patch_id, patch_mod_id, and enabled state). Enforces fresh compiled classes and bytecode preflight.",
         )
         .parameters(
             JsonObjectSchema.builder()
                 .addStringProperty(
                     "name",
-                    "Use a concise Chinese display name identifying the main feature or fix. Preserve proper mod " +
-                        "names when needed. Avoid generic names such as 'AI补丁', '测试补丁', or '优化补丁', " +
-                        "and do not include the version number. Reuse the workspace name unless the patch's purpose changed.",
+                    "Concise Chinese display name identifying the main feature/fix (no generic names or version numbers). Omit on updates unless purpose changed.",
                 )
-                .addStringProperty("version", "Patch mod version.")
+                .addStringProperty("version", "Semantic version (e.g. 0.1.0 or 1.1.0); bump on updates.")
                 .addStringProperty(
                     "description",
-                    "Briefly describe in Chinese the problem or request addressed and the concrete implemented changes. " +
-                        "Briefly list distinct changes when applicable; do not claim plans or unverified results. " +
-                        "Check the actual patch contents before packaging and revise any outdated or inconsistent description.",
+                    "Brief Chinese summary of the problem addressed and concrete implemented changes (no unverified plans). Update whenever patch behavior changes.",
                 )
                 .additionalProperties(false)
                 .build(),
@@ -2305,21 +2521,41 @@ class AgentPatchModPackageTool(
         if (preflightJson?.get("status")?.jsonPrimitive?.content != "valid") {
             return failure("patch_preflight_failed: $preflight")
         }
+        val existing = AgentPatchModManager.listPackaged(context, activeWorkspace.parentModId)
+            .firstOrNull { it.patchId == activeWorkspace.patchId }
+        val requestedName = json["name"]?.jsonPrimitive?.content.orEmpty()
+        val requestedVersion = json["version"]?.jsonPrimitive?.content.orEmpty()
+        val requestedDescription = json["description"]?.jsonPrimitive?.content.orEmpty()
         val info = runCatching {
-            AgentPatchModManager.packagePatchMod(
-                context = context,
-                workspace = activeWorkspace,
-                name = json["name"]?.jsonPrimitive?.content.orEmpty(),
-                version = json["version"]?.jsonPrimitive?.content.orEmpty(),
-                description = json["description"]?.jsonPrimitive?.content.orEmpty(),
-            )
+            if (existing != null) {
+                AgentPatchModManager.updatePatchMod(
+                    context = context,
+                    parentModId = activeWorkspace.parentModId,
+                    patchId = activeWorkspace.patchId,
+                    name = requestedName,
+                    version = requestedVersion,
+                    description = requestedDescription,
+                    sourceJar = parentJar,
+                )
+            } else {
+                AgentPatchModManager.packagePatchMod(
+                    context = context,
+                    workspace = activeWorkspace,
+                    name = requestedName,
+                    version = requestedVersion,
+                    description = requestedDescription,
+                )
+            }
         }.getOrElse { return failure(it.message ?: "package_failed") }
+        onPackaged()
         return buildJsonObject {
-            put("status", JsonPrimitive("packaged"))
+            put("status", JsonPrimitive(if (existing != null) "updated" else "packaged"))
             put("preflight", preflightJson)
             put("parent_mod_id", JsonPrimitive(activeWorkspace.parentModId))
             put("patch_id", JsonPrimitive(info.patchId))
             put("patch_mod_id", JsonPrimitive(info.patchModId))
+            put("name", JsonPrimitive(info.name))
+            put("version", JsonPrimitive(info.version))
             put("jar_name", JsonPrimitive(info.jarFile.name))
             put("patch_workspace_path", JsonPrimitive(AgentWorkspacePaths(activeWorkspace.root).virtual(activeWorkspace.patchRoot)))
             put("enabled", JsonPrimitive(info.enabled))

@@ -202,19 +202,15 @@ object AgentPatchTargetInspector {
     private fun toSignature(method: MethodNode, includeBytecode: Boolean): AgentPatchMethodSignature {
         val argumentTypes = Type.getArgumentTypes(method.desc).map { it.className.replace('$', '.') }
         val bytecode = if (includeBytecode) disassembleMethod(method) else null
-        val localVariables = if (includeBytecode) {
-            method.localVariables.orEmpty()
-                .map { local ->
-                    AgentPatchLocalVariable(
-                        name = local.name,
-                        type = Type.getType(local.desc).className.replace('$', '.'),
-                        slot = local.index,
-                    )
-                }
-                .sortedBy { it.slot }
-        } else {
-            emptyList()
-        }
+        val localVariables = method.localVariables.orEmpty()
+            .map { local ->
+                AgentPatchLocalVariable(
+                    name = local.name,
+                    type = Type.getType(local.desc).className.replace('$', '.'),
+                    slot = local.index,
+                )
+            }
+            .sortedBy { it.slot }
         return AgentPatchMethodSignature(
             name = when (method.name) {
                 "<init>" -> CONSTRUCTOR
@@ -271,6 +267,7 @@ object AgentPatchTargetInspector {
         }
         val methodAnnotation = if (patchKind == "prefix") "SpirePrefixPatch" else "SpirePostfixPatch"
         val methodName = if (patchKind == "prefix") "Prefix" else "Postfix"
+        val typedParameters = resolveTypedParameters(selected)
         val methodParameters = buildList {
             if (patchKind == "postfix" && selected.returnType != "void") {
                 add("${sourceTypeName(selected.returnType)} __result")
@@ -278,10 +275,19 @@ object AgentPatchTargetInspector {
             if (!selected.isStatic && (inspection.memberName != CONSTRUCTOR || patchKind == "postfix")) {
                 add("$targetSourceName __instance")
             }
-            if (selected.parameterTypes.isNotEmpty()) {
+            if (typedParameters != null) {
+                addAll(typedParameters)
+            } else if (selected.parameterTypes.isNotEmpty()) {
                 add("Object[] __args")
             }
         }.joinToString(", ")
+        val todoComment = if (typedParameters != null) {
+            "// TODO: implement the requested behavior."
+        } else if (selected.parameterTypes.isNotEmpty()) {
+            "// TODO: implement the requested behavior. __args contains target arguments by position."
+        } else {
+            "// TODO: implement the requested behavior."
+        }
         val returnStatement = if (patchKind == "postfix" && selected.returnType != "void") {
             "        return __result;\n"
         } else {
@@ -293,7 +299,7 @@ object AgentPatchTargetInspector {
             import com.evacipated.cardcrawl.modthespire.lib.SpirePatch2;
             import com.evacipated.cardcrawl.modthespire.lib.$methodAnnotation;
 
-            /** Generated from $inspection.targetClassName#$annotationMethod ${selected.descriptor}. */
+            /** Generated from ${inspection.targetClassName}#$annotationMethod ${selected.descriptor}. */
             @SpirePatch2(
                 cls = "${inspection.targetClassName}",
                 method = "$annotationMethod",
@@ -305,10 +311,28 @@ object AgentPatchTargetInspector {
 
                 @$methodAnnotation
                 public static ${if (patchKind == "postfix" && selected.returnType != "void") sourceTypeName(selected.returnType) else "void"} $methodName($methodParameters) {
-                    // TODO: implement the requested behavior. __args contains target arguments by position.
+                    $todoComment
 $returnStatement                }
             }
         """.trimIndent() + "\n"
+    }
+
+    private fun resolveTypedParameters(selected: AgentPatchMethodSignature): List<String>? {
+        if (selected.parameterTypes.isEmpty()) return emptyList()
+        if (selected.localVariables.isEmpty()) return null
+        val bySlot = selected.localVariables
+            .filter { it.name != "this" }
+            .associateBy { it.slot }
+        var slot = if (selected.isStatic) 0 else 1
+        val usedNames = HashSet<String>(setOf("__instance", "__result", "__args"))
+        val resolved = ArrayList<String>(selected.parameterTypes.size)
+        for (paramType in selected.parameterTypes) {
+            val local = bySlot[slot] ?: return null
+            if (!local.name.matches(JAVA_PARAM_NAME) || !usedNames.add(local.name)) return null
+            resolved += "${sourceTypeName(paramType)} ${local.name}"
+            slot += if (paramType == "long" || paramType == "double") 2 else 1
+        }
+        return resolved
     }
 
     private fun sourceTypeName(typeName: String): String = typeName.replace('$', '.')
@@ -349,4 +373,5 @@ $returnStatement                }
     private const val CLASS_INITIALIZER = "<class>"
     private val PACKAGE_PATTERN = Regex("[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*)*")
     private val CLASS_PATTERN = Regex("[A-Za-z_][A-Za-z0-9_]*")
+    private val JAVA_PARAM_NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
 }

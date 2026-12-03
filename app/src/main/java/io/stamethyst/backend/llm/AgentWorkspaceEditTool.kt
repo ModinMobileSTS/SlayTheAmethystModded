@@ -1,8 +1,10 @@
 package io.stamethyst.backend.llm
 
 import dev.langchain4j.agent.tool.ToolSpecification
+import dev.langchain4j.model.chat.request.json.JsonArraySchema
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -25,20 +27,33 @@ class AgentWorkspaceEditTool(
     override val specification: ToolSpecification = ToolSpecification.builder()
         .name("edit_agent_workspace_file")
         .description(
-            "Prefer this tool for small changes to existing UTF-8 files under /patch_source/<patch_id>/ in the fixed virtual workspace /. " +
-                "Replace exactly one literal old_text with new_text (empty new_text deletes it). " +
-                "Empty or non-unique old_text is rejected. Use read_agent_workspace_file's sha256 as " +
-                "expected_sha256 to reject stale edits; utf8_chars reads preserve exact text and line endings. " +
-                "Line-number prefixes from normal reads are not file content. No newline normalization is done. " +
-                "Returns only a short summary and the new sha256. Use write_agent_workspace_file to create files.",
+            "Edit an existing UTF-8 file under /patch_source/<patch_id>/ using exact literal replacement(s). " +
+                "Pass old_text+new_text for a single edit, or edits=[{old_text, new_text}, ...] to apply multiple " +
+                "non-overlapping edits atomically in one call. Each old_text must match exactly once. " +
+                "Pass expected_sha256 from the latest read/write/edit to detect conflicts. Line-number prefixes from " +
+                "normal reads are not file content. Returns a short summary and the new sha256.",
         )
         .parameters(
             JsonObjectSchema.builder()
-                .addStringProperty("path", "Existing file in the bound workspace: use a patch-relative path or its full virtual path.")
-                .addStringProperty("old_text", "Nonempty literal text that must occur exactly once; include context to disambiguate.")
-                .addStringProperty("new_text", "Literal replacement text, preserving the intended line endings; may be empty.")
-                .addStringProperty("expected_sha256", "Optional whole-file SHA-256 from the latest read or successful edit.")
-                .required("path", "old_text", "new_text")
+                .addStringProperty("path", "Existing file in the bound workspace: patch-relative or full virtual path.")
+                .addStringProperty("old_text", "Nonempty literal text matching exactly once (for single edit).")
+                .addStringProperty("new_text", "Literal replacement text (may be empty to delete).")
+                .addProperty(
+                    "edits",
+                    JsonArraySchema.builder()
+                        .description("Multiple sequential atomic edits [{old_text, new_text}] on the same file. Omit top-level old_text/new_text when using this.")
+                        .items(
+                            JsonObjectSchema.builder()
+                                .addStringProperty("old_text", "Nonempty literal text matching exactly once.")
+                                .addStringProperty("new_text", "Literal replacement text (may be empty).")
+                                .required("old_text", "new_text")
+                                .additionalProperties(false)
+                                .build(),
+                        )
+                        .build(),
+                )
+                .addStringProperty("expected_sha256", "Optional whole-file SHA-256 from the latest read, write, or edit.")
+                .required("path")
                 .additionalProperties(false)
                 .build(),
         )
@@ -52,21 +67,48 @@ class AgentWorkspaceEditTool(
             ?: return failure("invalid_arguments", "Provide path, old_text and new_text as JSON strings.")
         val path = json.string("path")?.takeIf(String::isNotBlank)
             ?: return failure("invalid_arguments", "Provide a nonempty virtual workspace path.")
-        val oldText = json.string("old_text")
-            ?: return failure("invalid_arguments", "Provide old_text as a JSON string.")
-        val newText = json.string("new_text")
-            ?: return failure("invalid_arguments", "Provide new_text as a JSON string; use an empty string to delete text.")
-        if (oldText.isEmpty()) return failure("empty_old_text", "Read the file and provide a nonempty, unique text span.")
+        val hasSingle = "old_text" in json || "new_text" in json
+        val hasBatch = "edits" in json
+        if (hasSingle == hasBatch) {
+            return failure("invalid_arguments", "Provide either old_text+new_text or a nonempty edits array, not both.")
+        }
+        val hunks = if (hasBatch) {
+            val array = json["edits"] as? JsonArray
+                ?: return failure("invalid_arguments", "edits must be a JSON array of {old_text, new_text} objects.")
+            if (array.isEmpty()) return failure("invalid_arguments", "edits must contain at least one {old_text, new_text} item.")
+            array.map { item ->
+                val obj = item as? JsonObject
+                    ?: return failure("invalid_arguments", "Each item in edits must be an object with old_text and new_text.")
+                val old = obj.string("old_text")
+                    ?: return failure("invalid_arguments", "Each edit item requires old_text as a JSON string.")
+                val new = obj.string("new_text")
+                    ?: return failure("invalid_arguments", "Each edit item requires new_text as a JSON string.")
+                old to new
+            }
+        } else {
+            val oldText = json.string("old_text")
+                ?: return failure("invalid_arguments", "Provide old_text as a JSON string.")
+            val newText = json.string("new_text")
+                ?: return failure("invalid_arguments", "Provide new_text as a JSON string; use an empty string to delete text.")
+            listOf(oldText to newText)
+        }
+        for ((index, pair) in hunks.withIndex()) {
+            val (oldText, newText) = pair
+            if (oldText.isEmpty()) {
+                return failure("empty_old_text", "Edit $index: read the file and provide a nonempty, unique text span.")
+            }
+            if (oldText.length > maxBytes || newText.length > maxBytes) return tooLarge()
+            runCatching {
+                encodeWorkspaceUtf8(oldText)
+                encodeWorkspaceUtf8(newText)
+            }.getOrElse {
+                return failure("invalid_text", "Edit $index: old_text and new_text must be valid Unicode text without NUL characters.")
+            }
+        }
         val expectedHash = if ("expected_sha256" in json) {
             json.string("expected_sha256")?.takeIf { it.matches(Regex("[0-9a-fA-F]{64}")) }
                 ?: return failure("invalid_sha256", "Use the complete 64-character sha256 returned by a text read or edit.")
         } else null
-        if (oldText.length > maxBytes || newText.length > maxBytes) return tooLarge()
-        val (oldBytes, replacement) = runCatching {
-            encodeWorkspaceUtf8(oldText) to encodeWorkspaceUtf8(newText)
-        }.getOrElse {
-            return failure("invalid_text", "old_text and new_text must be valid Unicode text without NUL characters.")
-        }
         val target = try { paths.resolve(path, writable = true) } catch (error: AgentWorkspacePathException) { return error.json() }
         if (!target.isFile) return failure("file_not_found", "Edit requires an existing file; use write_agent_workspace_file to create it.")
         if (target.length() > maxBytes) return tooLarge()
@@ -76,19 +118,31 @@ class AgentWorkspaceEditTool(
         if (original.size > maxBytes) return tooLarge()
         val hash = workspaceTextSha256(original)
         if (expectedHash != null && !expectedHash.equals(hash, ignoreCase = true)) return conflict()
-        val text = runCatching { decodeWorkspaceUtf8(original) }.getOrElse {
+        val initialText = runCatching { decodeWorkspaceUtf8(original) }.getOrElse {
             return failure("invalid_text", "The file is not valid UTF-8 text without NUL characters; use the binary read/write tools if intended.")
         }
-        val start = text.indexOf(oldText)
-        if (start < 0) return failure("text_not_found", "Read the latest file with encoding=utf8_chars and copy an exact span including whitespace.")
-        // Start one character later to detect overlapping matches too (e.g. 'aa' in 'aaa').
-        if (text.indexOf(oldText, start + 1) >= 0) {
-            return failure("multiple_matches", "Include more surrounding text in old_text so it matches exactly once.")
+        var working = initialText
+        for ((index, pair) in hunks.withIndex()) {
+            val (oldText, newText) = pair
+            val start = working.indexOf(oldText)
+            if (start < 0) {
+                return failure(
+                    "text_not_found",
+                    "Edit $index not found. Read the latest file with encoding=utf8_chars and copy an exact span including whitespace.",
+                )
+            }
+            // Start one character later to detect overlapping matches too (e.g. 'aa' in 'aaa').
+            if (working.indexOf(oldText, start + 1) >= 0) {
+                return failure("multiple_matches", "Edit $index matched multiple places. Include more surrounding text in old_text so it matches exactly once.")
+            }
+            if (oldText == newText) {
+                return failure("no_change", "Edit $index has identical old_text and new_text; provide a changed replacement.")
+            }
+            working = working.replaceRange(start, start + oldText.length, newText)
         }
-        if (oldText == newText) return failure("no_change", "old_text and new_text are identical; provide a changed replacement.")
-        if (original.size.toLong() - oldBytes.size + replacement.size > maxBytes) return tooLarge()
         // Valid UTF-8 round-trips exactly: BOM, CRLF, mixed newlines and final-newline absence survive.
-        val updated = encodeWorkspaceUtf8(text.replaceRange(start, start + oldText.length, newText))
+        val updated = encodeWorkspaceUtf8(working)
+        if (updated.size > maxBytes) return tooLarge()
         var temporary: File? = null
         try {
             temporary = Files.createTempFile(target.parentFile.toPath(), ".agent-edit-", ".tmp").toFile()
@@ -107,7 +161,7 @@ class AgentWorkspaceEditTool(
         return buildJsonObject {
             put("status", JsonPrimitive("edited"))
             put("path", JsonPrimitive(paths.virtual(target)))
-            put("replacements", JsonPrimitive(1))
+            put("replacements", JsonPrimitive(hunks.size))
             put("bytes", JsonPrimitive(updated.size))
             put("sha256", JsonPrimitive(workspaceTextSha256(updated)))
         }.toString()

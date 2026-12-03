@@ -22,11 +22,25 @@ class AgentToolSchedulerTest {
     @Test fun mixedWorkspaceSwitchRejectsAllCallsWithoutExecutingOrLosingProtocolResults() {
         val tools = listOf(tool("write") { error("must not write") }, tool(SWITCH_WORKSPACE) { error("must not switch") })
         val results = mutableListOf<String>()
-        AgentToolScheduler(AgentToolRegistry(tools)).execute(calls("write", SWITCH_WORKSPACE, "write")) { call, r ->
+        val mixed = listOf(
+            ToolExecutionRequest.builder().id("call-0").name("write").arguments("{}").build(),
+            ToolExecutionRequest.builder().id("call-1").name(SWITCH_WORKSPACE).arguments("""{"patch_id":"patch-1"}""").build(),
+            ToolExecutionRequest.builder().id("call-2").name("write").arguments("{}").build(),
+        )
+        AgentToolScheduler(AgentToolRegistry(tools)).execute(mixed) { call, r ->
             assertTrue(r.text.contains("workspace_switch_must_be_alone"))
             results += call.name()
         }
         assertEquals(listOf("write", SWITCH_WORKSPACE, "write"), results)
+    }
+
+    @Test fun noArgWorkspaceListingCanRunAlongsideReadTools() {
+        val tools = listOf(tool("read") { "read-ok" }, tool(SWITCH_WORKSPACE) { "list-ok" })
+        val results = mutableListOf<String>()
+        AgentToolScheduler(AgentToolRegistry(tools)).execute(calls("read", SWITCH_WORKSPACE)) { call, r ->
+            results += "${call.name()}:${r.text}"
+        }
+        assertEquals(listOf("read:read-ok", "$SWITCH_WORKSPACE:list-ok"), results)
     }
     @Test(timeout = 10_000)
     fun parallelCallsOverlapButResultsAndCheckpointsKeepModelOrder() {
@@ -345,6 +359,7 @@ class AgentToolSchedulerTest {
         val context = android.app.Application()
         listOf(AgentSkillTool(context), AgentApiSearchTool(context, root), AgentApiDescribeTool(context, root),
             AgentPatchTargetInspectTool(context, root), AgentPatchModListTool(context, "parent"),
+            AgentModClassDecompileTool(context, "parent", root),
             AgentApiClassDecompileTool(context, root)).forEach {
             assertEquals(it.specification.name(), AgentToolConcurrency.PARALLEL, it.concurrency)
         }
@@ -352,11 +367,10 @@ class AgentToolSchedulerTest {
             AgentListInstalledModsTool(context, "parent"),
             AgentPatchWorkspaceCreateTool(context, "parent", root),
             AgentModSourceDecompileTool(context, "parent", root),
-            AgentModClassDecompileTool(context, "parent", root),
             AgentPatchSkeletonTool(context, root, { null }),
             AgentPatchModCompileTool(context, root, { null }),
             AgentPatchPreflightTool(context, root, { null }),
-            AgentPatchModPackageTool(context, root, { null }),
+            AgentPatchModPackageTool(context, root) { null },
             AgentPatchModUpdateTool(context, "parent", root),
             AgentPatchSmokeTestTool(context, "parent", root, { null }),
             AgentPatchModSetEnabledTool(context, "parent", { null }),

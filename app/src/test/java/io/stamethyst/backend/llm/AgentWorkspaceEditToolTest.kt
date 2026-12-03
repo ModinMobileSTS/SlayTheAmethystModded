@@ -54,6 +54,39 @@ class AgentWorkspaceEditToolTest {
         assertEquals(listOf("Example.java"), target.parentFile.list()!!.toList())
     }
 
+    @Test fun batchEditsApplyAtomicallyAndWriteReturnsUsableSha256() {
+        val root = workspace()
+        val written = result(
+            AgentWorkspaceWriteTool(root).execute(
+                buildJsonObject {
+                    put("path", JsonPrimitive(path))
+                    put("content", JsonPrimitive("package demo;\nclass A {\n  int a = 1;\n  int b = 2;\n}\n"))
+                }.toString(),
+            ),
+        )
+        val initialSha = written.text("sha256")
+        assertNotNull(initialSha)
+        assertEquals(64, initialSha!!.length)
+
+        // Failing second hunk leaves file untouched.
+        val badBatch = AgentWorkspaceEditTool(root).execute(
+            """{"path":"$path","expected_sha256":"$initialSha","edits":[{"old_text":"int a = 1;","new_text":"int a = 10;"},{"old_text":"missing","new_text":"x"}]}""",
+        )
+        assertError("text_not_found", badBatch)
+        assertTrue(File(root, path).readText().contains("int a = 1;"))
+
+        // Valid batch applies both hunks in one call and returns updated sha256.
+        val okBatch = result(
+            AgentWorkspaceEditTool(root).execute(
+                """{"path":"$path","expected_sha256":"$initialSha","edits":[{"old_text":"int a = 1;","new_text":"int a = 10;"},{"old_text":"int b = 2;","new_text":"int b = 20;"}]}""",
+            ),
+        )
+        assertEquals("edited", okBatch.text("status"))
+        assertEquals("2", okBatch.text("replacements"))
+        assertEquals("package demo;\nclass A {\n  int a = 10;\n  int b = 20;\n}\n", File(root, path).readText())
+        assertEquals(hash(File(root, path).readBytes()), okBatch.text("sha256"))
+    }
+
     @Test fun pagedTextReadsReturnWholeFileHashAndExactCharactersCanBeUsedForEditing() {
         val root = workspace()
         val text = "first\r\n中文😀\r\nlast"

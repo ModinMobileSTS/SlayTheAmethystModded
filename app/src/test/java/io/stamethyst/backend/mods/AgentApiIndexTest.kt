@@ -111,6 +111,50 @@ class AgentApiIndexTest {
     }
 
     @Test
+    fun describe_supportsIncludePrivateAndPreservesGenericSignatures() {
+        val root = createTempDirectory("api-index-generics").toFile()
+        val jarFile = File(root, "generics.jar")
+        val cw = ClassWriter(0)
+        cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "demo/GenericBox", null, "java/lang/Object", null)
+        cw.visitField(
+            Opcodes.ACC_PRIVATE,
+            "items",
+            "Ljava/util/List;",
+            "Ljava/util/List<Ljava/lang/String;>;",
+            null,
+        ).visitEnd()
+        cw.visitMethod(
+            Opcodes.ACC_PUBLIC,
+            "getItems",
+            "()Ljava/util/List;",
+            "()Ljava/util/List<Ljava/lang/String;>;",
+            null,
+        ).visitEnd()
+        cw.visitMethod(
+            Opcodes.ACC_PRIVATE,
+            "secretHelper",
+            "(I)V",
+            null,
+            null,
+        ).visitEnd()
+        cw.visitEnd()
+        ZipOutputStream(jarFile.outputStream()).use { zip ->
+            zip.putNextEntry(ZipEntry("demo/GenericBox.class"))
+            zip.write(cw.toByteArray())
+            zip.closeEntry()
+        }
+
+        val publicOnly = AgentApiIndex.describe(listOf(jarFile), "demo.GenericBox", null, includePrivate = false)!!
+        assertTrue(publicOnly.methods.any { it.declaration.contains("java.util.List<java.lang.String>") })
+        assertTrue(publicOnly.fields.none { it.name == "items" })
+        assertTrue(publicOnly.methods.none { it.name == "secretHelper" })
+
+        val withPrivate = AgentApiIndex.describe(listOf(jarFile), "demo.GenericBox", null, includePrivate = true)!!
+        assertTrue(withPrivate.fields.any { it.name == "items" && it.declaration.contains("private ") && it.declaration.contains("java.util.List<java.lang.String>") })
+        assertTrue(withPrivate.methods.any { it.name == "secretHelper" && it.declaration.contains("private ") })
+    }
+
+    @Test
     fun describe_returnsNullForUnknownClass() {
         val root = createTempDirectory("api-index-missing").toFile()
         val jar = syntheticJar(root)

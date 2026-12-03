@@ -73,8 +73,37 @@ class AgentPatchTargetInspectorTest {
 
         assertTrue(skeleton.file.isFile)
         assertTrue(skeleton.source.contains("paramtypez"))
-        assertTrue(skeleton.source.contains("Object[] __args"))
+        assertTrue("skeleton should use typed LVT parameter name when available", skeleton.source.contains("java.net.URL[] urls"))
         assertTrue(skeleton.source.contains(skeleton.descriptor))
+    }
+
+    @Test
+    fun generateSkeleton_fallsBackToObjectArgsWhenNoLocalVariableTable() {
+        val cpDir = Files.createTempDirectory("agent-patch-no-lvt-cp").toFile()
+        val cw = ClassWriter(0)
+        cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC, "demo/NoLvt", null, "java/lang/Object", null)
+        cw.visitMethod(Opcodes.ACC_PUBLIC, "hit", "(I)V", null, null).apply {
+            visitCode()
+            visitInsn(Opcodes.RETURN)
+            visitMaxs(0, 2)
+            visitEnd()
+        }
+        cw.visitEnd()
+        File(cpDir, "demo/NoLvt.class").apply { parentFile?.mkdirs(); writeBytes(cw.toByteArray()) }
+
+        val root = Files.createTempDirectory("agent-patch-no-lvt").toFile()
+        val skeleton = AgentPatchTargetInspector.generateSkeleton(
+            patchRoot = root,
+            packageName = "agent.generated",
+            patchClassName = "NoLvtPatch",
+            targetClassName = "demo.NoLvt",
+            memberName = "hit",
+            overloadIndex = 0,
+            patchKind = "prefix",
+            classpath = listOf(cpDir),
+            overwrite = false,
+        )
+        assertTrue(skeleton.source.contains("Object[] __args"))
     }
 
     @Test

@@ -5,9 +5,11 @@ import dev.langchain4j.agent.tool.ToolSpecification
 import dev.langchain4j.model.chat.request.json.JsonObjectSchema
 import io.stamethyst.backend.mods.AgentApiIndex
 import io.stamethyst.backend.mods.AgentPatchSourceCompiler
+import io.stamethyst.backend.mods.AgentPatchWorkspace
 import io.stamethyst.backend.mods.ApiMember
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -191,19 +193,24 @@ class AgentApiSearchTool(
 class AgentApiDescribeTool(
     private val context: Context,
     private val parentJar: File,
+    private val readTargets: AgentModReadTargets? = null,
+    private val workspace: () -> AgentPatchWorkspace? = { null },
 ) : AgentTool {
     override val specification: ToolSpecification = ToolSpecification.builder()
         .name("describe_agent_api_class")
         .description(
-            "Show the exact constructors, methods, and fields of one type from the installed " +
-                "game/mod bytecode. Call this before extending a class or calling a method so the " +
-                "signature is correct. Nested types may be written as Outer.Inner; use " +
-                "'member_filter' to narrow a large type such as AbstractCard or BaseMod.",
+            "Show the exact constructors, methods, and fields (with generic signatures) of one class from " +
+                "the game, BaseMod, StSLib, parent mod, another installed mod, or a packaged patch. " +
+                "Pass mod_id or patch_mod_id (never both) to inspect another mod or packaged patch; " +
+                "set include_private=true when patching private methods or fields. Nested types may use Outer.Inner.",
         )
         .parameters(
             JsonObjectSchema.builder()
-                .addStringProperty("class_name", "Binary name from search_agent_api, for example basemod.abstracts.CustomCard.")
-                .addStringProperty("member_filter", "Case-insensitive substring; only members whose name contains it are returned.")
+                .addStringProperty("class_name", "Binary class name, for example basemod.abstracts.CustomCard.")
+                .addStringProperty("member_filter", "Case-insensitive substring filter on member names.")
+                .addBooleanProperty("include_private", "Include private and package-private members (default false).")
+                .addStringProperty("mod_id", "Optional id from list_installed_mods to inspect a specific installed mod.")
+                .addStringProperty("patch_mod_id", "Optional packaged patch ID from switch_agent_workspace or list_installed_mods. Omit mod_id when using this.")
                 .required("class_name")
                 .additionalProperties(false)
                 .build(),
@@ -219,10 +226,25 @@ class AgentApiDescribeTool(
         val className = json["class_name"]?.jsonPrimitive?.content?.takeIf(String::isNotBlank)
             ?: return failure("invalid_arguments")
         val memberFilter = json["member_filter"]?.jsonPrimitive?.content?.takeIf(String::isNotBlank)
-        val classpath = runCatching {
-            AgentPatchSourceCompiler.resolveCompileClasspath(context, parentJar)
-        }.getOrElse { return failure(it.message ?: "classpath_unavailable") }
-        val detail = AgentApiIndex.describe(classpath, className, memberFilter) ?: return failure("class_not_found")
+        val includePrivate = json["include_private"]?.jsonPrimitive?.booleanOrNull ?: false
+        val modId = json["mod_id"]?.jsonPrimitive?.content?.takeIf(String::isNotBlank)
+        val patchModId = json["patch_mod_id"]?.jsonPrimitive?.content?.takeIf(String::isNotBlank)
+        val resolvedTarget = if (modId != null || patchModId != null) {
+            val targets = readTargets ?: return failure("mod_resolution_failed")
+            runCatching { targets.resolve(modId, patchModId) }
+                .getOrElse { return failure(it.message ?: "mod_resolution_failed") }
+        } else {
+            null
+        }
+        val classpath = if (resolvedTarget != null) {
+            listOf(resolvedTarget.jar)
+        } else {
+            runCatching {
+                AgentPatchSourceCompiler.resolveCompileClasspath(context, parentJar, workspace()?.patchRoot)
+            }.getOrElse { return failure(it.message ?: "classpath_unavailable") }
+        }
+        val detail = AgentApiIndex.describe(classpath, className, memberFilter, includePrivate)
+            ?: return failure("class_not_found")
         return buildJsonObject {
             put("name", JsonPrimitive(detail.summary.binaryName))
             put("kind", JsonPrimitive(detail.summary.kind))
@@ -233,15 +255,16 @@ class AgentApiDescribeTool(
                 put("interfaces", buildJsonArray { detail.summary.interfaces.forEach { add(JsonPrimitive(it)) } })
             }
             put("origin", JsonPrimitive(detail.summary.origin))
+            resolvedTarget?.let { target ->
+                put(if (target.patchParentModId == null) "mod_id" else "patch_mod_id", JsonPrimitive(target.modId))
+            }
             put("constructors", members(detail.constructors))
             put("methods", members(detail.methods))
             put("fields", members(detail.fields))
             put(
                 "next_step",
                 JsonPrimitive(
-                    "When behavior is unclear, call decompile_agent_api_class to read the installed " +
-                        "implementation. Before patching a method, call inspect_agent_patch_target for " +
-                        "the exact overloads and bytecode.",
+                    "Call decompile_agent_class when implementation matters, or inspect_agent_patch_target for exact overloads and local_variables before patching.",
                 ),
             )
             if (detail.methods.size >= MAX_MEMBERS) {

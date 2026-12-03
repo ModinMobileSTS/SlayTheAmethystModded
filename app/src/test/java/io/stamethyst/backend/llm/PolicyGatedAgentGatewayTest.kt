@@ -925,28 +925,29 @@ class PolicyGatedAgentGatewayTest {
     }
 
     @Test
-    fun patchTargetInspectToolDefaultsToBytecodeAndCanOmitIt() {
+    fun patchTargetInspectToolOmitsBytecodeByDefaultAndIncludesItOnDemand() {
         val root = createTempDirectory("agent-target-inspect").toFile()
         val context = testContext(root)
         gameJarWith(context, "com/example/VanillaThing.class" to simpleClassBytes("com/example/VanillaThing"))
         val parentJar = File(root, "parent.jar")
         val tool = AgentPatchTargetInspectTool(context, parentJar)
 
-        val withBytecode = Json.parseToJsonElement(
+        val defaultResponse = Json.parseToJsonElement(
             tool.execute("""{"target_class":"com.example.VanillaThing","member":"run"}"""),
         ).jsonObject
-        val defaultOverload = withBytecode["overloads"]!!.jsonArray.single().jsonObject
-        val bytecode = defaultOverload["bytecode"]!!.jsonPrimitive.content
-        assertTrue("bytecode listing should name run, was: $bytecode", bytecode.contains("run()V"))
+        val defaultOverload = defaultResponse["overloads"]!!.jsonArray.single().jsonObject
+        assertTrue("bytecode must be omitted by default", "bytecode" !in defaultOverload)
         assertEquals(true, defaultOverload["has_code"]?.jsonPrimitive?.content?.toBoolean())
+        assertTrue("local_variables must still be present by default", "local_variables" in defaultOverload)
 
-        val withoutBytecode = Json.parseToJsonElement(
+        val withBytecode = Json.parseToJsonElement(
             tool.execute(
-                """{"target_class":"com.example.VanillaThing","member":"run","include_bytecode":false}""",
+                """{"target_class":"com.example.VanillaThing","member":"run","include_bytecode":true}""",
             ),
         ).jsonObject
-        val omittedOverload = withoutBytecode["overloads"]!!.jsonArray.single().jsonObject
-        assertTrue("bytecode must be omitted", "bytecode" !in omittedOverload)
+        val bytecodeOverload = withBytecode["overloads"]!!.jsonArray.single().jsonObject
+        val bytecode = bytecodeOverload["bytecode"]!!.jsonPrimitive.content
+        assertTrue("bytecode listing should name run, was: $bytecode", bytecode.contains("run()V"))
 
         val selected = Json.parseToJsonElement(
             tool.execute(
@@ -960,6 +961,26 @@ class PolicyGatedAgentGatewayTest {
             ),
         ).jsonObject
         assertEquals("overload_index_out_of_range", outOfRange["error"]?.jsonPrimitive?.content)
+    }
+
+    @Test
+    fun unifiedDecompileAgentClassFallsBackToGameClasspathAndSupportsBatching() {
+        val root = createTempDirectory("agent-unified-decompile").toFile()
+        val context = testContext(root)
+        gameJarWith(
+            context,
+            "com/example/VanillaA.class" to simpleClassBytes("com/example/VanillaA"),
+            "com/example/VanillaB.class" to simpleClassBytes("com/example/VanillaB"),
+        )
+        val tool = AgentModClassDecompileTool(context, "parent", File(root, "missing-parent.jar"))
+        val batch = Json.parseToJsonElement(
+            tool.execute("""{"class_names":["com.example.VanillaA","com.example.VanillaB"]}"""),
+        ).jsonObject
+        assertEquals("decompiled", batch["status"]?.jsonPrimitive?.content)
+        val results = batch["results"]!!.jsonArray
+        assertEquals(2, results.size)
+        assertTrue(results[0].jsonObject["source"]!!.jsonPrimitive.content.contains("class VanillaA"))
+        assertTrue(results[1].jsonObject["source"]!!.jsonPrimitive.content.contains("class VanillaB"))
     }
 
     @Test

@@ -136,15 +136,21 @@ object AgentPatchModManager {
         require(parentDependency.isNotEmpty()) { "Invalid mod identifier." }
         val parentSegment = safeSegment(parentDependency)
         val patchModId = patchModId(parentSegment, workspace.patchId)
-        val cleanName = name.trim().ifBlank { "AI Patch: $parentDependency" }
-        val cleanVersion = version.trim().ifBlank { DEFAULT_PATCH_VERSION }
-        val cleanDescription = description.trim().ifBlank { "AI-generated patch for $parentDependency" }
         val manifestFile = workspace.patchRoot.resolve(MANIFEST_ENTRY)
         val manifest = if (manifestFile.isFile) {
             JSONObject(manifestFile.readText(StandardCharsets.UTF_8))
         } else {
             JSONObject()
         }
+        val cleanName = name.trim()
+            .ifBlank { manifest.optString("name").trim() }
+            .ifBlank { "AI Patch: $parentDependency" }
+        val cleanVersion = version.trim()
+            .ifBlank { manifest.optString("version").trim() }
+            .ifBlank { DEFAULT_PATCH_VERSION }
+        val cleanDescription = description.trim()
+            .ifBlank { manifest.optString("description").trim() }
+            .ifBlank { "AI-generated patch for $parentDependency" }
         manifest.put("modid", patchModId)
             .put("name", cleanName)
             .put("version", cleanVersion)
