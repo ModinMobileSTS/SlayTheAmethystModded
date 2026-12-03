@@ -2915,6 +2915,7 @@ class PolicyGatedAgentGateway(
     private val ownsRequestControl = requestControl == null
     private val control = requestControl ?: AgentRequestControl(clock = requestClock)
     private val progressGuard = AgentProgressGuard(control.executionPolicy.repeatedBatchLimit)
+    private val verificationLoop = AgentVerificationLoopDetector()
     private var modelConfiguration: Any? = null
     private var streamDegraded = false
     private var progressStop: String? = null
@@ -2942,7 +2943,7 @@ class PolicyGatedAgentGateway(
 
         var round = 0
         while (true) {
-            if (receiveInbox(false)) { progressGuard.reset(); progressStop = null }
+            if (receiveInbox(false)) { progressGuard.reset(); verificationLoop.reset(); progressStop = null }
             checkCancelled()
             control.checkActive()
             val activeModel = currentChatModel?.invoke() ?: chatModel
@@ -2952,6 +2953,7 @@ class PolicyGatedAgentGateway(
                 modelConfiguration = configuration
                 streamDegraded = false
                 progressGuard.reset()
+                verificationLoop.reset()
                 progressStop = null
             }
             progressStop?.let { explanation ->
@@ -3014,7 +3016,7 @@ class PolicyGatedAgentGateway(
             if (!useStream && text.isNotBlank()) onText(text)
             logAssistantRound(round, text, aiMessage, "streaming", result.response)
             if (!aiMessage.hasToolExecutionRequests()) {
-                if (receiveInbox(true)) { progressGuard.reset(); continue }
+                if (receiveInbox(true)) { progressGuard.reset(); verificationLoop.reset(); continue }
                 return AgentReply(text = text, toolRounds = round, contextTokens = result.response.tokenUsage()?.totalTokenCount())
             }
             executeTools(aiMessage, messages)
@@ -3044,8 +3046,13 @@ class PolicyGatedAgentGateway(
     private fun executeTools(aiMessage: AiMessage, messages: MutableList<ChatMessage>) {
         val media = ArrayList<AgentContextAttachment>()
         val batch = ArrayList<Pair<ToolExecutionRequest, AgentToolOutput>>()
+        var verificationStop: String? = null
         toolScheduler.execute(aiMessage.toolExecutionRequests()) { request, output ->
-            val result = ToolExecutionResultMessage.from(request, boundedToolResult(output.text))
+            val loopOutcome = verificationLoop.observe(request, output)
+            if (loopOutcome.stop != null) verificationStop = loopOutcome.stop
+            val baseText = boundedToolResult(output.text)
+            val resultText = if (loopOutcome.nudge != null) baseText + loopOutcome.nudge else baseText
+            val result = ToolExecutionResultMessage.from(request, resultText)
             messages += result
             val images = output.attachments.filter { it.isImage }
             contextManager?.append(result, images)
@@ -3061,7 +3068,7 @@ class PolicyGatedAgentGateway(
         val changed = batch.any { (request, output) -> toolRegistry.canChangeState(request) && agentToolFailure(output.text) == null }
         // Decide at the next complete boundary, after admitting new user input/model settings.
         // Every result above has its durable checkpoint before stopping; never replay this batch.
-        progressStop = progressGuard.completed(batch, changed)
+        progressStop = progressGuard.completed(batch, changed) ?: verificationStop
     }
 
     private fun <T> modelTurn(history: List<ChatMessage>, budget: AgentRoundBudget, streaming: Boolean,

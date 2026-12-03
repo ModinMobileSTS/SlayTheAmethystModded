@@ -6,6 +6,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import java.security.MessageDigest
 
 /** Execution limits are independent of request deadlines. Null explicitly disables a limit. */
@@ -77,6 +80,93 @@ internal class AgentProgressGuard(private val repeatLimit: Int) {
         is JsonObject -> JsonObject(value.toSortedMap().mapValues { canonical(it.value) })
         is JsonArray -> JsonArray(value.map(::canonical))
         else -> value
+    }
+}
+
+/**
+ * Tracks consecutive similar failures across verification tools (compile, preflight, package, smoke
+ * test) even when intervening edits succeed. Emits a recovery nudge before hard-stopping a loop.
+ */
+internal class AgentVerificationLoopDetector(
+    private val nudgeAt: Int = 3,
+    private val stopAt: Int = 5,
+) {
+    data class Outcome(
+        val nudge: String? = null,
+        val stop: String? = null,
+    )
+
+    private var lastSignature: String? = null
+    private var lastToolName: String = ""
+    private var streak = 0
+
+    fun reset() {
+        lastSignature = null
+        lastToolName = ""
+        streak = 0
+    }
+
+    fun observe(request: ToolExecutionRequest, output: AgentToolOutput): Outcome {
+        val tool = request.name()
+        if (tool !in VERIFICATION_TOOLS) return Outcome()
+        val failure = verificationFailureSignature(tool, output.text)
+        if (failure == null) {
+            reset()
+            return Outcome()
+        }
+        if (failure == lastSignature) {
+            streak++
+        } else {
+            lastSignature = failure
+            lastToolName = tool
+            streak = 1
+        }
+        return when {
+            streak >= stopAt -> Outcome(
+                stop = "Stopped after $streak consecutive similar $lastToolName failures with no resolution. " +
+                    "All tool results are saved. Inspect the root cause or provide new guidance before resuming.",
+            )
+            streak >= nudgeAt -> Outcome(
+                nudge = "\n[Launcher guidance: You have hit the same $lastToolName failure $streak times in a row. " +
+                    "Stop making minor blind edits—re-inspect the target with inspect_agent_patch_target or decompile_agent_class, " +
+                    "read the modthespire-patching / basemod-and-stslib skill, or call ask_user if requirements are unclear.]",
+            )
+            else -> Outcome()
+        }
+    }
+
+    private fun verificationFailureSignature(tool: String, rawText: String): String? {
+        val direct = agentToolFailure(rawText)
+        val detail = direct ?: runCatching {
+            val obj = Json.parseToJsonElement(rawText) as? JsonObject ?: return@runCatching null
+            if ((obj["preflight_passed"] as? JsonPrimitive)?.booleanOrNull == false) {
+                val preflight = obj["preflight"] as? JsonObject
+                val firstIssue = (preflight?.get("issues") as? JsonArray)
+                    ?.firstOrNull()
+                    ?.let { (it as? JsonPrimitive)?.contentOrNull }
+                firstIssue ?: "preflight_failed"
+            } else null
+        }.getOrNull() ?: return null
+        val normalized = detail
+            .replace(PATCH_ID_PATTERN, "patch-ID")
+            .replace(LINE_NUMBER_PATTERN, ":N")
+            .replace(WHITESPACE_PATTERN, " ")
+            .trim()
+            .take(160)
+        return "$tool|$normalized"
+    }
+
+    private companion object {
+        val VERIFICATION_TOOLS = setOf(
+            "compile_agent_patch_source",
+            "validate_agent_patch_mod",
+            "package_agent_patch_mod",
+            "update_agent_patch_mod",
+            "smoke_test_agent_patch_mod",
+        )
+        val PATCH_ID_PATTERN = Regex("patch-[A-Za-z0-9_-]+")
+        val LINE_NUMBER_PATTERN = Regex(":\\d+")
+        val WHITESPACE_PATTERN = Regex("\\s+")
     }
 }
 

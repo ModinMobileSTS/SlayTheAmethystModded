@@ -58,7 +58,30 @@ object AgentPatchSmokeTest {
     private const val POLL_INTERVAL_MS = 250L
     private const val EVENTS_TAIL_CHARS = 4_000
     private const val LOG_TAIL_CHARS = 6_000
-    private const val LOG_TAIL_READ_CHARS = 64 * 1024
+    private const val LOG_TAIL_READ_CHARS = 256 * 1024
+
+    private val ERROR_ANCHOR_MARKERS = listOf(
+        "PatchingException",
+        "CannotCompileException",
+        "NotFoundException",
+        "NoClassDefFoundError",
+        "NoSuchMethodError",
+        "NoSuchFieldError",
+        "VerifyError",
+        "ClassCastException",
+        "NullPointerException",
+        "IllegalArgumentException",
+        "IllegalStateException",
+        "JsonSyntaxException",
+        "GdxRuntimeException",
+        "Exception in thread",
+        "Exception occurred in",
+        "Caused by:",
+        "Fatal signal",
+        "SIGSEGV",
+        "SIGABRT",
+        "Game crashed.",
+    )
 
     private val CRASH_MARKERS = listOf(
         "Fatal signal",
@@ -484,8 +507,72 @@ object AgentPatchSmokeTest {
             .getOrDefault("")
             .takeLast(EVENTS_TAIL_CHARS)
 
-    private fun logExcerpt(context: Context): String = readTail(context, LOG_TAIL_READ_CHARS)
-        .takeLast(LOG_TAIL_CHARS)
+    private fun logExcerpt(context: Context): String =
+        extractDiagnosticLogExcerpt(readTail(context, LOG_TAIL_READ_CHARS), LOG_TAIL_CHARS)
+
+    /**
+     * Prioritizes root-cause JVM/ModTheSpire exception blocks alongside the final log tail so
+     * shutdown/cleanup noise cannot push the real stack trace out of the bounded excerpt.
+     */
+    internal fun extractDiagnosticLogExcerpt(rawLog: String, maxChars: Int = LOG_TAIL_CHARS): String {
+        if (rawLog.length <= maxChars) return rawLog
+        val lines = rawLog.lines()
+        val anchorIndices = ArrayList<Int>()
+        lines.forEachIndexed { idx, line ->
+            if (ERROR_ANCHOR_MARKERS.any { marker -> line.contains(marker, ignoreCase = false) }) {
+                anchorIndices += idx
+            }
+        }
+        if (anchorIndices.isEmpty()) return rawLog.takeLast(maxChars)
+
+        fun blockRange(anchor: Int): IntRange {
+            val start = (anchor - 2).coerceAtLeast(0)
+            var end = (anchor + 1).coerceAtMost(lines.lastIndex)
+            val maxEnd = (anchor + 28).coerceAtMost(lines.lastIndex)
+            while (end < maxEnd) {
+                val next = lines[end + 1]
+                val isStackContinuation = next.startsWith("\tat ") ||
+                    next.startsWith("    at ") ||
+                    next.startsWith("\t...") ||
+                    next.startsWith("Caused by:") ||
+                    next.startsWith("Suppressed:")
+                if (isStackContinuation || end - anchor < 5) {
+                    end++
+                } else {
+                    break
+                }
+            }
+            return start..end
+        }
+
+        val chosenRanges = ArrayList<IntRange>()
+        val firstRange = blockRange(anchorIndices.first())
+        chosenRanges += firstRange
+        val lastDistinct = anchorIndices.lastOrNull { it > firstRange.last + 2 }
+        if (lastDistinct != null) {
+            chosenRanges += blockRange(lastDistinct)
+        }
+
+        val errorBudget = (maxChars * 3) / 5
+        val errorSection = buildString {
+            append("--- Key error excerpts ---\n")
+            for (range in chosenRanges) {
+                val block = lines.subList(range.first, range.last + 1).joinToString("\n")
+                if (length + block.length + 2 > errorBudget) {
+                    val remaining = (errorBudget - length - 20).coerceAtLeast(0)
+                    if (remaining > 80) {
+                        append(block.take(remaining)).append("\n...[truncated]\n")
+                    }
+                    break
+                }
+                append(block).append("\n\n")
+            }
+        }.trimEnd()
+
+        val tailBudget = (maxChars - errorSection.length - 24).coerceAtLeast(800)
+        val tailSection = rawLog.takeLast(tailBudget)
+        return "$errorSection\n\n--- Log tail ---\n$tailSection".take(maxChars)
+    }
 
     private fun readTail(context: Context, maxChars: Int): String {
         val logFile = RuntimePaths.latestLog(context)
