@@ -32,6 +32,8 @@ class AiAgentEditingWorkflowTest {
         assertTrue(tools.any { it.name == "write_agent_workspace_file" })
         assertTrue(tools.any { it.name == "validate_agent_patch_mod" })
         assertTrue(tools.any { it.name == "smoke_test_agent_patch_mod" })
+        assertEquals(R.string.ai_mod_editor_tool_desc_search_agent_mod,
+            tools.single { it.name == "search_agent_mod" }.descriptionRes)
     }
 
     @Test fun emittedPromptPrefersLocalEditsAndEvidenceReuseWhileKeepingRuntimeVerification() {
@@ -48,5 +50,7 @@ class AiAgentEditingWorkflowTest {
         assertFalse(prompt.contains("Run validate_agent_patch_mod after compiling"))
         assertTrue(prompt.contains("After packaging, call smoke_test_agent_patch_mod"))
         assertTrue(prompt.contains("Ask before enabling a packaged patch mod"))
+        assertTrue(prompt.contains("search_agent_mod"))
+        assertTrue(prompt.contains("modthespire-patching"))
     }
 }

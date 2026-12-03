@@ -17,12 +17,19 @@ import java.io.File
 /** Bundled reference skills the agent can read on demand. */
 internal object AgentSkills {
     const val BASEMOD_AND_STSLIB = "basemod-and-stslib"
+    const val MODTHESPIRE_PATCHING = "modthespire-patching"
 
     private val skills = linkedMapOf(
         BASEMOD_AND_STSLIB to Skill(
             assetPath = "agent/skills/basemod-and-stslib.md",
             summary = "BaseMod 5.56.0 and StSLib 2.12.0: registration lifecycle, content routing, " +
                 "hooks, keywords, relic/power hooks, actions, and the pitfalls that crash the game.",
+        ),
+        MODTHESPIRE_PATCHING to Skill(
+            assetPath = "agent/skills/modthespire-patching.md",
+            summary = "ModTheSpire patching and Amethyst Android runtime guide: @SpirePatch2, " +
+                "@ByRef, SpireReturn, SpireInsertPatch/Locator, SpireInstrumentPatch/ExprEditor, " +
+                "@SpireField, @SpireEnum, ReflectionHacks, and Java 8 / Android pitfalls.",
         ),
     )
 
@@ -43,13 +50,16 @@ class AgentSkillTool(private val context: Context) : AgentTool {
     override val specification: ToolSpecification = ToolSpecification.builder()
         .name("read_agent_skill")
         .description(
-            "Read a bundled reference skill for the modding APIs. Call this before writing " +
-                "BaseMod or StSLib code, or when registering cards, relics, potions, events, " +
-                "keywords, characters, or colors. Omit 'name' to list the available skills.",
+            "Read a bundled reference skill for modding APIs and ModTheSpire patching. Call this before writing " +
+                "BaseMod/StSLib content (basemod-and-stslib) or @SpirePatch2 / Locator / ExprEditor patches " +
+                "(modthespire-patching). Omit 'name' to list the available skills.",
         )
         .parameters(
             JsonObjectSchema.builder()
-                .addStringProperty("name", "Skill name from the list; for example ${AgentSkills.BASEMOD_AND_STSLIB}.")
+                .addStringProperty(
+                    "name",
+                    "Skill name from the list; for example ${AgentSkills.BASEMOD_AND_STSLIB} or ${AgentSkills.MODTHESPIRE_PATCHING}.",
+                )
                 .additionalProperties(false)
                 .build(),
         )

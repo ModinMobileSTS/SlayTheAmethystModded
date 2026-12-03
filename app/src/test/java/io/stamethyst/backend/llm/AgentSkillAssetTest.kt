@@ -50,6 +50,25 @@ class AgentSkillAssetTest {
     }
 
     @Test
+    fun modthespireSkillCoversPatchingIdiomsAndAndroidPitfalls() {
+        val skill = AgentSkills.get(AgentSkills.MODTHESPIRE_PATCHING)
+        assertNotNull(skill)
+        val skillFile = asset(skill!!.assetPath)
+        assertNotNull(skillFile)
+        val content = skillFile!!.readText()
+
+        assertTrue(content.contains("@SpirePatch2"))
+        assertTrue(content.contains("@ByRef"))
+        assertTrue(content.contains("SpireReturn.Continue()"))
+        assertTrue(content.contains("SpireInsertLocator"))
+        assertTrue(content.contains("ExprEditor"))
+        assertTrue(content.contains("@SpireField"))
+        assertTrue(content.contains("ReflectionHacks"))
+        assertTrue(content.contains("Java 8"))
+        assertTrue(content.contains("inspect_agent_patch_target"))
+    }
+
+    @Test
     fun unknownSkillDoesNotResolve() {
         assertTrue(AgentSkills.get("does-not-exist") == null)
     }
