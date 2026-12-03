@@ -27,4 +27,7 @@ object ForegroundNotificationIds {
 
     /** Not a foreground notification: service cleanup must not remove the synchronization result. */
     const val STEAM_CLOUD_SYNC_RESULT = 646576
+
+    /** Shared keep-alive notification for main-process downloads, migrations, and imports. */
+    const val LAUNCHER_BACKGROUND_WORK = 646577
 }

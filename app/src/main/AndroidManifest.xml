@@ -148,6 +148,11 @@
             android:process=":logcat" />
 
         <service
+            android:name="io.stamethyst.backend.background.LauncherBackgroundWorkService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <service
             android:name="io.stamethyst.backend.workshop.WorkshopDownloadProcessService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />

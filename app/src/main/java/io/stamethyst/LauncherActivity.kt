@@ -224,6 +224,7 @@ class LauncherActivity : AppCompatActivity() {
         DisplayRefreshRatePolicy.requestHighestRefreshRate(this, window)
         LauncherOrientationPolicy.applyTo(this)
         syncLauncherLogcatCapture()
+        io.stamethyst.backend.background.LauncherBackgroundWorkRegistry.onAppForegrounded(this)
         WorkshopDownloadProcessService.startNextQueued(this)
         maybeScheduleGameReturnAnalysis()
     }
