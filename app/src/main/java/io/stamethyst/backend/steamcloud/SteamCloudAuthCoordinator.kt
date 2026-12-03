@@ -2,7 +2,9 @@ package io.stamethyst.backend.steamcloud
 
 import android.content.Context
 import io.stamethyst.backend.steam.SteamCmAccountEpoch
+import io.stamethyst.backend.steam.SteamCmDirectoryCache
 import io.stamethyst.backend.steam.SteamLoginGate
+import io.stamethyst.backend.workshop.WorkshopSteamClientIdentity
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeoutException
@@ -218,12 +220,18 @@ internal object SteamCloudAuthCoordinator {
             callTimeoutMs = 60_000L,
         )
         val cmEpoch = SteamCmAccountEpoch.read(context)
+        val identity = WorkshopSteamClientIdentity(context)
         val authenticationClient = SteamAuthenticationClient(
-            directoryClient = SteamDirectoryClient(httpClient),
+            directoryClient = SteamCmDirectoryCache.directoryClient(context, httpClient),
             sessionFactory = {
-                OkHttpSteamCmSession(httpClient.client, sessionValidator = {
-                    cmEpoch == SteamCmAccountEpoch.read(context)
-                })
+                identity.createSession(
+                    client = httpClient,
+                    sessionValidator = { cmEpoch == SteamCmAccountEpoch.read(context) },
+                    // Interactive password login remains usable even if background auto-login
+                    // is cooling down (e.g. user switched VPN/hotspot). Rate-limit hits are still
+                    // recorded in authenticateWithCredentials's catch block.
+                    loginGate = null,
+                )
             },
         )
         val protocolEvents = mutableListOf<String>()

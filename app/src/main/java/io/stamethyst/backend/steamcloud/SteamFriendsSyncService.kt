@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import `in`.dragonbra.javasteam.protobufs.steamclient.SteammessagesClientserverFriends
+import io.stamethyst.backend.steam.SteamCmDirectoryCache
 import io.stamethyst.backend.steam.SteamLoginGate
 import io.stamethyst.backend.workshop.SharedSteamCmSessions
 import io.stamethyst.backend.workshop.WorkshopSteamClientIdentity
@@ -485,7 +486,7 @@ internal object SteamFriendsSyncService {
                 callTimeoutMs = 25_000L,
             )
             runBlocking {
-                val servers = SteamDirectoryClient(httpClient).loadServers()
+                val servers = SteamCmDirectoryCache.loadServers(appContext, httpClient)
                 sharedSession.asCmSession().use { borrowed ->
                     borrowed.connectWithRefreshToken(servers, account)
                 }

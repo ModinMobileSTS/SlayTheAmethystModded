@@ -125,7 +125,7 @@ internal class SteamStsJarDownloadService(
         // Directory lookups are plain HTTPS to api.steampowered.com and gate every
         // download, so they use the accelerated client. CM websocket sessions use
         // it too, allowing WATT to route steamserver.net endpoints.
-        val directoryClient = SteamDirectoryClient(client)
+        val directoryClient = SteamCmDirectoryCache.directoryClient(context, client)
         val outputFile = prepareOutputFile()
 
         var fallbackToAnonymous = false

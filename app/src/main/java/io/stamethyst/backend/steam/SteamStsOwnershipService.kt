@@ -184,7 +184,7 @@ internal object SteamStsOwnershipService {
             readTimeoutMs = 20_000L,
             callTimeoutMs = 30_000L,
         )
-        val directoryClient = SteamDirectoryClient(httpClient)
+        val directoryClient = SteamCmDirectoryCache.directoryClient(appContext, httpClient)
         val result = withTimeoutOrNull(timeoutMs) {
             try {
                 SharedSteamCmSessions.forProcess(appContext).asCmSession().use { session ->

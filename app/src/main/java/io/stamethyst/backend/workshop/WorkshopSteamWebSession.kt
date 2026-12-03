@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import io.stamethyst.backend.steam.STEAM_LOGIN_RATE_LIMIT_COOLDOWN_MS
+import io.stamethyst.backend.steam.SteamCmDirectoryCache
 import io.stamethyst.backend.steam.SteamLoginGate
 import io.stamethyst.backend.steamcloud.SteamCloudAuthStore
 import java.security.SecureRandom
@@ -200,7 +201,7 @@ internal class WorkshopSteamWebSession(
         val webAccessToken = cachedToken?.toWorkshopWebAccessToken() ?: try {
             withContext(Dispatchers.IO) {
                 val accessToken = SteamAuthenticationClient(
-                    directoryClient = SteamDirectoryClient(directoryClient),
+                    directoryClient = SteamCmDirectoryCache.directoryClient(appContext, directoryClient),
                     sessionFactory = { SharedSteamCmSessions.forProcess(appContext).asCmSession() },
                 ).generateAccessTokenForApp(
                     account = account,

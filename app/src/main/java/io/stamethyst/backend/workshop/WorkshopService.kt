@@ -202,7 +202,7 @@ internal class WorkshopService(
                 .append(" page=").append(page)
                 .append(" pageSize=").append(pageSize)
             val protocolResult = SteamPublishedFileClient(
-                directoryClient = SteamDirectoryClient(directoryHttpClient),
+                directoryClient = io.stamethyst.backend.steam.SteamCmDirectoryCache.directoryClient(context, directoryHttpClient),
                 sessionFactory = { SharedSteamCmSessions.forProcess(context).asCmSession() },
             ).getUserFiles(
                 account = account,
@@ -236,7 +236,7 @@ internal class WorkshopService(
         val account = readSteamAccountSession(identity)
             ?: throw WorkshopSteamLoginRequiredException()
         val publishedFileClient = SteamPublishedFileClient(
-            directoryClient = SteamDirectoryClient(directoryHttpClient),
+            directoryClient = io.stamethyst.backend.steam.SteamCmDirectoryCache.directoryClient(context, directoryHttpClient),
             sessionFactory = { SharedSteamCmSessions.forProcess(context).asCmSession() },
         )
         runCatching {
@@ -336,7 +336,7 @@ internal class WorkshopService(
             }
         runCatching {
             val publishedFileClient = SteamPublishedFileClient(
-                directoryClient = SteamDirectoryClient(directoryHttpClient),
+                directoryClient = io.stamethyst.backend.steam.SteamCmDirectoryCache.directoryClient(context, directoryHttpClient),
                 sessionFactory = { SharedSteamCmSessions.forProcess(context).asCmSession() },
             )
             publishedFileClient.subscribe(
@@ -432,7 +432,7 @@ internal class WorkshopService(
             }
         runCatching {
             val publishedFileClient = SteamPublishedFileClient(
-                directoryClient = SteamDirectoryClient(directoryHttpClient),
+                directoryClient = io.stamethyst.backend.steam.SteamCmDirectoryCache.directoryClient(context, directoryHttpClient),
                 sessionFactory = { SharedSteamCmSessions.forProcess(context).asCmSession() },
             )
             publishedFileClient.unsubscribe(
@@ -1427,7 +1427,7 @@ internal class WorkshopService(
         val account = runCatching { readSteamAccountSession() }.getOrNull() ?: return null
         return runCatching {
             SteamPublishedFileClient(
-                directoryClient = SteamDirectoryClient(directoryHttpClient),
+                directoryClient = io.stamethyst.backend.steam.SteamCmDirectoryCache.directoryClient(context, directoryHttpClient),
                 sessionFactory = { SharedSteamCmSessions.forProcess(context).asCmSession() },
             ).queryFiles(
                 account = account,

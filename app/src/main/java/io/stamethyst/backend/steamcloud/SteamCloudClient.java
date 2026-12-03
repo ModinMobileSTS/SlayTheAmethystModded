@@ -230,7 +230,8 @@ public final class SteamCloudClient implements AutoCloseable {
             SteamCloudAcceleratedHttp.createWebSocketFactory(context, httpClient),
             useSharedCmSession
                 ? io.stamethyst.backend.workshop.SharedSteamCmSessions.forProcess(context).asCmSession()
-                : null
+                : null,
+            io.stamethyst.backend.steam.SteamCmDirectoryCache.INSTANCE.directoryClient(context, httpClient)
         );
         Log.i(TAG, "Steam Cloud Watt acceleration: " + (wattAccelerationEnabled ? "enabled" : "disabled") + '.');
 

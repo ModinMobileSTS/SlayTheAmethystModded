@@ -28,6 +28,7 @@ internal class SteamCloudProtocolClient(
     private val httpClient: Call.Factory,
     webSocketFactory: SteamWebSocketFactory,
     externalSession: SteamCmSession? = null,
+    private val directory: SteamDirectoryClient = SteamDirectoryClient(httpClient),
 ) : AutoCloseable {
     private val ownsSession = externalSession == null
     private val session: SteamCmSession =
@@ -36,7 +37,6 @@ internal class SteamCloudProtocolClient(
             webSocketFactory = webSocketFactory,
             serverSelector = top.apricityx.workshop.steam.protocol.SteamCmServerSelector(webSocketFactory),
         )
-    private val directory = SteamDirectoryClient(httpClient)
     private companion object {
         val cloudRpcCooldown = SteamCloudRpcCooldown()
     }
