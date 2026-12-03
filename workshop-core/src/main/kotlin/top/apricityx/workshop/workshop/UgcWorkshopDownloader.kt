@@ -411,9 +411,13 @@ class UgcWorkshopDownloader(
     private fun Throwable.isSteamRateLimited(includeServiceMethod: Boolean = false): Boolean {
         var current: Throwable? = this
         while (current != null) {
-            if ((current is SteamAuthenticationException && current.resultCode == STEAM_RESULT_RATE_LIMIT_EXCEEDED) ||
-                (includeServiceMethod && current is SteamServiceMethodException && current.resultCode == STEAM_RESULT_RATE_LIMIT_EXCEEDED)
-            ) {
+            val isAuthThrottle = current is SteamAuthenticationException &&
+                (current.resultCode == STEAM_RESULT_RATE_LIMIT_EXCEEDED ||
+                    current.resultCode == STEAM_RESULT_ACCOUNT_LOGIN_DENIED_THROTTLE)
+            val isServiceThrottle = includeServiceMethod && current is SteamServiceMethodException &&
+                (current.resultCode == STEAM_RESULT_RATE_LIMIT_EXCEEDED ||
+                    current.resultCode == STEAM_RESULT_ACCOUNT_LOGIN_DENIED_THROTTLE)
+            if (isAuthThrottle || isServiceThrottle) {
                 return true
             }
             current = current.cause
@@ -795,6 +799,7 @@ class UgcWorkshopDownloader(
 }
 
 private const val STEAM_RESULT_RATE_LIMIT_EXCEEDED = 84
+private const val STEAM_RESULT_ACCOUNT_LOGIN_DENIED_THROTTLE = 87
 
 private fun Throwable.fullMessage(): String = buildString {
     append(this@fullMessage::class.simpleName ?: "Error")

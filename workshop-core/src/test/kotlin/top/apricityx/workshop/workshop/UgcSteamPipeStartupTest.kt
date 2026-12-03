@@ -43,6 +43,7 @@ import top.apricityx.workshop.steam.proto.ContentManifestPayload
 import top.apricityx.workshop.steam.protocol.CmServer
 import top.apricityx.workshop.steam.protocol.SessionContext
 import top.apricityx.workshop.steam.protocol.SteamAccountSession
+import top.apricityx.workshop.steam.protocol.SteamAuthenticationException
 import top.apricityx.workshop.steam.protocol.SteamAppProductInfo
 import top.apricityx.workshop.steam.protocol.SteamCmSession
 import top.apricityx.workshop.steam.protocol.SteamDirectoryClient
@@ -419,6 +420,18 @@ class UgcSteamPipeStartupTest {
             assertTrue(generateSequence(failure) { it.cause }.any { it === limited })
             assertEquals(1, fixture.session.keyRequests.get())
             assertTrue(fixture.chunkRequests.get() <= parts.size)
+            assertEquals(0, fixture.completed.get())
+        }
+    }
+
+    @Test(timeout = 10_000)
+    fun loginThrottleEResult87StopsBeforeCdnFallback() = runBlocking {
+        val throttled = SteamAuthenticationException(87, "AccountLoginDeniedThrottle")
+        withFixture(FixtureSession(logonFailure = throttled)) { fixture ->
+            val failure = runCatching { fixture.download() }.exceptionOrNull()
+            assertTrue(failure is WorkshopSteamRateLimitedException)
+            assertTrue(generateSequence(failure) { it.cause }.any { it === throttled })
+            assertEquals(0, fixture.chunkRequests.get())
             assertEquals(0, fixture.completed.get())
         }
     }
