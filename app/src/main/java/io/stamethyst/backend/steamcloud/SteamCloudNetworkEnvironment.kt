@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import io.stamethyst.backend.network.NetworkAccelerationPolicy
+import io.stamethyst.backend.workshop.SharedSteamCmSessions
 import io.stamethyst.config.LauncherConfig
 import java.io.File
 
@@ -27,6 +28,7 @@ internal object SteamCloudNetworkEnvironment {
         SteamCloudOperationMutex.runExclusive(context) {
             lastCmEndpointFile(context).delete()
             cmServerListFile(context).delete()
+            SharedSteamCmSessions.invalidateForNetworkCacheClear(context)
         }
     }
 

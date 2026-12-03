@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
 import android.net.NetworkCapabilities
+import io.stamethyst.backend.steam.SteamCmPreferredNodeStore
 import io.stamethyst.config.LauncherConfig
+import io.stamethyst.config.RuntimePaths
 import java.io.File
 import java.nio.file.Files
 import java.util.Locale
@@ -72,6 +74,31 @@ class SteamCloudNetworkEnvironmentTest {
             SteamCloudNetworkEnvironment.switchToDirectMode(roots.context)
 
             assertFalse(SteamCloudNetworkEnvironment.shouldPromptForDirectMode(roots.context))
+        } finally {
+            roots.rootDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun clearNetworkCache_deletesSharedCmDirectoryAndPreferredNodes() {
+        val roots = TestRoots.create("steam-cloud-clear-network-cache")
+        try {
+            val cmCache = SteamUserStatsIpcStore.cmServersCacheFile(roots.context)
+            cmCache.parentFile?.mkdirs()
+            cmCache.writeText("schema=1\t1000\ncmp1-hkg1.steamserver.net:27023\twebsockets\n", Charsets.UTF_8)
+
+            val preferredFile = File(
+                File(RuntimePaths.transientFilesRoot(roots.context), "steam-cloud/network"),
+                SteamCmPreferredNodeStore.FILE_NAME,
+            )
+            preferredFile.parentFile?.mkdirs()
+            preferredFile.writeText("{\"winnersByBucket\":{}}", Charsets.UTF_8)
+
+            SteamCloudNetworkEnvironment.clearNetworkCache(roots.context)
+
+            assertFalse(cmCache.exists())
+            assertFalse(preferredFile.exists())
+            assertTrue(File(roots.context.filesDir, "steam-cm-network-cache-generation").isFile)
         } finally {
             roots.rootDir.deleteRecursively()
         }

@@ -7,14 +7,18 @@ import android.os.FileObserver
 import io.stamethyst.backend.steam.RemoteSteamCmSession
 import io.stamethyst.backend.steam.SteamCmAccountEpoch
 import io.stamethyst.backend.steam.SteamCmBinderClient
+import io.stamethyst.backend.steam.SteamCmDirectoryCache
 import io.stamethyst.backend.steam.SteamCmLoginFailureNotice
+import io.stamethyst.backend.steam.SteamCmSelectionPolicy
 import io.stamethyst.backend.steam.SteamCmSessionService
 import io.stamethyst.backend.steam.SteamLoginGate
 import io.stamethyst.backend.steamcloud.SteamCloudAcceleratedHttp
+import io.stamethyst.backend.steamcloud.SteamCloudAtomicFileStore
 import io.stamethyst.backend.steamcloud.SteamCloudAuthStore
 import io.stamethyst.backend.steamcloud.SteamFriendsSyncService
 import io.stamethyst.backend.steamcloud.SteamUserStatsSyncService
 import java.io.File
+import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -35,10 +39,12 @@ private const val UNSET_CREDENTIAL_REVISION = -1L
 
 internal object SharedSteamCmSessions {
     private const val HOST_PROCESS_SUFFIX = ":steamcloud"
+    private const val NETWORK_CACHE_GENERATION_FILE_NAME = "steam-cm-network-cache-generation"
 
     @Volatile
     private var instance: SharedSteamCmSession? = null
     private var epoch: String? = null
+    private var networkCacheGeneration: String? = null
     private var observer: FileObserver? = null
 
     @JvmStatic
@@ -47,25 +53,35 @@ internal object SharedSteamCmSessions {
 
     @JvmStatic
     internal fun forHostProcess(context: Context): SharedSteamCmSession = synchronized(this) {
-        val appContext = context.applicationContext
+        val appContext = context.applicationContext ?: context
         ensureEpochWatcher(appContext)
         val currentEpoch = SteamCmAccountEpoch.read(appContext)
-        if (epoch != currentEpoch) invalidateProcessSession()
+        val currentNetworkGen = readNetworkCacheGeneration(appContext)
+        if (epoch != currentEpoch || networkCacheGeneration != currentNetworkGen) {
+            invalidateLocalHostSession()
+        }
         instance ?: createHostShared(appContext, currentEpoch).also {
             instance = it
             epoch = currentEpoch
+            networkCacheGeneration = currentNetworkGen
             SteamCmSessionService.attachHostSessionIfRunning(it)
         }
     }
 
     private fun forClientProcess(context: Context): SharedSteamCmSession = synchronized(this) {
-        val appContext = context.applicationContext
+        val appContext = context.applicationContext ?: context
         ensureEpochWatcher(appContext)
         val currentEpoch = SteamCmAccountEpoch.read(appContext)
-        if (epoch != currentEpoch) invalidateProcessSession()
+        val currentNetworkGen = readNetworkCacheGeneration(appContext)
+        if (epoch != currentEpoch || networkCacheGeneration != currentNetworkGen) {
+            invalidateProcessSession()
+            SteamCmDirectoryCache.clearMemoryCache()
+            SteamCmSelectionPolicy.clearMemoryCache()
+        }
         instance ?: createClientShared(appContext, currentEpoch).also {
             instance = it
             epoch = currentEpoch
+            networkCacheGeneration = currentNetworkGen
         }
     }
 
@@ -77,6 +93,16 @@ internal object SharedSteamCmSessions {
                 if (path == SteamCmAccountEpoch.FILE_NAME) synchronized(this@SharedSteamCmSessions) {
                     if (runCatching { epoch != SteamCmAccountEpoch.read(appContext) }.getOrDefault(true)) {
                         invalidateProcessSession()
+                    }
+                } else if (path == NETWORK_CACHE_GENERATION_FILE_NAME) synchronized(this@SharedSteamCmSessions) {
+                    if (runCatching { networkCacheGeneration != readNetworkCacheGeneration(appContext) }.getOrDefault(true)) {
+                        if (isHostProcess(appContext)) {
+                            invalidateLocalHostSession()
+                        } else {
+                            invalidateProcessSession()
+                            SteamCmDirectoryCache.clearMemoryCache()
+                            SteamCmSelectionPolicy.clearMemoryCache()
+                        }
                     }
                 }
             }
@@ -101,6 +127,44 @@ internal object SharedSteamCmSessions {
     @Synchronized
     internal fun invalidateLocalHostSession() {
         invalidateProcessSession()
+        SteamCmDirectoryCache.clearMemoryCache()
+        SteamCmSelectionPolicy.clearMemoryCache()
+    }
+
+    /**
+     * Clears persisted and in-memory CM directory/selection caches and resets any live
+     * shared CM transport (including `:steamcloud` via IPC) so the next connect re-fetches
+     * and re-probes fresh CM servers.
+     */
+    @JvmStatic
+    fun invalidateForNetworkCacheClear(context: Context) {
+        val appContext = context.applicationContext ?: context
+        SteamCmDirectoryCache.clearCache(appContext)
+        SteamCmSelectionPolicy.clearCache(appContext)
+        val nextGen = bumpNetworkCacheGeneration(appContext)
+        synchronized(this) {
+            networkCacheGeneration = nextGen
+            if (isHostProcess(appContext)) {
+                invalidateLocalHostSession()
+            } else if (instance != null) {
+                invalidateProcessSession()
+            }
+        }
+    }
+
+    private fun networkCacheGenerationFile(appContext: Context): File =
+        File(appContext.filesDir, NETWORK_CACHE_GENERATION_FILE_NAME)
+
+    private fun readNetworkCacheGeneration(appContext: Context): String =
+        runCatching { networkCacheGenerationFile(appContext).takeIf(File::isFile)?.readText().orEmpty().trim() }
+            .getOrDefault("")
+
+    private fun bumpNetworkCacheGeneration(appContext: Context): String {
+        val next = UUID.randomUUID().toString()
+        runCatching {
+            SteamCloudAtomicFileStore.writeTextWithoutBackup(networkCacheGenerationFile(appContext), next)
+        }
+        return next
     }
 
     internal fun isHostProcess(context: Context): Boolean {
@@ -165,7 +229,7 @@ internal object SharedSteamCmSessions {
                 readSharedAccount(appContext, identity)
             },
             loginGate = loginGate,
-            fallbackServersProvider = { SteamDirectoryClient(cmHttpClient).loadServers() },
+            fallbackServersProvider = { SteamCmDirectoryCache.loadServers(appContext, cmHttpClient) },
         )
         shared.addIncomingPacketListener { sessionContext, packet ->
             SteamFriendsSyncService.onCmPacket(appContext, shared, sessionContext, packet)
