@@ -7,11 +7,14 @@ import java.net.UnknownHostException
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeoutException
 import kotlinx.coroutines.TimeoutCancellationException
+import top.apricityx.workshop.steam.protocol.STEAM_RESULT_ACCOUNT_LOGIN_DENIED_THROTTLE
+import top.apricityx.workshop.steam.protocol.STEAM_RESULT_RATE_LIMIT_EXCEEDED
 import top.apricityx.workshop.steam.protocol.SteamAuthenticationException
 import top.apricityx.workshop.steam.protocol.SteamProtocolException
 import top.apricityx.workshop.steam.protocol.SteamServerUnavailableException
 import top.apricityx.workshop.steam.protocol.SteamServiceMethodException
 import top.apricityx.workshop.steam.protocol.isSteamCmCredentialRejection
+import top.apricityx.workshop.steam.protocol.isSteamLoginRateLimited
 
 enum class SteamCloudFailureCategory {
     TRANSIENT_NETWORK,
@@ -54,7 +57,8 @@ internal object SteamCloudFailureClassifier {
             // A typed reply belongs to its particular method. Details (and wrapper messages)
             // can contain server text, save paths, etc.; neither is credential evidence.
             rpc != null -> when {
-                rpc.resultCode == 84 -> SteamCloudFailureCategory.RATE_LIMITED
+                rpc.resultCode == STEAM_RESULT_RATE_LIMIT_EXCEEDED ||
+                    rpc.resultCode == STEAM_RESULT_ACCOUNT_LOGIN_DENIED_THROTTLE -> SteamCloudFailureCategory.RATE_LIMITED
                 rpc.resultCode == 15 -> SteamCloudFailureCategory.PERMISSION_DENIED
                 rpc.methodName == CREDENTIALS && rpc.resultCode == 5 -> SteamCloudFailureCategory.AUTH_REJECTED
                 rpc.resultCode in listOf(5, 8) -> SteamCloudFailureCategory.REQUEST_REJECTED
@@ -65,15 +69,21 @@ internal object SteamCloudFailureClassifier {
             }
             causes.any { it is SteamAuthenticationException && it.isCmLogonFailure && it.isSteamCmCredentialRejection() } ->
                 SteamCloudFailureCategory.AUTH_REJECTED
-            causes.any { it is SteamCloudRateLimitCooldownException } || hasEResult(description, 84) || containsAny(
-                description,
-                "RateLimitExceeded",
-                "rate limit",
-                "too many requests",
-                "request too frequently",
-                "请求过于频繁",
-                "請求過於頻繁",
-            ) -> SteamCloudFailureCategory.RATE_LIMITED
+            causes.any { it is SteamCloudRateLimitCooldownException || it.isSteamLoginRateLimited() } ||
+                hasEResult(description, STEAM_RESULT_RATE_LIMIT_EXCEEDED) ||
+                hasEResult(description, STEAM_RESULT_ACCOUNT_LOGIN_DENIED_THROTTLE) ||
+                containsAny(
+                    description,
+                    "RateLimitExceeded",
+                    "AccountLoginDeniedThrottle",
+                    "rate limit",
+                    "too many requests",
+                    "request too frequently",
+                    "请求过于频繁",
+                    "請求過於頻繁",
+                    "登录尝试过于频繁",
+                    "登入嘗試過於頻繁",
+                ) -> SteamCloudFailureCategory.RATE_LIMITED
 
             causes.any { it is SteamCloudCredentialsMissingException } ->
                 SteamCloudFailureCategory.MISSING_AUTH
@@ -117,7 +127,7 @@ internal object SteamCloudFailureClassifier {
      * reported to this caller even if content already matches (e.g. another device wrote it). */
     fun mayVerifyFailedCompletion(error: Throwable): Boolean {
         val causes = generateSequence(error) { it.cause }.take(12)
-        if (isCmLogonFailure(error) || causes.any { it is SteamCloudRateLimitCooldownException } ||
+        if (isCmLogonFailure(error) || causes.any { it is SteamCloudRateLimitCooldownException || it.isSteamLoginRateLimited() } ||
             classify(error) == SteamCloudFailureCategory.CANCELLED) return false
         val rpc = causes.filterIsInstance<SteamServiceMethodException>().firstOrNull() ?: return true
         return rpc.methodName == SteamCloudWriteRpc.COMPLETE_BATCH.method && rpc.resultCode in setOf(

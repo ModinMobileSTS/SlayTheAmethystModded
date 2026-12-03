@@ -13,6 +13,8 @@ import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.apricityx.workshop.steam.protocol.SteamAuthenticationException
+import top.apricityx.workshop.steam.protocol.SteamLoginRateLimitCooldownException
 
 class WorkshopSubscriptionSyncCoordinatorTest {
     @Test
@@ -93,17 +95,46 @@ class WorkshopSubscriptionSyncCoordinatorTest {
     }
 
     @Test
-    fun fullScanFailureDoesNotStampSuccessOrRetryWithoutExplicitTrigger() = scenario {
+    fun fullScanFailureAppliesFailureCooldownBeforeAllowingRetry() = scenario {
         load = { throw IllegalStateException("subscription page unavailable") }
         update()
         assertEquals(1, loads.size)
         assertTrue(queued.isEmpty())
         load = { page() }
+        // Immediate repeated triggers during the failure cooldown do not hammer Steam.
+        now += WorkshopSubscriptionSyncCoordinator.DEFAULT_FAILURE_COOLDOWN_MS - 1L
+        update()
+        assertEquals(1, loads.size)
+        // Once cooldown elapses, an explicit trigger retries and succeeds.
+        now += 1L
         update()
         assertEquals(2, loads.size)
         assertEquals(listOf(1uL), queued)
         update()
         assertEquals(2, loads.size)
+    }
+
+    @Test
+    fun rateLimitAndCredentialRejectionSuppressAutomaticRescans() = scenario {
+        load = { throw SteamLoginRateLimitCooldownException(87, 1_800_000L) }
+        update()
+        assertEquals(1, loads.size)
+        now += 1_799_999L
+        update()
+        assertEquals(1, loads.size)
+        now += 1L
+        load = { throw SteamAuthenticationException(5, "InvalidPassword") }
+        update()
+        assertEquals(2, loads.size)
+        // Credential rejection stays suppressed for this credentialRevision even after long time.
+        now += 86_400_000L
+        update()
+        assertEquals(2, loads.size)
+        // A new credential revision re-enables scanning.
+        load = { page() }
+        update(account = a.copy(credentialRevision = 2L))
+        assertEquals(3, loads.size)
+        assertEquals(listOf(1uL), queued)
     }
 
     @Test

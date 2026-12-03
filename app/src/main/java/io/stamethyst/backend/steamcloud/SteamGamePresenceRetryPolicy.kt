@@ -2,7 +2,7 @@ package io.stamethyst.backend.steamcloud
 
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
-import top.apricityx.workshop.steam.protocol.isSteamCmCredentialRejection
+import top.apricityx.workshop.steam.protocol.isSteamCmTerminalAuthFailure
 
 internal class SteamGamePresenceRetryPolicy {
     private var nextDelayMs = MIN_DELAY_MS
@@ -28,7 +28,7 @@ internal class SteamGamePresenceRetryPolicy {
         private const val MAX_DELAY_MS = 300_000L
 
         fun shouldRetry(error: Exception): Boolean =
-            !error.isSteamCmCredentialRejection() &&
+            !error.isSteamCmTerminalAuthFailure() &&
                 error !is InterruptedException &&
                 (error !is CancellationException || error is TimeoutCancellationException)
     }

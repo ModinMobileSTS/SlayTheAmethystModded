@@ -1423,6 +1423,7 @@ internal class WorkshopService(
     }
 
     private suspend fun authenticatedPublishedFileSearch(query: WorkshopBrowseQuery): WorkshopBrowseParseResult? {
+        if (io.stamethyst.backend.steam.SteamLoginGate.isBlockedForCurrentAccount(context)) return null
         val account = runCatching { readSteamAccountSession() }.getOrNull() ?: return null
         return runCatching {
             SteamPublishedFileClient(

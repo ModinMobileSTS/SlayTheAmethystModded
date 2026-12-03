@@ -3,7 +3,7 @@ package io.stamethyst.backend.steamcloud
 import java.io.IOException
 import java.util.concurrent.CancellationException
 import top.apricityx.workshop.steam.protocol.SteamSessionRevokedException
-import top.apricityx.workshop.steam.protocol.isSteamCmCredentialRejection
+import top.apricityx.workshop.steam.protocol.isSteamCmTerminalAuthFailure
 
 /** The service's recovery loop, with platform IO supplied at its boundary for offline tests. */
 internal class SteamGamePresenceLoop(
@@ -58,7 +58,7 @@ internal class SteamGamePresenceLoop(
                     // A stop racing an auth failure must not turn it into a clearing RPC, even
                     // if a later read recovers. Ordinary stop/interruption retains final cleanup.
                     if (error is AuthUnavailableException || error is AuthStoppedException ||
-                        error is SteamSessionRevokedException || error.isSteamCmCredentialRejection()
+                        error is SteamSessionRevokedException || error.isSteamCmTerminalAuthFailure()
                     ) {
                         clearStateOnExit = false
                     }

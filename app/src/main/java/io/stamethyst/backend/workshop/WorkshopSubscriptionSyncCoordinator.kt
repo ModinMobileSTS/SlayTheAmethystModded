@@ -1,5 +1,6 @@
 package io.stamethyst.backend.workshop
 
+import io.stamethyst.backend.steam.STEAM_LOGIN_RATE_LIMIT_COOLDOWN_MS
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -10,6 +11,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import top.apricityx.workshop.steam.protocol.SteamLoginRateLimitCooldownException
+import top.apricityx.workshop.steam.protocol.isSteamCmCredentialRejectionInCauseChain
+import top.apricityx.workshop.steam.protocol.isSteamLoginRateLimited
 
 internal data class WorkshopSubscriptionAccountIdentity(val accountId: String, val credentialRevision: Long)
 
@@ -24,6 +28,7 @@ internal class WorkshopSubscriptionSyncCoordinator(
     private val shouldEnqueue: suspend (WorkshopSubscriptionAccountIdentity, WorkshopItemSummary) -> Boolean,
     private val enqueue: suspend (WorkshopSubscriptionAccountIdentity, WorkshopItemSummary) -> WorkshopSubscriptionEnqueueResult,
     private val onScanFailure: (Exception) -> Unit = {},
+    private val failureCooldownMillis: Long = DEFAULT_FAILURE_COOLDOWN_MS,
 ) {
     private val engine = WorkshopSubscriptionSyncEngine(appId)
     private var candidates = Mutex()
@@ -32,6 +37,8 @@ internal class WorkshopSubscriptionSyncCoordinator(
     private var generation = 0L
     private var scan: Job? = null
     private var lastSuccess: Long? = null
+    private var failureRetryAfter: Long? = null
+    private var blockedForCurrentAccount: Boolean = false
     var lastScanFailure: Exception? = null
         private set
 
@@ -46,14 +53,20 @@ internal class WorkshopSubscriptionSyncCoordinator(
             // serialization lane hostage; the generation fence still prevents its commit.
             candidates = Mutex()
         }
-        if (changed) lastSuccess = null
+        if (changed) {
+            lastSuccess = null
+            failureRetryAfter = null
+            blockedForCurrentAccount = false
+        }
         this.account = account
         active = enabled
         if (!enabled || scan?.isActive == true) return
+        if (blockedForCurrentAccount) return
         val identity = account
         val token = generation
         val now = monotonicMillis()
         if (lastSuccess?.let { now - it < 600_000L } == true) return
+        if (failureRetryAfter?.let { now < it } == true) return
         scan = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 engine.sync(
@@ -66,12 +79,32 @@ internal class WorkshopSubscriptionSyncCoordinator(
                 )
                 checkCurrent(identity, token)
                 lastSuccess = monotonicMillis()
+                failureRetryAfter = null
+                blockedForCurrentAccount = false
                 lastScanFailure = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
                 if (isCurrent(identity, token)) {
                     lastScanFailure = failure
+                    when {
+                        failure.isSteamCmCredentialRejectionInCauseChain() -> {
+                            blockedForCurrentAccount = true
+                        }
+                        failure.isSteamLoginRateLimited() -> {
+                            val cooldown = generateSequence<Throwable>(failure) { it.cause?.takeUnless { next -> next === it } }
+                                .take(12)
+                                .filterIsInstance<SteamLoginRateLimitCooldownException>()
+                                .firstOrNull()
+                                ?.remainingMillis
+                                ?.coerceAtLeast(1_000L)
+                                ?: STEAM_LOGIN_RATE_LIMIT_COOLDOWN_MS
+                            failureRetryAfter = monotonicMillis() + cooldown
+                        }
+                        failureCooldownMillis > 0L -> {
+                            failureRetryAfter = monotonicMillis() + failureCooldownMillis
+                        }
+                    }
                     onScanFailure(failure)
                 }
             }
@@ -108,6 +141,10 @@ internal class WorkshopSubscriptionSyncCoordinator(
     private suspend fun checkCurrent(identity: WorkshopSubscriptionAccountIdentity, token: Long) {
         currentCoroutineContext().ensureActive()
         if (!isCurrent(identity, token)) throw CancellationException("Subscription scan is no longer current")
+    }
+
+    companion object {
+        internal const val DEFAULT_FAILURE_COOLDOWN_MS = 60_000L
     }
 }
 

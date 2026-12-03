@@ -3,6 +3,8 @@ package io.stamethyst.backend.workshop
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import io.stamethyst.backend.steam.STEAM_LOGIN_RATE_LIMIT_COOLDOWN_MS
+import io.stamethyst.backend.steam.SteamLoginGate
 import io.stamethyst.backend.steamcloud.SteamCloudAuthStore
 import java.security.SecureRandom
 import java.util.Base64
@@ -24,7 +26,9 @@ import top.apricityx.workshop.steam.protocol.STEAM_LANGUAGE_SIMPLIFIED_CHINESE
 import top.apricityx.workshop.steam.protocol.SteamAccountSession
 import top.apricityx.workshop.steam.protocol.SteamAuthenticationClient
 import top.apricityx.workshop.steam.protocol.SteamDirectoryClient
+import top.apricityx.workshop.steam.protocol.SteamLoginRateLimitCooldownException
 import top.apricityx.workshop.steam.protocol.SteamSessionRevokedException
+import top.apricityx.workshop.steam.protocol.isSteamLoginRateLimited
 
 enum class SteamLanguagePreference(
     val storageValue: String,
@@ -87,6 +91,8 @@ internal class WorkshopSteamWebSession(
     private val primeMutex = Mutex()
     private var currentScope: String? = null
     private var primedScope: String? = null
+    private var failedPrimeScope: String? = null
+    private var failedPrimeRetryAfterMs: Long = 0L
     private var webLoginContext: SteamWebLoginContext? = null
     private var webLoginAccount: SteamAccountSession? = null
     private var generation = 0L
@@ -96,6 +102,8 @@ internal class WorkshopSteamWebSession(
             generation++
             currentScope = null
             primedScope = null
+            failedPrimeScope = null
+            failedPrimeRetryAfterMs = 0L
             webLoginContext = null
             webLoginAccount = null
         }
@@ -124,6 +132,10 @@ internal class WorkshopSteamWebSession(
         primedScope == scope && webLoginContext?.isUsableAt(nowMs) == true
     }
 
+    private fun isInFailureCooldown(scope: String, nowMs: Long): Boolean = synchronized(lock) {
+        failedPrimeScope == scope && nowMs < failedPrimeRetryAfterMs
+    }
+
     suspend fun ensurePrimed(
         account: SteamAccountSession?,
         client: Call.Factory,
@@ -137,8 +149,13 @@ internal class WorkshopSteamWebSession(
         }
         if (!accountIsCurrent(account)) throw SteamSessionRevokedException()
         val scope = "${account.steamId}:${account.refreshToken.hashCode()}"
-        if (isPrimedFor(scope, System.currentTimeMillis())) {
+        val nowMs = System.currentTimeMillis()
+        if (isPrimedFor(scope, nowMs)) {
             Log.i(PERF_TAG, "ensurePrimed skip alreadyPrimed elapsedMs=${SystemClock.elapsedRealtime() - primeStartedAtMs}")
+            return
+        }
+        if (isInFailureCooldown(scope, nowMs) || SteamLoginGate.isBlockedForCurrentAccount(appContext)) {
+            Log.i(PERF_TAG, "ensurePrimed skip cooldownOrGateBlocked elapsedMs=${SystemClock.elapsedRealtime() - primeStartedAtMs}")
             return
         }
 
@@ -146,8 +163,13 @@ internal class WorkshopSteamWebSession(
             if (!accountIsCurrent(account)) throw SteamSessionRevokedException()
             // Re-check inside the critical section: a concurrent caller may have completed
             // priming for this scope while we were waiting for the mutex.
-            if (isPrimedFor(scope, System.currentTimeMillis())) {
+            val lockedNowMs = System.currentTimeMillis()
+            if (isPrimedFor(scope, lockedNowMs)) {
                 Log.i(PERF_TAG, "ensurePrimed skip alreadyPrimedAfterWait elapsedMs=${SystemClock.elapsedRealtime() - primeStartedAtMs}")
+                return
+            }
+            if (isInFailureCooldown(scope, lockedNowMs) || SteamLoginGate.isBlockedForCurrentAccount(appContext)) {
+                Log.i(PERF_TAG, "ensurePrimed skip cooldownOrGateBlockedAfterWait elapsedMs=${SystemClock.elapsedRealtime() - primeStartedAtMs}")
                 return
             }
             primeLocked(
@@ -175,22 +197,43 @@ internal class WorkshopSteamWebSession(
             refreshToken = account.refreshToken,
             minimumRemainingLifetimeMs = STEAM_WEB_ACCESS_TOKEN_REFRESH_SKEW_MS,
         )
-        val webAccessToken = cachedToken?.toWorkshopWebAccessToken() ?: withContext(Dispatchers.IO) {
-            val accessToken = SteamAuthenticationClient(
-                directoryClient = SteamDirectoryClient(directoryClient),
-                sessionFactory = { SharedSteamCmSessions.forProcess(appContext).asCmSession() },
-            ).generateAccessTokenForApp(
-                account = account,
-                allowRenewal = false,
-            ).accessToken
-            val jwtExpirationMs = accessToken.expirationMillisOrNull()
-            SteamWebAccessToken(
-                value = accessToken,
-                expiresAtMs = jwtExpirationMs
-                    ?: (System.currentTimeMillis() + STEAM_WEB_ACCESS_TOKEN_FALLBACK_LIFETIME_MS),
-                wasCached = false,
-                hasJwtExpiration = jwtExpirationMs != null,
-            )
+        val webAccessToken = cachedToken?.toWorkshopWebAccessToken() ?: try {
+            withContext(Dispatchers.IO) {
+                val accessToken = SteamAuthenticationClient(
+                    directoryClient = SteamDirectoryClient(directoryClient),
+                    sessionFactory = { SharedSteamCmSessions.forProcess(appContext).asCmSession() },
+                ).generateAccessTokenForApp(
+                    account = account,
+                    allowRenewal = false,
+                ).accessToken
+                val jwtExpirationMs = accessToken.expirationMillisOrNull()
+                SteamWebAccessToken(
+                    value = accessToken,
+                    expiresAtMs = jwtExpirationMs
+                        ?: (System.currentTimeMillis() + STEAM_WEB_ACCESS_TOKEN_FALLBACK_LIFETIME_MS),
+                    wasCached = false,
+                    hasJwtExpiration = jwtExpirationMs != null,
+                )
+            }
+        } catch (error: Throwable) {
+            if (error !is java.util.concurrent.CancellationException &&
+                error !is InterruptedException &&
+                error !is SteamSessionRevokedException
+            ) {
+                runCatching { SteamLoginGate.recordAccountServiceFailure(appContext, account, error) }
+                val cooldownMs = when {
+                    error is SteamLoginRateLimitCooldownException -> error.remainingMillis.coerceAtLeast(1_000L)
+                    error.isSteamLoginRateLimited() -> STEAM_LOGIN_RATE_LIMIT_COOLDOWN_MS
+                    else -> STEAM_WEB_PRIME_FAILURE_COOLDOWN_MS
+                }
+                synchronized(lock) {
+                    if (generation == expectedGeneration) {
+                        failedPrimeScope = scope
+                        failedPrimeRetryAfterMs = System.currentTimeMillis() + cooldownMs
+                    }
+                }
+            }
+            throw error
         }
         if (
             !webAccessToken.wasCached &&
@@ -239,6 +282,8 @@ internal class WorkshopSteamWebSession(
         synchronized(lock) {
             if (generation != expectedGeneration || !accountIsCurrent(account)) throw SteamSessionRevokedException()
             primedScope = scope
+            failedPrimeScope = null
+            failedPrimeRetryAfterMs = 0L
         }
         Log.i(
             PERF_TAG,
@@ -432,6 +477,7 @@ private val steamWebSessionRandom = SecureRandom()
 private const val PERF_TAG = "WorkshopPerf"
 private const val STEAM_WEB_ACCESS_TOKEN_REFRESH_SKEW_MS = 5 * 60 * 1_000L
 private const val STEAM_WEB_ACCESS_TOKEN_FALLBACK_LIFETIME_MS = 45 * 60 * 1_000L
+private const val STEAM_WEB_PRIME_FAILURE_COOLDOWN_MS = 60 * 1_000L
 private const val STEAM_WEB_SESSION_USER_AGENT =
     "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36"
 private val HEX_CHARS = charArrayOf('0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f')

@@ -6,6 +6,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
+import top.apricityx.workshop.steam.protocol.SteamAuthenticationException
+import top.apricityx.workshop.steam.protocol.SteamCredentialCircuitOpenException
+import top.apricityx.workshop.steam.protocol.SteamLoginRateLimitCooldownException
 import top.apricityx.workshop.steam.protocol.SteamServerUnavailableException
 import top.apricityx.workshop.steam.protocol.SteamProtocolException
 import top.apricityx.workshop.steam.protocol.SteamServiceMethodException
@@ -65,6 +68,22 @@ class SteamCloudFailurePolicyTest {
         assertEquals(
             SteamCloudFailureCategory.RATE_LIMITED,
             SteamCloudFailureClassifier.classify(IllegalStateException("Authentication failed EResult=84")),
+        )
+        assertEquals(
+            SteamCloudFailureCategory.RATE_LIMITED,
+            SteamCloudFailureClassifier.classify(SteamAuthenticationException(87, "登录尝试过于频繁 (EResult=87)")),
+        )
+        assertEquals(
+            SteamCloudFailureCategory.RATE_LIMITED,
+            SteamCloudFailureClassifier.classify(SteamServiceMethodException("Authentication.BeginAuthSessionViaCredentials#1", 87, null)),
+        )
+        assertEquals(
+            SteamCloudFailureCategory.RATE_LIMITED,
+            SteamCloudFailureClassifier.classify(SteamLoginRateLimitCooldownException(87, 60_000L)),
+        )
+        assertEquals(
+            SteamCloudFailureCategory.AUTH_REJECTED,
+            SteamCloudFailureClassifier.classify(SteamCredentialCircuitOpenException(5)),
         )
     }
 

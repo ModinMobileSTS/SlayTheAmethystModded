@@ -15,6 +15,7 @@ import io.stamethyst.R
 import io.stamethyst.backend.notify.ForegroundNotificationIds
 import io.stamethyst.backend.presence.GamePresenceState
 import io.stamethyst.backend.presence.GamePresenceStateMarker
+import io.stamethyst.backend.steam.SteamLoginGate
 import io.stamethyst.config.LauncherConfig
 import io.stamethyst.config.RuntimePaths
 import java.io.File
@@ -47,6 +48,7 @@ class SteamGamePresenceService : Service() {
                 !enabled -> "feature_disabled"
                 state.state != GamePresenceState.Game -> "game_state_not_active"
                 !SteamGamePresenceLoop.shouldStart(authRead) -> "steam_auth_material_incomplete"
+                SteamLoginGate.isBlockedForCurrentAccount(appContext) -> "steam_login_gate_blocked"
                 else -> ""
             }
             if (skipReason.isNotEmpty()) {

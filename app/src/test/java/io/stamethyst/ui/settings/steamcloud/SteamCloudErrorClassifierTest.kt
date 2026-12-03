@@ -96,12 +96,20 @@ class SteamCloudErrorClassifierTest {
     }
 
     @Test
-    fun retryWithoutGuardData_treatsInvalidCredentialsAsRetryable() {
-        val error = CompletionException(
+    fun retryWithoutGuardData_doesNotRetryInvalidPasswordOrRateLimit() {
+        val invalidPassword = CompletionException(
             SteamServiceMethodException("Authentication.BeginAuthSessionViaCredentials#1", 5, null)
         )
+        val rateLimited = CompletionException(
+            SteamServiceMethodException("Authentication.BeginAuthSessionViaCredentials#1", 84, null)
+        )
+        val loginThrottle = CompletionException(
+            SteamServiceMethodException("Authentication.BeginAuthSessionViaCredentials#1", 87, null)
+        )
 
-        assertTrue(shouldRetrySteamCloudCredentialLoginWithoutGuardData(error))
+        assertFalse(shouldRetrySteamCloudCredentialLoginWithoutGuardData(invalidPassword))
+        assertFalse(shouldRetrySteamCloudCredentialLoginWithoutGuardData(rateLimited))
+        assertFalse(shouldRetrySteamCloudCredentialLoginWithoutGuardData(loginThrottle))
     }
 
     @Test

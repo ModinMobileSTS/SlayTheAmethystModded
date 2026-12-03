@@ -129,7 +129,10 @@ internal object SteamCloudErrorClassifier {
     }
 }
 
+// Only retry without remembered guardData on EResult=8 (InvalidParam).
+// Do not auto-retry on EResult=5 (InvalidPassword): a mistyped password would immediately
+// submit two failed login attempts back-to-back and accelerate Steam login throttling.
 internal fun shouldRetrySteamCloudCredentialLoginWithoutGuardData(error: Throwable): Boolean =
-    SteamCloudFailureClassifier.classify(error) in setOf(SteamCloudFailureCategory.AUTH_REJECTED,
-        SteamCloudFailureCategory.REQUEST_REJECTED) && SteamCloudFailureClassifier.credentialRequestResult(error) in setOf(5, 8)
+    SteamCloudFailureClassifier.classify(error) == SteamCloudFailureCategory.REQUEST_REJECTED &&
+        SteamCloudFailureClassifier.credentialRequestResult(error) == 8
 

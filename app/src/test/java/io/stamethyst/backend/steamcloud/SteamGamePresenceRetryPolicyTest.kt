@@ -9,6 +9,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.apricityx.workshop.steam.protocol.SteamAuthenticationException
+import top.apricityx.workshop.steam.protocol.SteamCredentialCircuitOpenException
+import top.apricityx.workshop.steam.protocol.SteamLoginRateLimitCooldownException
 import top.apricityx.workshop.steam.protocol.SteamSessionRevokedException
 
 class SteamGamePresenceRetryPolicyTest {
@@ -44,17 +46,24 @@ class SteamGamePresenceRetryPolicyTest {
     }
 
     @Test
-    fun credentialRejectionLogoutAndInterruptionAreTerminal() {
+    fun credentialRejectionRateLimitAndNonRetryableAuthFailuresAreTerminal() {
         assertFalse(SteamGamePresenceRetryPolicy.shouldRetry(SteamAuthenticationException(5, "Invalid password")))
         assertFalse(SteamGamePresenceRetryPolicy.shouldRetry(SteamAuthenticationException(27, "Expired")))
+        assertFalse(SteamGamePresenceRetryPolicy.shouldRetry(SteamAuthenticationException(84, "Rate limited")))
+        assertFalse(SteamGamePresenceRetryPolicy.shouldRetry(SteamAuthenticationException(87, "Login throttle")))
+        assertFalse(SteamGamePresenceRetryPolicy.shouldRetry(SteamLoginRateLimitCooldownException(84, 60_000L)))
+        assertFalse(SteamGamePresenceRetryPolicy.shouldRetry(SteamCredentialCircuitOpenException(5)))
+        assertFalse(SteamGamePresenceRetryPolicy.shouldRetry(SteamAuthenticationException(63, "AccountLogonDenied")))
+        assertFalse(SteamGamePresenceRetryPolicy.shouldRetry(SteamAuthenticationException(85, "NeedTwoFactor")))
+        assertFalse(SteamGamePresenceRetryPolicy.shouldRetry(SteamAuthenticationException(73, "AccountLockedDown")))
         assertFalse(SteamGamePresenceRetryPolicy.shouldRetry(SteamSessionRevokedException()))
         assertFalse(SteamGamePresenceRetryPolicy.shouldRetry(InterruptedException()))
     }
 
     @Test
-    fun networkAndRateLimitFailuresRemainRetryable() {
+    fun networkAndServiceUnavailableFailuresRemainRetryable() {
         assertTrue(SteamGamePresenceRetryPolicy.shouldRetry(IOException("Disconnected")))
-        assertTrue(SteamGamePresenceRetryPolicy.shouldRetry(SteamAuthenticationException(84, "Rate limited")))
+        assertTrue(SteamGamePresenceRetryPolicy.shouldRetry(SteamAuthenticationException(20, "ServiceUnavailable")))
     }
 
     @Test
