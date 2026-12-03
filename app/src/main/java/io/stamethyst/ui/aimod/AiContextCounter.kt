@@ -68,6 +68,7 @@ internal fun agentToolDescriptionRes(name: String): Int = when (name) {
     "decompile_agent_api_class" -> R.string.ai_mod_editor_tool_desc_decompile_agent_api_class
     "read_agent_mod_resource" -> R.string.ai_mod_editor_tool_desc_read_agent_mod_resource
     "list_agent_mod_entries" -> R.string.ai_mod_editor_tool_desc_list_agent_mod_entries
+    "search_agent_mod" -> R.string.ai_mod_editor_tool_desc_search_agent_mod
     "compile_agent_patch_source" -> R.string.ai_mod_editor_tool_desc_compile_agent_patch_source
     "package_agent_patch_mod" -> R.string.ai_mod_editor_tool_desc_package_agent_patch_mod
     "update_agent_patch_mod" -> R.string.ai_mod_editor_tool_desc_update_agent_patch_mod

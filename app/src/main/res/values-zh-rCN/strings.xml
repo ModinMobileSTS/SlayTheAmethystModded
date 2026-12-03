@@ -1436,7 +1436,8 @@
     <string name="ai_mod_editor_tool_desc_decompile_agent_api_class">反编译游戏、BaseMod 或依赖类为 Java 源码，支持批量与单成员切片。</string>
     <string name="ai_mod_editor_tool_desc_read_agent_mod_resource">按需读取模组或游戏本体 JAR 的资源条目。</string>
     <string name="ai_mod_editor_tool_desc_list_agent_mod_entries">无需解压即可列出模组或游戏本体 JAR 条目。</string>
-    <string name="ai_mod_editor_tool_desc_compile_agent_patch_source">将 patch/src 中的 Java 源码编译为补丁类。</string>
+    <string name="ai_mod_editor_tool_desc_search_agent_mod">无需解压即可搜索模组或游戏本体 JAR 的文本资源与字节码引用。</string>
+    <string name="ai_mod_editor_tool_desc_compile_agent_patch_source">编译 patch/src 中的 Java 源码并自动运行字节码预检。</string>
     <string name="ai_mod_editor_tool_desc_package_agent_patch_mod">验证并将 patch_source 打包为带版本的补丁模组 jar。</string>
     <string name="ai_mod_editor_tool_desc_update_agent_patch_mod">验证并原地更新已打包补丁模组的版本。</string>
     <string name="ai_mod_editor_tool_desc_set_agent_patch_mod_enabled">启用或停用某个已打包的补丁版本。</string>
@@ -1444,7 +1445,7 @@
     <string name="ai_mod_editor_tool_desc_delete_agent_patch_mod">删除某个已打包的补丁版本。</string>
     <string name="ai_mod_editor_tool_desc_smoke_test_agent_patch_mod">带上补丁启动一次游戏，验证能进入主菜单。</string>
     <string name="ai_mod_editor_tool_desc_list_installed_mods">列出已安装的模组，以及测试时可启用的模组。</string>
-    <string name="ai_mod_editor_tool_desc_read_agent_skill">读取内置的 BaseMod 与 StSLib 参考技能文档。</string>
+    <string name="ai_mod_editor_tool_desc_read_agent_skill">读取内置的 BaseMod、StSLib 与 ModTheSpire 补丁参考技能文档。</string>
     <string name="ai_mod_editor_tool_desc_search_agent_api">按名称搜索游戏、BaseMod、StSLib 与父模组的类。</string>
     <string name="ai_mod_editor_tool_desc_describe_agent_api_class">查看某个类的精确构造方法、方法与字段。</string>
     <string name="ai_mod_editor_message_actions">消息操作</string>

@@ -1432,7 +1432,8 @@ Patch rule: keep Ori full-resolution glow/bloom rendering, but replace the blur 
     <string name="ai_mod_editor_tool_desc_decompile_agent_api_class">Decompile game, BaseMod, or dependency classes to Java source; batches and member slices are supported.</string>
     <string name="ai_mod_editor_tool_desc_read_agent_mod_resource">Read a resource from a mod or the game JAR.</string>
     <string name="ai_mod_editor_tool_desc_list_agent_mod_entries">List mod or game JAR entries without extraction.</string>
-    <string name="ai_mod_editor_tool_desc_compile_agent_patch_source">Compile patch/src Java sources into patch classes.</string>
+    <string name="ai_mod_editor_tool_desc_search_agent_mod">Search text resources or bytecode references inside a mod or game JAR.</string>
+    <string name="ai_mod_editor_tool_desc_compile_agent_patch_source">Compile patch/src Java sources and run bytecode preflight.</string>
     <string name="ai_mod_editor_tool_desc_package_agent_patch_mod">Validate and package patch_source into a versioned patch mod jar.</string>
     <string name="ai_mod_editor_tool_desc_update_agent_patch_mod">Validate and update a packaged patch mod\'s version in place.</string>
     <string name="ai_mod_editor_tool_desc_set_agent_patch_mod_enabled">Enable or disable a packaged patch revision.</string>
@@ -1440,7 +1441,7 @@ Patch rule: keep Ori full-resolution glow/bloom rendering, but replace the blur 
     <string name="ai_mod_editor_tool_desc_delete_agent_patch_mod">Delete a packaged patch revision.</string>
     <string name="ai_mod_editor_tool_desc_smoke_test_agent_patch_mod">Launch the game with the patch to check it reaches the main menu.</string>
     <string name="ai_mod_editor_tool_desc_list_installed_mods">List installed mods and which ones can be enabled for a test.</string>
-    <string name="ai_mod_editor_tool_desc_read_agent_skill">Read the bundled BaseMod and StSLib reference skill.</string>
+    <string name="ai_mod_editor_tool_desc_read_agent_skill">Read bundled BaseMod, StSLib, and ModTheSpire reference skills.</string>
     <string name="ai_mod_editor_tool_desc_search_agent_api">Search the game, BaseMod, StSLib and parent mod classes by name.</string>
     <string name="ai_mod_editor_tool_desc_describe_agent_api_class">Show the exact constructors, methods and fields of one class.</string>
     <string name="ai_mod_editor_message_actions">Message actions</string>
