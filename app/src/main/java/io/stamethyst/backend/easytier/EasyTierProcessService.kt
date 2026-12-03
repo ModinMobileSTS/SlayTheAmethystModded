@@ -14,14 +14,21 @@ import android.os.IBinder
 import android.os.ResultReceiver
 import android.util.Log
 import io.stamethyst.R
+import io.stamethyst.backend.background.BackgroundExecutionLock
+import io.stamethyst.backend.background.ForegroundServiceSupport
 import io.stamethyst.config.CloudControlConfig
 import io.stamethyst.config.LauncherConfig
 
 class EasyTierProcessService : Service() {
     private val priorityBinder = Binder()
+    private val executionLock by lazy {
+        BackgroundExecutionLock(this, tagSuffix = "easytier", logTag = TAG)
+    }
     private lateinit var statusPollThread: HandlerThread
     private lateinit var statusPollHandler: Handler
     private var statusPollRunnable: Runnable? = null
+    @Volatile
+    private var lastStartId: Int = 0
     @Volatile
     private var workerThread: Thread? = null
     @Volatile
@@ -114,20 +121,16 @@ class EasyTierProcessService : Service() {
                     putExtra(EXTRA_ROOM_PASSWORD, password)
                 }
             }
-            return try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    appContext.startForegroundService(intent)
-                } else {
-                    appContext.startService(intent)
-                }
-                true
-            } catch (error: IllegalStateException) {
-                if (!isForegroundServiceStartRejected(error)) {
-                    throw error
-                }
-                reportServiceStartRejected(appContext, receiver, error)
-                false
-            }
+            return ForegroundServiceSupport.startForegroundServiceCompat(appContext, intent).fold(
+                onSuccess = { true },
+                onFailure = { error ->
+                    if (error !is IllegalStateException || !isForegroundServiceStartRejected(error)) {
+                        throw error
+                    }
+                    reportServiceStartRejected(appContext, receiver, error)
+                    false
+                },
+            )
         }
 
         fun disconnect(
@@ -135,12 +138,16 @@ class EasyTierProcessService : Service() {
             receiver: ResultReceiver? = null,
         ) {
             val appContext = context.applicationContext
-            appContext.startService(
-                Intent(appContext, EasyTierProcessService::class.java).apply {
-                    action = ACTION_DISCONNECT
-                    putExtra(EXTRA_RESULT_RECEIVER, receiver)
-                }
-            )
+            val intent = Intent(appContext, EasyTierProcessService::class.java).apply {
+                action = ACTION_DISCONNECT
+                putExtra(EXTRA_RESULT_RECEIVER, receiver)
+            }
+            if (!ForegroundServiceSupport.safeStartService(appContext, intent, TAG, "disconnect")) {
+                StsEasyTierVpnService.stopSession(appContext)
+                ForegroundServiceSupport.safeStopService(appContext, EasyTierProcessService::class.java, TAG)
+                val snapshot = EasyTierSessionController.currentSnapshot(appContext)
+                deliverSnapshot(appContext, receiver, resultCodeForSnapshot(snapshot), snapshot)
+            }
         }
 
         fun requestStateSync(
@@ -148,12 +155,14 @@ class EasyTierProcessService : Service() {
             receiver: ResultReceiver? = null,
         ) {
             val appContext = context.applicationContext
-            appContext.startService(
-                Intent(appContext, EasyTierProcessService::class.java).apply {
-                    action = ACTION_REFRESH_STATE
-                    putExtra(EXTRA_RESULT_RECEIVER, receiver)
-                }
-            )
+            val intent = Intent(appContext, EasyTierProcessService::class.java).apply {
+                action = ACTION_REFRESH_STATE
+                putExtra(EXTRA_RESULT_RECEIVER, receiver)
+            }
+            if (!ForegroundServiceSupport.safeStartService(appContext, intent, TAG, "requestStateSync")) {
+                val snapshot = EasyTierSessionController.currentSnapshot(appContext)
+                deliverSnapshot(appContext, receiver, resultCodeForSnapshot(snapshot), snapshot)
+            }
         }
 
         internal fun broadcastSnapshot(
@@ -174,9 +183,19 @@ class EasyTierProcessService : Service() {
             )
         }
 
-        private fun isForegroundServiceStartRejected(error: IllegalStateException): Boolean {
-            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                error.javaClass.name == "android.app.ForegroundServiceStartNotAllowedException"
+        private fun isForegroundServiceStartRejected(error: IllegalStateException): Boolean =
+            ForegroundServiceSupport.isForegroundServiceStartRejected(error)
+
+        private fun resultCodeForSnapshot(snapshot: EasyTierConnectionSnapshot): Int = when (snapshot.status) {
+            EasyTierConnectionStatus.CONNECTING -> RESULT_CONNECTING
+            EasyTierConnectionStatus.SESSION_READY -> RESULT_SESSION_READY
+            EasyTierConnectionStatus.CONNECTED -> RESULT_CONNECTED
+            EasyTierConnectionStatus.RECONNECTING -> RESULT_RECONNECTING
+            EasyTierConnectionStatus.PERMISSION_REQUIRED -> RESULT_PERMISSION_REQUIRED
+            EasyTierConnectionStatus.IDLE,
+            EasyTierConnectionStatus.DISCONNECTING,
+            EasyTierConnectionStatus.DISCONNECTED -> RESULT_DISCONNECTED
+            EasyTierConnectionStatus.FAILED -> RESULT_FAILURE
         }
 
         private fun reportServiceStartRejected(
@@ -232,12 +251,19 @@ class EasyTierProcessService : Service() {
     override fun onBind(intent: Intent?): IBinder = priorityBinder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val safeIntent = intent ?: return START_NOT_STICKY
+        if (startId > 0) {
+            lastStartId = startId
+        }
+        val safeIntent = intent ?: run {
+            if (!running) stopSelf(startId)
+            return START_NOT_STICKY
+        }
         val receiver = extractResultReceiver(safeIntent)
         when (safeIntent.action) {
             ACTION_REFRESH_STATE -> {
                 val snapshot = EasyTierSessionController.currentSnapshot(applicationContext)
                 deliverSnapshot(applicationContext, receiver, resultCodeFor(snapshot), snapshot)
+                if (!running) stopSelf(startId)
                 return START_NOT_STICKY
             }
 
@@ -254,19 +280,34 @@ class EasyTierProcessService : Service() {
             }
 
             ACTION_CONNECT -> {
-                startForeground(
-                    EasyTierForegroundNotification.CONNECT_NOTIFICATION_ID,
-                    EasyTierForegroundNotification.build(
+                val foregroundResult = ForegroundServiceSupport.startForegroundDataSync(
+                    service = this,
+                    notificationId = EasyTierForegroundNotification.CONNECT_NOTIFICATION_ID,
+                    notification = EasyTierForegroundNotification.build(
                         this,
                         getString(R.string.main_easytier_notification_connecting),
                     ),
                 )
+                if (foregroundResult.isFailure) {
+                    val error = foregroundResult.exceptionOrNull()
+                    if (error is IllegalStateException) {
+                        reportServiceStartRejected(applicationContext, receiver, error)
+                    } else {
+                        Log.w(TAG, "Unable to enter foreground for EasyTier connect", error)
+                    }
+                    if (!running) stopSelf(startId)
+                    return START_NOT_STICKY
+                }
                 if (running) {
+                    if (StsEasyTierVpnService.isForegroundSessionActive()) {
+                        releaseConnectForegroundInternal()
+                    }
                     val snapshot = EasyTierSessionController.currentSnapshot(applicationContext)
                     deliverSnapshot(applicationContext, receiver, resultCodeFor(snapshot), snapshot)
-                    return START_REDELIVER_INTENT
+                    return START_NOT_STICKY
                 }
                 running = true
+                executionLock.acquire()
                 val taskIntent = Intent(safeIntent)
                 val thread = Thread(
                     { runConnect(startId, taskIntent, receiver) },
@@ -274,11 +315,26 @@ class EasyTierProcessService : Service() {
                 )
                 workerThread = thread
                 thread.start()
-                return START_REDELIVER_INTENT
+                return START_NOT_STICKY
             }
 
-            else -> return START_NOT_STICKY
+            else -> {
+                if (!running) stopSelf(startId)
+                return START_NOT_STICKY
+            }
         }
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground dataSync timeout reached (startId=$startId, fgsType=$fgsType); tearing down EasyTier")
+        running = false
+        workerThread?.interrupt()
+        workerThread = null
+        stopStatusPolling()
+        executionLock.release()
+        StsEasyTierVpnService.stopSession(applicationContext)
+        stopForegroundCompat()
+        stopSelf(startId)
     }
 
     override fun onDestroy() {
@@ -291,6 +347,7 @@ class EasyTierProcessService : Service() {
         workerThread = null
         stopStatusPolling()
         statusPollThread.quitSafely()
+        executionLock.release()
         StsEasyTierVpnService.stopSession(applicationContext)
         EasyTierJniBridge.stopAllInstances(applicationContext)
         if (previous?.isConnectionActive == true) {
@@ -542,6 +599,7 @@ class EasyTierProcessService : Service() {
         } finally {
             if (currentSessionId.isBlank()) {
                 running = false
+                executionLock.release()
                 stopForegroundCompat()
                 stopSelf(startId)
             }
@@ -601,21 +659,13 @@ class EasyTierProcessService : Service() {
             )
         }
         deliverSnapshot(applicationContext, receiver, RESULT_DISCONNECTED, snapshot)
+        executionLock.release()
         stopForegroundCompat()
         stopSelf(startId)
     }
 
-    private fun resultCodeFor(snapshot: EasyTierConnectionSnapshot): Int = when (snapshot.status) {
-        EasyTierConnectionStatus.CONNECTING -> RESULT_CONNECTING
-        EasyTierConnectionStatus.SESSION_READY -> RESULT_SESSION_READY
-        EasyTierConnectionStatus.CONNECTED -> RESULT_CONNECTED
-        EasyTierConnectionStatus.RECONNECTING -> RESULT_RECONNECTING
-        EasyTierConnectionStatus.PERMISSION_REQUIRED -> RESULT_PERMISSION_REQUIRED
-        EasyTierConnectionStatus.IDLE,
-        EasyTierConnectionStatus.DISCONNECTING,
-        EasyTierConnectionStatus.DISCONNECTED -> RESULT_DISCONNECTED
-        EasyTierConnectionStatus.FAILED -> RESULT_FAILURE
-    }
+    private fun resultCodeFor(snapshot: EasyTierConnectionSnapshot): Int =
+        resultCodeForSnapshot(snapshot)
 
     private fun updateNotification(message: String) {
         val notificationId = if (StsEasyTierVpnService.isForegroundSessionActive()) {
@@ -671,21 +721,11 @@ class EasyTierProcessService : Service() {
     }
 
     private fun releaseConnectForegroundInternal() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
-        }
+        ForegroundServiceSupport.stopForegroundRemoveCompat(this)
     }
 
     private fun stopForegroundCompat() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
-        }
+        ForegroundServiceSupport.stopForegroundRemoveCompat(this)
     }
 
     private fun extractResultReceiver(intent: Intent): ResultReceiver? {
@@ -721,6 +761,7 @@ class EasyTierProcessService : Service() {
         sessionId: String,
         receiver: ResultReceiver?,
     ) {
+        executionLock.renewIfDue()
         val current = EasyTierSessionController.currentSnapshot(applicationContext)
         if (hasEasyTierConnectionTimedOut(current, EasyTierConfigRepository.current())) {
             handleConnectionTimeout(current, receiver)
@@ -867,8 +908,9 @@ class EasyTierProcessService : Service() {
             ),
         )
         deliverSnapshot(applicationContext, receiver, RESULT_DISCONNECTED, snapshot)
+        executionLock.release()
         stopForegroundCompat()
-        stopSelf()
+        stopSelf(lastStartId)
     }
 
     private fun pollRuntimeInfo(
@@ -961,12 +1003,15 @@ class EasyTierProcessService : Service() {
         val routeSignature = routeCidrs.joinToString("|")
         if (routeSignature.isNotBlank() && routeSignature != currentVpnRouteSignature) {
             currentVpnRouteSignature = routeSignature
-            StsEasyTierVpnService.startSession(
+            val vpnStarted = StsEasyTierVpnService.startSession(
                 context = applicationContext,
                 instanceName = instanceName,
                 ipv4Cidr = runtimeInfo.virtualIpv4Cidr,
                 routeCidrs = routeCidrs,
             )
+            if (!vpnStarted) {
+                currentVpnRouteSignature = ""
+            }
         }
         val runtimeStatus = reportSessionRuntimeOrNull(
             snapshot = baseSnapshot,
@@ -1164,8 +1209,9 @@ class EasyTierProcessService : Service() {
         )
         deliverSnapshot(applicationContext, receiver, RESULT_FAILURE, failedSnapshot)
         updateNotification(summary)
+        executionLock.release()
         stopForegroundCompat()
-        stopSelf()
+        stopSelf(lastStartId)
     }
 
     private fun buildStablePlayerId(context: Context): String {

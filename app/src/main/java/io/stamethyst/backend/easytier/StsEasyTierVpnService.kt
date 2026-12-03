@@ -3,11 +3,11 @@ package io.stamethyst.backend.easytier
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
-import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import io.stamethyst.R
+import io.stamethyst.backend.background.ForegroundServiceSupport
 
 class StsEasyTierVpnService : VpnService() {
     companion object {
@@ -29,7 +29,7 @@ class StsEasyTierVpnService : VpnService() {
             instanceName: String,
             ipv4Cidr: String,
             routeCidrs: List<String>,
-        ) {
+        ): Boolean {
             val appContext = context.applicationContext
             val intent = Intent(appContext, StsEasyTierVpnService::class.java).apply {
                 action = ACTION_START_SESSION
@@ -37,19 +37,27 @@ class StsEasyTierVpnService : VpnService() {
                 putExtra(EXTRA_IPV4_CIDR, ipv4Cidr)
                 putStringArrayListExtra(EXTRA_ROUTE_CIDRS, ArrayList(routeCidrs))
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                appContext.startForegroundService(intent)
-            } else {
-                appContext.startService(intent)
-            }
+            return ForegroundServiceSupport.startForegroundServiceCompat(appContext, intent).fold(
+                onSuccess = { true },
+                onFailure = { error ->
+                    if (!ForegroundServiceSupport.isForegroundServiceStartRejected(error) &&
+                        !ForegroundServiceSupport.isBackgroundServiceStartRejected(error)
+                    ) {
+                        throw error
+                    }
+                    Log.w(TAG, "Unable to start EasyTier VPN foreground service from background", error)
+                    false
+                },
+            )
         }
 
         fun stopSession(context: Context) {
-            val appContext = context.applicationContext
-            appContext.startService(
-                Intent(appContext, StsEasyTierVpnService::class.java).apply {
-                    action = ACTION_STOP_SESSION
-                }
+            // Context.stopService() is always permitted from the background and runs onDestroy(),
+            // which closes the tunnel and clears the foreground notification safely.
+            ForegroundServiceSupport.safeStopService(
+                context = context,
+                serviceClass = StsEasyTierVpnService::class.java,
+                logTag = TAG,
             )
         }
 
@@ -66,7 +74,18 @@ class StsEasyTierVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START_SESSION -> {
-                startForegroundSession(getString(R.string.main_easytier_notification_runtime_starting))
+                val startedForeground = startForegroundSession(
+                    getString(R.string.main_easytier_notification_runtime_starting),
+                )
+                if (!startedForeground) {
+                    reportFailure(
+                        summary = getString(R.string.main_easytier_service_start_blocked),
+                        failureCategory = EasyTierFailureCategory.BackgroundStartBlocked,
+                        extraLines = listOf("vpn_foreground_start_blocked=true"),
+                    )
+                    if (tunnelInterface == null) stopSelf(startId)
+                    return START_NOT_STICKY
+                }
                 val safeIntent = Intent(intent)
                 val thread = Thread(
                     { runStartSession(startId, safeIntent) },
@@ -75,7 +94,7 @@ class StsEasyTierVpnService : VpnService() {
                 workerThread?.interrupt()
                 workerThread = thread
                 thread.start()
-                return START_STICKY
+                return START_NOT_STICKY
             }
             ACTION_STOP_SESSION -> {
                 workerThread?.interrupt()
@@ -84,8 +103,20 @@ class StsEasyTierVpnService : VpnService() {
                 stopForegroundSession()
                 stopSelf(startId)
             }
+            else -> {
+                if (tunnelInterface == null) stopSelf(startId)
+            }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground dataSync timeout reached (startId=$startId, fgsType=$fgsType); stopping VPN session")
+        workerThread?.interrupt()
+        workerThread = null
+        closeTunnel()
+        stopForegroundSession()
+        stopSelf(startId)
     }
 
     override fun onRevoke() {
@@ -130,6 +161,7 @@ class StsEasyTierVpnService : VpnService() {
                     "ipv4_cidr=${ipv4Cidr.ifBlank { "<empty>" }}",
                 ),
             )
+            stopForegroundSession()
             stopSelf(startId)
             return
         }
@@ -141,6 +173,7 @@ class StsEasyTierVpnService : VpnService() {
                 failureCategory = EasyTierFailureCategory.Unknown,
                 extraLines = listOf("invalid_virtual_ipv4_cidr=$ipv4Cidr"),
             )
+            stopForegroundSession()
             stopSelf(startId)
             return
         }
@@ -152,6 +185,7 @@ class StsEasyTierVpnService : VpnService() {
                 failureCategory = EasyTierFailureCategory.Unknown,
                 extraLines = listOf("vpn_route_count=0"),
             )
+            stopForegroundSession()
             stopSelf(startId)
             return
         }
@@ -273,12 +307,18 @@ class StsEasyTierVpnService : VpnService() {
         tunnelInterface = null
     }
 
-    private fun startForegroundSession(message: String) {
-        startForeground(
-            EasyTierForegroundNotification.VPN_NOTIFICATION_ID,
-            EasyTierForegroundNotification.build(this, message),
+    private fun startForegroundSession(message: String): Boolean {
+        val result = ForegroundServiceSupport.startForegroundDataSync(
+            service = this,
+            notificationId = EasyTierForegroundNotification.VPN_NOTIFICATION_ID,
+            notification = EasyTierForegroundNotification.build(this, message),
         )
+        if (result.isFailure) {
+            Log.w(TAG, "Unable to enter foreground for EasyTier VPN session", result.exceptionOrNull())
+            return false
+        }
         foregroundSessionActive = true
+        return true
     }
 
     private fun updateForegroundSession(message: String) {
@@ -292,11 +332,6 @@ class StsEasyTierVpnService : VpnService() {
     private fun stopForegroundSession() {
         if (!foregroundSessionActive) return
         foregroundSessionActive = false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
-        }
+        ForegroundServiceSupport.stopForegroundRemoveCompat(this)
     }
 }
