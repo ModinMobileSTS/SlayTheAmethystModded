@@ -27,7 +27,7 @@ class AgentCacheWorkflowTest {
     @Test fun completeEditorSchemasAndLargeToolHistorySurviveGatewayAndRestoreOnTheWire() {
         val fixture = AgentCacheEditorFixture.request(temporary.newFolder())
         val specs = fixture.toolSpecifications()
-        assertTrue("Use the full current editor, not a single synthetic schema", specs.size >= 25)
+        assertTrue("Use the full current editor, not a single synthetic schema", specs.size >= 20)
         assertEquals(specs.map { it.name() }.sorted(), specs.map { it.name() })
         val outputs = (1..3).associateWith(AgentCacheEditorFixture::toolResult)
         outputs.values.forEach { assertTrue(it.toByteArray().size <= 51_200) }

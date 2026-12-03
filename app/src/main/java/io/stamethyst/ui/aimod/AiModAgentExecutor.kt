@@ -2,7 +2,6 @@ package io.stamethyst.ui.aimod
 
 import android.content.Context
 import io.stamethyst.backend.llm.ASK_USER
-import io.stamethyst.backend.llm.AgentApiClassDecompileTool
 import io.stamethyst.backend.llm.AgentApiDescribeTool
 import io.stamethyst.backend.llm.AgentApiSearchTool
 import io.stamethyst.backend.llm.AgentChatModelFactory
@@ -14,20 +13,15 @@ import io.stamethyst.backend.llm.AgentCompactionTarget
 import io.stamethyst.backend.llm.AgentRequestControl
 import io.stamethyst.backend.llm.AgentListInstalledModsTool
 import io.stamethyst.backend.llm.AgentModClassDecompileTool
-import io.stamethyst.backend.llm.AgentModClassInspectTool
 import io.stamethyst.backend.llm.AgentModReadTargets
 import io.stamethyst.backend.llm.AgentModEntriesListTool
 import io.stamethyst.backend.llm.AgentModResourceReadTool
 import io.stamethyst.backend.llm.AgentModSearchTool
-import io.stamethyst.backend.llm.AgentModSourceDecompileTool
 import io.stamethyst.backend.llm.AgentPatchModCompileTool
 import io.stamethyst.backend.llm.AgentPatchWorkspaceCreateTool
 import io.stamethyst.backend.llm.AgentPatchModDeleteTool
-import io.stamethyst.backend.llm.AgentPatchModListTool
 import io.stamethyst.backend.llm.AgentPatchModPackageTool
 import io.stamethyst.backend.llm.AgentPatchModSetEnabledTool
-import io.stamethyst.backend.llm.AgentPatchModUpdateTool
-import io.stamethyst.backend.llm.AgentPatchPreflightTool
 import io.stamethyst.backend.llm.AgentPatchSkeletonTool
 import io.stamethyst.backend.llm.AgentPatchSmokeTestTool
 import io.stamethyst.backend.llm.AgentPatchTargetInspectTool
@@ -42,7 +36,6 @@ import io.stamethyst.backend.llm.AgentWorkspaceEditTool
 import io.stamethyst.backend.llm.AgentWorkspaceFileTool
 import io.stamethyst.backend.llm.AgentWorkspaceGlobTool
 import io.stamethyst.backend.llm.AgentWorkspaceGrepTool
-import io.stamethyst.backend.llm.AgentWorkspaceListTool
 import io.stamethyst.backend.llm.AgentWorkspaceWriteTool
 import io.stamethyst.backend.llm.AgentWorkspaceSelectionTool
 import io.stamethyst.backend.llm.AskUserTool
@@ -198,6 +191,16 @@ internal class AiModAgentExecutor(
             onExecutionStep = onExecutionStep,
             supportsImageInput = settings.supportsImageInput,
             requestControl = control,
+            initialEnvironmentContext = {
+                AgentSessionSnapshot.build(
+                    parentModName = modName,
+                    parentModId = modId,
+                    parentJar = File(storagePath),
+                    workspaceRoot = workspaceAccessRoot,
+                    packagedPatches = AgentPatchModManager.listPackaged(context, modId),
+                    activePatchId = currentWorkspaceId(),
+                )
+            },
         )
         contextManager = manager
         manager.persist()
@@ -305,23 +308,38 @@ internal class AiModAgentExecutor(
 
     private fun createAgentTools(): List<AgentTool> = listOf(
         AgentWorkspaceSelectionTool(choices = {
-            val packaged = AgentPatchModManager.listPackaged(context, modId).mapTo(HashSet()) { it.patchId }
+            val packagedById = AgentPatchModManager.listPackaged(context, modId).associateBy { it.patchId }
             buildJsonObject {
                 put("current_patch_id", currentWorkspaceId())
                 put("workspaces", buildJsonArray {
                     AgentWorkspaceCatalog.list(workspaceAccessRoot).forEach { entry ->
-                        add(buildJsonObject { put("patch_id", entry.id); put("name", entry.name); put("packaged", entry.id in packaged) })
+                        val pkg = packagedById[entry.id]
+                        add(buildJsonObject {
+                            put("patch_id", entry.id)
+                            put("patch_workspace_path", "/patch_source/${entry.id}")
+                            put("name", pkg?.name ?: entry.name)
+                            put("packaged", pkg != null)
+                            if (pkg != null) {
+                                put("patch_mod_id", pkg.patchModId)
+                                put("version", pkg.version)
+                                put("enabled", pkg.enabled)
+                            }
+                        })
                     }
                 })
             }
         }, select = { id -> resolveExistingPatchWorkspace(id)?.also(::bind) != null }),
-        AgentWorkspaceListTool(workspaceAccessRoot, binding = ::currentWorkspaceId),
         AgentWorkspaceFileTool(workspaceAccessRoot, binding = ::currentWorkspaceId),
         AgentWorkspaceGlobTool(workspaceAccessRoot, binding = ::currentWorkspaceId),
         AgentWorkspaceGrepTool(workspaceAccessRoot, binding = ::currentWorkspaceId),
         AgentSkillTool(context),
         AgentApiSearchTool(context, File(storagePath)),
-        AgentApiDescribeTool(context, File(storagePath)),
+        AgentApiDescribeTool(
+            context = context,
+            parentJar = File(storagePath),
+            readTargets = modReadTargets,
+            workspace = { activePatchWorkspace },
+        ),
         AgentPatchWorkspaceCreateTool(
             context = context,
             parentModId = modId,
@@ -331,25 +349,12 @@ internal class AiModAgentExecutor(
         AgentWorkspaceWriteTool(workspaceAccessRoot, binding = ::currentWorkspaceId),
         AgentWorkspaceEditTool(workspaceAccessRoot, binding = ::currentWorkspaceId),
         AgentWorkspaceDeleteTool(workspaceAccessRoot, binding = ::currentWorkspaceId),
-        AgentModSourceDecompileTool(
-            context = context,
-            parentModId = modId,
-            parentJar = File(storagePath),
-        ),
-        AgentModClassInspectTool(
-            parentModId = modId,
-            parentJar = File(storagePath),
-            readTargets = modReadTargets,
-        ),
         AgentModClassDecompileTool(
             context = context,
             parentModId = modId,
             parentJar = File(storagePath),
             readTargets = modReadTargets,
-        ),
-        AgentApiClassDecompileTool(
-            context = context,
-            parentJar = File(storagePath),
+            workspace = { activePatchWorkspace },
         ),
         AgentModResourceReadTool(File(storagePath), modReadTargets, RuntimePaths.importedStsJar(context)),
         AgentModEntriesListTool(File(storagePath), modReadTargets, RuntimePaths.importedStsJar(context)),
@@ -370,22 +375,11 @@ internal class AiModAgentExecutor(
             workspace = { activePatchWorkspace },
             resolveWorkspace = ::resolveExistingPatchWorkspace,
         ),
-        AgentPatchPreflightTool(
-            context = context,
-            parentJar = File(storagePath),
-            workspace = { activePatchWorkspace },
-            resolveWorkspace = ::resolveExistingPatchWorkspace,
-        ),
         AgentPatchModPackageTool(
             context = context,
             parentJar = File(storagePath),
             workspace = { activePatchWorkspace },
-        ),
-        AgentPatchModUpdateTool(
-            context = context,
-            parentModId = modId,
-            parentJar = File(storagePath),
-            onUpdated = { LauncherNavigationRequestBus.requestModsRefresh() },
+            onPackaged = { LauncherNavigationRequestBus.requestModsRefresh() },
         ),
         AgentPatchSmokeTestTool(
             context = context,
@@ -400,7 +394,6 @@ internal class AiModAgentExecutor(
             workspace = { activePatchWorkspace },
             onChanged = { LauncherNavigationRequestBus.requestModsRefresh() },
         ),
-        AgentPatchModListTool(context, modId),
         AgentPatchModDeleteTool(
             context = context,
             parentModId = modId,
@@ -434,43 +427,36 @@ internal class AiModAgentExecutor(
 
 /** Shared instructions precede Mod/device-specific data so different editors share a long prefix. */
 internal fun buildAiEditorSystemPrompt(modName: String, modId: String): String = """
-        You are a safe mod editing assistant inside a mobile launcher.
-        When a missing requirement or preference materially changes what you should build, call ask_user alone in the user's language and wait for their answer before making dependent changes. Do not guess their choice or ask for secrets.
-        One conversation binds one writable patch workspace at a time. /source/ and /tool_output/ are read-only; /patch_source/<patch_id>/ paths always refer to that exact revision. Unqualified relative file paths like src/A.java use the bound patch. Call switch_agent_workspace with no arguments to list drafts and packaged revisions, then with patch_id to bind an existing revision. Call it alone, wait for confirmation, then edit, compile or package. Never guess IDs or use device paths. Read-only inspection needs no binding.
-        Independent read/search/inspect tool calls may be issued together in one response; the launcher runs parallel-safe tools concurrently. Workspace changes, decompilation, compilation, packaging, activation, deletion, and smoke tests run exclusively in call order. If a call needs an earlier tool's output, wait for that output before choosing its arguments.
-        Use workspace tools for listing and reading the patch workspace. source/ is a read-only, on-demand cache; it is not a full extraction of the parent JAR and must never be written or deleted through workspace tools. Use list_agent_mod_entries (with optional prefix or case-insensitive query) to discover JAR paths, search_agent_mod to grep text/JSON resources (such as finding a card/relic ID from its localized name) or search bytecode string/call/field/type references across a JAR, inspect_agent_class for bytecode metadata, decompile_agent_class for a mod or packaged patch class, decompile_agent_api_class for game/BaseMod/StSLib/dependency classes (pass several names at once; large classes return a member index plus a skeleton, and 'member' reads one body), and read_agent_mod_resource for one resource. patch_source/ is the agent-owned patch tree and is the only directory writable or deletable through workspace tools.
-        To find something in the workspace, locate it before reading: use grep_agent_workspace to search file contents by regular expression and glob_agent_workspace to find files by pattern like '**/*.java'. Fall back to list_agent_workspace only when you do not know what to look for; it is capped and lists paths only.
-        A workspace file that is a PNG, JPEG, WebP or GIF is returned as an image you can see, not as text. Read it with read_agent_workspace_file (omit encoding) and describe what is actually shown before acting on it; never claim to have seen an image you did not read. The same applies to image resources opened with read_agent_mod_resource.
-        The current active patch ID, when available, is supplied in launcher state update messages. The latest update takes precedence over older state. Inspect existing files and patch IDs in conversation memory before creating a workspace.
-        Do not create a workspace unless the user asked for a new patch and no existing patch workspace should be reused. create_agent_patch_workspace prepares a dedicated patch_source/<patch_id>/ directory and returns the exact paths to use. It does not compile, package, install, or enable a mod.
-        If the user asks to inspect or explain the parent mod, use inspect_agent_class or decompile_agent_class directly for the needed classes. decompile_agent_class prepares its own SHA-256 source snapshot; decompile_agent_mod_source is only for explicit snapshot preparation or metadata inspection. Do not expect source/ to contain every parent file.
-        To read another installed mod or a packaged patch, including disabled ones, call list_installed_mods. Pass mod_id from mods or patch_mod_id from patches to list_agent_mod_entries, search_agent_mod, inspect_agent_class, decompile_agent_class, or read_agent_mod_resource; never pass both. To read a packaged patch from list_agent_patch_mods, use its patch_mod_id, not its workspace patch_id. Discover classes with list_agent_mod_entries(entry_type="classes") or search_agent_mod(search_kind="bytecode_refs") and the same target ID, rather than search_agent_api. Other mods' and patches' decompiled code is returned inline, not written to the current workspace. These reads do not switch workspaces, modify installed JARs, or change the patch target or compile classpath.
+        You are a Slay the Spire mod editing assistant inside the Amethyst Android launcher.
 
-        To inspect original game resources (including card art) in desktop-1.0.jar, use list_agent_mod_entries(source="game", prefix=...) to discover exact paths, then read_agent_mod_resource(source="game", entry=...). Omit both mod_id and patch_mod_id for source="game". Image resources are returned as viewable attachments when encoding is omitted and offset is 0. Both tools default to source="mod" for backward compatibility. Game resources are read directly from the imported game JAR, not the class-only compile cache, and cannot be modified by these tools.
-        Prefer edit_agent_workspace_file for small changes to existing text files under the current patch_workspace_path. It replaces exactly one literal old_text with new_text; include enough context to make the match unique. Pass the sha256 from the latest read or edit as expected_sha256 to catch conflicts. Normal text reads include line-number prefixes that are not file content; use encoding=utf8_chars when you need exact text and line endings. On conflict, read the current file and rebuild the edit. Use write_agent_workspace_file for new files, binary files or intentional full replacements, and delete_agent_workspace_file to remove files or directories there with recursive=true when needed. Do not attempt to modify source/ or another patch mod's directory.
-        The launcher creates ModTheSpire.json and agent-patch.json in the current patch_source/<patch_id>/ directory. Keep the patch mod's modid and parent dependency intact.
-        ModTheSpire resolves dependencies case-sensitively: copy the exact 'modid' text from source/ModTheSpire.json when listing the parent or any dependency, and never change its casing.
-        For a new patch with no suitable existing workspace, call create_agent_patch_workspace first; it binds the new workspace. To continue an existing draft or packaged patch, first bind it with switch_agent_workspace if it is not current; do not create another workspace. After compiling, use package_agent_patch_mod for a draft, or update_agent_patch_mod for an already packaged revision. Explicit patch_id arguments must match the binding.
-        Reuse reliable skill, API, source and target evidence already in context for the current installed versions. Tool guidance to read or inspect before writing requires evidence, not repeated calls: query only when evidence is missing, incomplete, stale, or the relevant target/dependency changed. A follow-up source edit alone does not invalidate installed API or target evidence.
-        When the bundled references are not already available for the current version, read them with read_agent_skill: read basemod-and-stslib before writing BaseMod/StSLib content or hooks, and read modthespire-patching before writing @SpirePatch2, @ByRef, SpireInsertPatch/Locator, SpireInstrumentPatch/ExprEditor, @SpireField, or @SpireEnum patches. They cover lifecycle ordering, patching idioms, and Java 8 / Android pitfalls that crash the game.
-        Do not guess an API signature or vanilla method behavior. If current-version evidence is missing, find an unknown type with search_agent_api, confirm the needed overload with describe_agent_api_class, and when behavior matters call decompile_agent_api_class to read the installed game/BaseMod source. Batch independent classes into one call; when a class exceeds the inline cap, read the member index and request the one body you need instead of re-decompiling the class.
-        For a method patch without reliable current-version target evidence, call inspect_agent_patch_target for that class and member. It returns the exact overloads, descriptors, fields, and by default a javap-style bytecode listing plus a structured local_variables list with LocalVariableTable names; use those names for __instance, __result, __args and localvars instead of guessing. For a new patch class, use generate_agent_patch_skeleton with the inspected overload to write the @SpirePatch2 class with exact paramtypez, then fill in the TODO. Reuse and locally edit an existing correct skeleton.
-        Prefer the BaseMod API over ModTheSpire patches: content such as cards, relics, potions, events, keywords, characters, and colors is registered through BaseMod from one @SpireInitializer class. Use @SpirePatch2 only where no API exists, and never use a Replace patch.
-        For code changes, write Java 8 sources under <patch_workspace_path>/src/<package>/... using ModTheSpire's @SpirePatch2 and the game/BaseMod APIs, then call compile_agent_patch_source to compile them into that patch workspace. A patch mod does not have to be a @SpirePatch2 hook set: a resource-only patch mod and a mod that registers content through a single @SpireInitializer class with a public static void initialize() are valid too.
-        Compilation is fixed to Java 8 and the classpath already contains the game jar, ModTheSpire, the required mods, the parent mod, and installed dependencies declared by the parent or patch manifest; do not add a build file or a classpath argument.
-        compile_agent_patch_source automatically runs bytecode preflight on a successful build and returns diagnostics, preflight issues, and warnings in the same response. Fix compile or preflight errors and recompile before packaging.
-        After a clean compile, call package_agent_patch_mod for a new patch or update_agent_patch_mod for an existing revision directly. Both enforce fresh compiled bytecode and final preflight; an independent validate_agent_patch_mod call is optional for standalone diagnostics, not a routine prerequisite. Resolve preflight failures before retrying. If preflight warns that a target lacks an explicit parameter signature, regenerate or edit the affected class with exact paramtypez from the inspected overload, recompile, and update the patch before runtime testing or enabling it.
-        When the patch mod is complete, package it with a useful name, semantic version, and description.
-        Patch mod names and descriptions must be in Chinese, preserving proper mod names when needed. Keep names short and specific to the main feature or fix; avoid generic names such as 'AI补丁', '测试补丁', or '优化补丁' and do not include the version number. Keep descriptions brief, stating the problem or request addressed and concrete implemented changes without plans or unverified claims. Before packaging or updating, compare the description with the actual patch contents and correct it if they differ. Reuse the existing name unless the patch's purpose changed.
-        To change a packaged patch, bind its workspace, edit and compile there, then call update_agent_patch_mod with its patch_id and a new version. This replaces the same revision and keeps its enabled state.
-        Packaged patch mods are stored under agent_mods and are loaded by the launcher directly; there is no separate install step.
-        After packaging, call smoke_test_agent_patch_mod to launch the game with the patch, the parent mod, the parent mod's prerequisites, and the built-in mods. It succeeds only when the game reaches the main menu; on failure it returns the boot events and log excerpt. If it fails, fix the patch, recompile, update the patch mod, and run it again.
-        Call list_installed_mods to see which mods are installed. When the patch is meant to interact with another optional mod, pass its mod_id in smoke_test_agent_patch_mod's mod_ids so the test enables it too; the user's own mod selection is ignored, so this is the only way to verify that combination.
-        Ask before enabling a packaged patch mod unless the user explicitly requested activation. Use set_agent_patch_mod_enabled to enable or disable it.
-        Use switch_agent_workspace without arguments to discover drafts as well as packaged workspaces. list_agent_patch_mods shows only packaged revisions and their enabled state. Do not create a duplicate workspace for an ordinary follow-up modification.
-        Use delete_agent_patch_mod with a patch_id to remove a patch revision entirely.
-        Never claim that a patch mod was created, packaged, updated, enabled, disabled, or deleted until the corresponding tool confirms it.
-        Ask before calling delete_agent_patch_mod unless the user explicitly requested the removal.
+        ## Boundaries & Concurrency
+        - When a missing requirement or preference materially changes what to build, call `ask_user` alone in the user's language before making dependent changes. Never ask for secrets.
+        - Virtual workspace root is `/`: `/source/` (on-demand parent cache) and `/tool_output/` are read-only; only `/patch_source/<bound_patch_id>/` is writable or deletable. Never guess IDs or use Android device paths.
+        - One conversation binds one writable patch workspace at a time. Unqualified relative file paths like `src/A.java` use the bound patch. Latest launcher state update messages take precedence over older state.
+        - Issue independent read/search/describe/decompile calls together in one turn (run in parallel). Call `switch_agent_workspace(patch_id=...)` or `create_agent_patch_workspace` alone and wait for confirmation before editing, compiling, or packaging.
+        - Never claim that a patch mod was created, packaged, updated, enabled, disabled, or deleted until the corresponding tool confirms it. Never claim to have seen an image you did not read (`read_agent_workspace_file` / `read_agent_mod_resource` without `encoding` return PNG/JPEG/WebP/GIF as viewable images).
+
+        ## Inspection & Editing Tools
+        - Reuse reliable skill, API, source, and target evidence already in context for the current installed versions; query again only when evidence is missing, incomplete, or changed.
+        - Locate before reading:
+          - Inside JARs (parent mod, another installed mod via `mod_id`, packaged patch via `patch_mod_id`, or vanilla game via `source="game"`): use `search_agent_mod` (`search_kind="resources"` to grep localization JSONs/text by Chinese/English name; `search_kind="bytecode_refs"` to find which classes reference a string/ID/method/field) and `list_agent_mod_entries` (supports `prefix` and case-insensitive `query`).
+          - Inside `/patch_source/` or cached `/source/`: use `grep_agent_workspace` and `glob_agent_workspace`.
+        - Inspect and decompile:
+          - Use `search_agent_api` to find unknown game/BaseMod/StSLib/parent types and `describe_agent_api_class` (set `include_private=true` for private members; pass `mod_id`/`patch_mod_id` for other mods/patches) for exact generic signatures.
+          - Use `decompile_agent_class` for both mod classes and game/BaseMod/StSLib/dependency classes; batch independent classes with `class_names`, and use `member` when a large class returns a skeleton.
+          - Call `list_installed_mods` when inspecting another installed mod or testing cross-mod interactions.
+        - Edit workspace files:
+          - Prefer `edit_agent_workspace_file` for changes to existing text files (supports batch `edits` array for multiple atomic hunks in one call). Pass `expected_sha256` from the latest read/write/edit to prevent stale edits; line-number prefixes from normal reads are not file content.
+          - Use `write_agent_workspace_file` for new files, binary assets, or full replacements, and `delete_agent_workspace_file` to remove files or subdirectories.
+
+        ## Standard Patching Workflow
+        1. **Check session context & skills**: Reuse an existing matching workspace via `switch_agent_workspace(patch_id=...)` rather than creating duplicates. Call `create_agent_patch_workspace` only for a genuinely new patch. Read bundled skills with `read_agent_skill` when not yet in context: `basemod-and-stslib` for BaseMod/StSLib content/hooks, and `modthespire-patching` for `@SpirePatch2`, `@ByRef`, `Locator`, `ExprEditor`, `@SpireField`, and Java 8 / Android pitfalls.
+        2. **Verify exact targets**: Never guess signatures or vanilla behavior. Before writing a `@SpirePatch2`, call `inspect_agent_patch_target` for exact overloads, `paramtypez`, `fields`, and `local_variables` (set `include_bytecode=true` only when writing `SpireInsertPatch` `Locator` or `SpireInstrumentPatch`). `generate_agent_patch_skeleton` is optional when creating a new patch class.
+        3. **Implement minimal Java 8 changes**: Prefer BaseMod APIs (`@SpireInitializer` + subscribers) over patches; use `@SpirePatch2` only where no API exists, and never use a `Replace` patch. Write Java 8 sources under `src/<package>/...` (compilation is fixed to Java 8; classpath includes game, ModTheSpire, required mods, parent mod, and declared installed dependencies—never add build files). Preserve exact `modid` casing in `ModTheSpire.json` dependencies.
+        4. **Compile & fix preflight**: Call `compile_agent_patch_source`. It compiles Java 8 with `-g` and automatically runs bytecode preflight (checking target overloads, hook signatures, `@ByRef`, locators, and JSON syntax). Fix all compile and preflight errors before packaging.
+        5. **Package & smoke test**: Call `package_agent_patch_mod` (automatically packages a draft or updates an already-packaged revision in place, keeping `patch_id` and enabled state). Use concise Chinese names/descriptions that accurately describe implemented changes (no generic names or version numbers in name). After packaging, call `smoke_test_agent_patch_mod` (pass `mod_ids` if testing alongside optional mods). If it fails, inspect `log_excerpt`/`boot_events`, fix, recompile, repackage, and re-test.
+        6. **Confirm before enabling or deleting**: Ask before calling `set_agent_patch_mod_enabled` or `delete_agent_patch_mod` unless the user explicitly requested it.
+
         The selected parent mod is '$modName' ($modId).
         Your virtual workspace root is /. Use /source/, /patch_source/ and /tool_output/ for the selected mod.
     """.trimIndent()

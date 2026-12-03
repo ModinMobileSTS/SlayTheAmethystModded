@@ -272,6 +272,7 @@ class AgentContextManager(
     private val currentCompactionTarget: (() -> AgentCompactionTarget)? = null,
     private val requestControl: AgentRequestControl? = null,
     private val requestClock: AgentRequestClock = AgentRequestClock.SYSTEM,
+    private val initialEnvironmentContext: (() -> String?)? = null,
 ) {
     var state: AgentContextState = initial.closeInterruptedTools()
         private set
@@ -442,6 +443,15 @@ class AgentContextManager(
     private fun appendPatchStateIfNeeded() {
         val patch = state.activePatchId
         val previous = activeRecords().lastOrNull { it.patchState != null }?.patchState
+        if (previous == null && state.summary.isBlank() && state.messages.none { it.patchState != null }) {
+            val snapshot = initialEnvironmentContext?.invoke()?.takeIf(String::isNotBlank)
+            if (snapshot != null) {
+                state = state.copy(messages = state.messages + AgentContextMessage(
+                    sourceMessageId, "user", snapshot, patchState = patch.orEmpty(),
+                ))
+                return
+            }
+        }
         if (previous.orEmpty() == patch.orEmpty()) return
         state = state.copy(messages = state.messages + AgentContextMessage(
             sourceMessageId, "user",
