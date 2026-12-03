@@ -7,16 +7,15 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
-import android.os.PowerManager
-import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
 import io.stamethyst.LauncherActivity
 import io.stamethyst.R
+import io.stamethyst.backend.background.BackgroundExecutionLock
+import io.stamethyst.backend.background.ForegroundServiceSupport
 import io.stamethyst.backend.llm.AgentToolExecutionEvent
 import io.stamethyst.backend.llm.AgentExecutionStep
 import io.stamethyst.backend.llm.AgentQuestionDismissed
@@ -122,6 +121,8 @@ class AiAgentExecutionService : Service() {
         private const val MIN_WAKE_LOCK_LEASE_MS = 5 * 60_000L
 
         private val runningJobs = AiAgentRunningJobs()
+        @Volatile
+        private var runningService: AiAgentExecutionService? = null
         private val mutableOutputSpeeds = kotlinx.coroutines.flow.MutableStateFlow<Map<Pair<String, String>, Double>>(emptyMap())
         internal val outputSpeeds: kotlinx.coroutines.flow.StateFlow<Map<Pair<String, String>, Double>> = mutableOutputSpeeds
         private val mutableQuestionOwner = kotlinx.coroutines.flow.MutableStateFlow<EditorQuestionOwner?>(null)
@@ -149,58 +150,145 @@ class AiAgentExecutionService : Service() {
                 putExtra(EXTRA_MOD_ID, job.modId)
             }
             runningJobs.add(job.jobId, job.editorRoute())
-            try {
-                ContextCompat.startForegroundService(context.applicationContext, intent)
-            } catch (error: Throwable) {
-                runningJobs.remove(job.jobId)
-                throw error
-            }
+            ForegroundServiceSupport.startForegroundServiceCompat(context.applicationContext, intent)
+                .onFailure { error ->
+                    runningJobs.remove(job.jobId)
+                    throw error
+                }
         }
 
         internal fun cancel(context: Context, jobId: String, modId: String) {
-            val intent = Intent(context.applicationContext, AiAgentExecutionService::class.java).apply {
+            val appContext = context.applicationContext
+            val active = runningService
+            if (active != null) {
+                Handler(active.mainLooper).post {
+                    runCatching { active.cancelJob(jobId, modId, 0) }
+                        .onFailure { Log.w(LOG_TAG, "Failed to cancel AI job $jobId", it) }
+                }
+                return
+            }
+            val intent = Intent(appContext, AiAgentExecutionService::class.java).apply {
                 action = ACTION_CANCEL
                 putExtra(EXTRA_JOB_ID, jobId)
                 putExtra(EXTRA_MOD_ID, modId)
             }
-            context.applicationContext.startService(intent)
+            if (!ForegroundServiceSupport.safeStartService(appContext, intent, LOG_TAG, "cancel")) {
+                cancelStoredJobWithoutService(appContext, jobId, modId)
+            }
+        }
+
+        private fun cancelStoredJobWithoutService(appContext: Context, jobId: String, modId: String) {
+            runCatching {
+                val jobStore = AiAgentJobStore(appContext, modId)
+                val job = jobStore.find(jobId)
+                if (job != null && job.status == AiAgentJobStatus.RUNNING) {
+                    val message = appContext.getString(R.string.ai_mod_editor_error_stopped)
+                    val conversationStore = AiConversationStore(
+                        RuntimePaths.agentModConversationsRoot(
+                            appContext,
+                            AgentPatchModManager.parentModSegment(modId),
+                        ),
+                    )
+                    conversationStore.updateMessage(
+                        job.conversationId,
+                        job.assistantMessageId,
+                        includeExecutionSteps = true,
+                    ) {
+                        it.withExecutionProblem(message, AgentStepStatus.CANCELLED)
+                            .copy(streaming = false, failed = true, retryMessage = "", errorMessage = message)
+                    }
+                    jobStore.update(job.jobId) {
+                        it.copy(status = AiAgentJobStatus.CANCELLED, errorMessage = message)
+                    }
+                }
+            }.onFailure { Log.w(LOG_TAG, "Failed to cancel stored AI job $jobId outside service", it) }
+            runningJobs.remove(jobId)
         }
     }
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val workerLock = Any()
+    private val executionLock by lazy {
+        BackgroundExecutionLock(
+            context = this,
+            tagSuffix = "ai-agent",
+            logTag = LOG_TAG,
+            leaseMsProvider = ::wakeLockLease,
+            renewIntervalMs = WAKE_LOCK_RENEW_INTERVAL_MS,
+        )
+    }
+    @Volatile
     private var workerThread: Thread? = null
+    @Volatile
     private var workerJobId: String? = null
+    @Volatile
     private var workerModId: String? = null
+    @Volatile
     private var workerJob: AiAgentJobRecord? = null
+    @Volatile
+    private var lastStartId: Int = 0
+    @Volatile
+    private var followUpScheduled: Boolean = false
     @Volatile
     private var cancellationRequested = false
     @Volatile
     private var serviceDestroyed = false
     @Volatile
     private var workerRequestControl: io.stamethyst.backend.llm.AgentRequestControl? = null
-    @Volatile
-    private var wakeLock: PowerManager.WakeLock? = null
-    @Volatile
-    private var wifiLock: WifiManager.WifiLock? = null
-    @Volatile
-    private var wakeLockRenewedAtMs = 0L
-    private var wakeLockLeaseMs = MIN_WAKE_LOCK_LEASE_MS
-    private val wakeLockLock = Any()
+
+    override fun onCreate() {
+        super.onCreate()
+        runningService = this
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val safeIntent = intent ?: return START_NOT_STICKY
+        if (startId > 0) {
+            lastStartId = startId
+        }
+        val safeIntent = intent ?: run {
+            stopWhenIdle(startId)
+            return START_NOT_STICKY
+        }
         val jobId = safeIntent.getStringExtra(EXTRA_JOB_ID).orEmpty()
         val modId = safeIntent.getStringExtra(EXTRA_MOD_ID).orEmpty()
-        if (jobId.isBlank() || modId.isBlank()) return START_NOT_STICKY
 
-        ensureNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification("正在准备 AI 任务"))
+        // Fulfill Android's startForegroundService() contract before validating extras so a
+        // malformed ACTION_RUN intent never crashes the process with a 5-second FGS timeout.
+        if (safeIntent.action == ACTION_RUN) {
+            ensureNotificationChannel()
+            val foregroundResult = ForegroundServiceSupport.startForegroundDataSync(
+                service = this,
+                notificationId = NOTIFICATION_ID,
+                notification = buildNotification("正在准备 AI 任务"),
+            )
+            if (foregroundResult.isFailure) {
+                Log.w(LOG_TAG, "Unable to enter foreground for AI job $jobId", foregroundResult.exceptionOrNull())
+                if (jobId.isNotBlank()) {
+                    runningJobs.remove(jobId)
+                    if (modId.isNotBlank()) {
+                        runCatching {
+                            val store = AiAgentJobStore(applicationContext, modId)
+                            store.find(jobId)?.let {
+                                markFailed(it, store, foregroundResult.exceptionOrNull()?.message ?: "Foreground start rejected")
+                            }
+                        }
+                    }
+                }
+                stopWhenIdle(startId)
+                return START_NOT_STICKY
+            }
+        }
+        if (jobId.isBlank() || modId.isBlank()) {
+            stopWhenIdle(startId)
+            return START_NOT_STICKY
+        }
+
         // Storage failures must not escape onStartCommand: an uncaught exception here takes the
         // whole launcher process down. Report the job as failed and leave the app alive instead.
         when (safeIntent.action) {
-            ACTION_CANCEL -> runCatching { cancelJob(jobId, modId) }
+            ACTION_CANCEL -> runCatching { cancelJob(jobId, modId, startId) }
                 .onFailure { Log.w(LOG_TAG, "Failed to cancel AI job $jobId", it) }
             ACTION_RUN -> runCatching { startJob(jobId, modId, startId) }
                 .onFailure { error ->
@@ -214,30 +302,56 @@ class AiAgentExecutionService : Service() {
                     }.onFailure { Log.w(LOG_TAG, "Failed to record AI job failure $jobId", it) }
                     stopWhenIdle(startId)
                 }
+            else -> stopWhenIdle(startId)
         }
         return START_NOT_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(LOG_TAG, "Foreground dataSync timeout reached (startId=$startId, fgsType=$fgsType); cancelling AI job")
+        cancellationRequested = true
+        workerRequestControl?.cancel("AI foreground service timeout")
+        synchronized(workerLock) {
+            followUpScheduled = false
+            workerThread?.interrupt()
+        }
+        releaseWakeLock()
+        ForegroundServiceSupport.stopForegroundRemoveCompat(this)
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
+        if (runningService === this) runningService = null
         serviceDestroyed = true
         workerRequestControl?.cancel("AI service destroyed")
-        workerJob = null
-        workerJobId?.let(runningJobs::remove)
-        workerThread?.interrupt()
-        workerThread = null
-        workerJobId = null
+        val threadToInterrupt: Thread?
+        val jobIdToRelease: String?
+        synchronized(workerLock) {
+            followUpScheduled = false
+            threadToInterrupt = workerThread
+            jobIdToRelease = workerJobId
+            workerThread = null
+            workerJobId = null
+            workerModId = null
+            workerJob = null
+        }
+        jobIdToRelease?.let(runningJobs::remove)
+        threadToInterrupt?.interrupt()
         releaseWakeLock()
         super.onDestroy()
     }
 
     private fun startJob(jobId: String, modId: String, startId: Int) {
-        if (workerThread != null) {
-            if (workerJobId != jobId) {
-                val store = AiAgentJobStore(applicationContext, modId)
-                store.find(jobId)?.let { markFailed(it, store, "Another AI task is running.") }
-                runningJobs.remove(jobId)
+        synchronized(workerLock) {
+            followUpScheduled = false
+            if (workerThread != null) {
+                if (workerJobId != jobId) {
+                    val store = AiAgentJobStore(applicationContext, modId)
+                    store.find(jobId)?.let { markFailed(it, store, "Another AI task is running.") }
+                    runningJobs.remove(jobId)
+                }
+                return
             }
-            return
         }
         val jobStore = AiAgentJobStore(applicationContext, modId)
         val job = jobStore.find(jobId) ?: run {
@@ -253,17 +367,9 @@ class AiAgentExecutionService : Service() {
 
         cancellationRequested = false
         serviceDestroyed = false
-        workerJobId = jobId
-        workerModId = modId
-        workerJob = job
-        runningJobs.add(jobId, job.editorRoute())
-        acquireWakeLock()
-        updateNotification("正在执行 AI 任务")
         val requestControl = io.stamethyst.backend.llm.AgentRequestControl()
-        workerRequestControl = requestControl
         val questionOwner = EditorQuestionOwner(job.modId, job.conversationId, requestControl.userQuestions)
-        mutableQuestionOwner.value = questionOwner
-        workerThread = thread(start = false, name = "STS-AiAgent-$jobId") {
+        val createdThread = thread(start = false, name = "STS-AiAgent-$jobId") {
             try {
                 runJob(job, jobStore, startId, requestControl)
             } catch (error: Throwable) {
@@ -274,18 +380,36 @@ class AiAgentExecutionService : Service() {
                 mutableQuestionOwner.compareAndSet(questionOwner, null)
             }
         }
-        workerThread?.start()
+        synchronized(workerLock) {
+            if (workerThread != null) {
+                requestControl.close()
+                return
+            }
+            workerJobId = jobId
+            workerModId = modId
+            workerJob = job
+            workerRequestControl = requestControl
+            workerThread = createdThread
+        }
+        runningJobs.add(jobId, job.editorRoute())
+        acquireWakeLock()
+        updateNotification("正在执行 AI 任务")
+        mutableQuestionOwner.value = questionOwner
+        createdThread.start()
     }
 
     internal fun cancelRunningJob(jobId: String): Boolean {
-        if (workerJobId != jobId) return false
-        cancellationRequested = true
+        val threadToInterrupt = synchronized(workerLock) {
+            if (workerJobId != jobId) return false
+            cancellationRequested = true
+            workerThread
+        }
         workerRequestControl?.cancel("AI task stopped")
-        workerThread?.interrupt()
+        threadToInterrupt?.interrupt()
         return true
     }
 
-    private fun cancelJob(jobId: String, modId: String) {
+    private fun cancelJob(jobId: String, modId: String, startId: Int) {
         if (cancelRunningJob(jobId)) {
             updateNotification("正在停止 AI 任务")
             return
@@ -293,7 +417,7 @@ class AiAgentExecutionService : Service() {
         val jobStore = AiAgentJobStore(applicationContext, modId)
         val job = jobStore.find(jobId) ?: run {
             runningJobs.remove(jobId)
-            stopWhenIdle(0)
+            stopWhenIdle(startId)
             return
         }
         if (job.status == AiAgentJobStatus.RUNNING) {
@@ -302,7 +426,7 @@ class AiAgentExecutionService : Service() {
         runningJobs.remove(jobId)
         // stopWhenIdle also releases the lease; this keeps the ordering explicit for the case where
         // the service never started this job and therefore never owned a worker thread.
-        stopWhenIdle(0)
+        stopWhenIdle(startId)
     }
 
     private fun runJob(
@@ -368,10 +492,8 @@ class AiAgentExecutionService : Service() {
                 releaseWakeLock()
             },
             onQuestionAnswered = {
-                synchronized(wakeLockLock) {
-                    checkActive()
-                    acquireWakeLock()
-                }
+                checkActive()
+                acquireWakeLock()
                 updateNotification("AI 正在处理 ${job.modName}")
             },
             context = applicationContext,
@@ -629,12 +751,16 @@ class AiAgentExecutionService : Service() {
     }
 
     private fun finishWorker(jobId: String, startId: Int) {
-        val finishedJob = workerJob
+        val finishedJob = synchronized(workerLock) {
+            val current = workerJob
+            workerThread = null
+            workerJobId = null
+            workerModId = null
+            workerJob = null
+            workerRequestControl = null
+            current
+        }
         runningJobs.remove(jobId)
-        workerThread = null
-        workerJobId = null
-        workerModId = null
-        workerJob = null
         // Close the final-check/admission race even when no editor is observing the database.
         if (!serviceDestroyed && !cancellationRequested && finishedJob != null) {
             val store = AiAgentJobStore(applicationContext, finishedJob.modId)
@@ -646,7 +772,10 @@ class AiAgentExecutionService : Service() {
                     val next = finishedJob.copy(jobId = nextId,
                         status = AiAgentJobStatus.RUNNING, updatedAtMillis = System.currentTimeMillis())
                     store.upsert(next)
-                    android.os.Handler(mainLooper).post { startJob(next.jobId, next.modId, startId) }
+                    synchronized(workerLock) {
+                        followUpScheduled = true
+                    }
+                    Handler(mainLooper).post { startJob(next.jobId, next.modId, startId) }
                     return
                 }
             }
@@ -656,66 +785,10 @@ class AiAgentExecutionService : Service() {
     }
 
     /**
-     * Holds a partial wake lock during active execution, not while waiting for the user.
-     *
-     * The agent is a foreground service, which keeps the process alive but not the CPU: with the
-     * screen off the device can still enter Doze, which suspends the network and freezes the
-     * worker thread mid-request. The lease is bounded rather than held forever, so a crashed or
-     * wedged run cannot drain the battery indefinitely; [renewWakeLockIfDue] keeps pushing the
-     * expiry forward while the job demonstrably keeps making progress.
+     * Holds a partial wake lock + Wi-Fi lock during active execution, not while waiting for the user.
      */
     private fun acquireWakeLock() {
-        synchronized(wakeLockLock) {
-            releaseWakeLockLocked()
-            wakeLockLeaseMs = wakeLockLease()
-            wakeLockRenewedAtMs = SystemClock.elapsedRealtime()
-            runCatching {
-                val powerManager = getSystemService(PowerManager::class.java)
-                if (powerManager != null) {
-                    wakeLock = powerManager
-                        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:ai-agent")
-                        .apply {
-                            setReferenceCounted(false)
-                            acquire(wakeLockLeaseMs)
-                        }
-                }
-            }.onFailure {
-                Log.w(LOG_TAG, "Unable to acquire the AI agent wake lock", it)
-                wakeLock = null
-            }
-            // Independent of the CPU lock: a device without a working PowerManager still benefits
-            // from keeping the radio awake, and a radio failure must not cost us the CPU lock.
-            acquireWifiLock()
-        }
-    }
-
-    /**
-     * Keeps the Wi-Fi radio out of power save while a job runs.
-     *
-     * A `PARTIAL_WAKE_LOCK` only holds the CPU. When the screen turns off the platform is free to
-     * put the Wi-Fi radio into power save, which drops or tears down established sockets even
-     * though the process is still running and its notification is still posted. `WIFI_MODE_FULL_HIGH_PERF`
-     * is the mode that keeps a long-lived connection usable; `WIFI_MODE_FULL` defers to the
-     * regular power-save policy and does not fix this.
-     *
-     * The lock is held during active execution and released with the wake lock, but it is not renewed
-     * separately: Android releases it when the acquiring process dies, so a crash cannot leak it.
-     */
-    @Suppress("DEPRECATION")
-    private fun acquireWifiLock() {
-        runCatching {
-            val manager = applicationContext.getSystemService(WifiManager::class.java)
-                ?: return
-            val lock = manager.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "$packageName:ai-agent")
-            lock.setReferenceCounted(false)
-            lock.acquire()
-            wifiLock = lock
-        }.onFailure {
-            // Some devices reject a high-perf lock without the location permission group. The run
-            // is still worth attempting: the network retry path below recovers from the abort.
-            Log.w(LOG_TAG, "Unable to acquire the AI agent Wi-Fi lock", it)
-            wifiLock = null
-        }
+        executionLock.acquire()
     }
 
     /**
@@ -731,40 +804,23 @@ class AiAgentExecutionService : Service() {
     }
 
     private fun renewWakeLockIfDue(nowMs: Long) {
-        if (nowMs - wakeLockRenewedAtMs < WAKE_LOCK_RENEW_INTERVAL_MS) return
-        synchronized(wakeLockLock) {
-            val lock = wakeLock ?: return
-            if (nowMs - wakeLockRenewedAtMs < WAKE_LOCK_RENEW_INTERVAL_MS) return
-            wakeLockRenewedAtMs = nowMs
-            runCatching {
-                // Bounded leases cannot be extended in place, so renew by replacing the lease.
-                if (lock.isHeld) lock.release()
-                lock.acquire(wakeLockLeaseMs)
-            }.onFailure { Log.w(LOG_TAG, "Unable to renew the AI agent wake lock", it) }
-        }
+        executionLock.renewIfDue(nowMs)
     }
 
-    private fun releaseWakeLock() = synchronized(wakeLockLock) { releaseWakeLockLocked() }
-
-    private fun releaseWakeLockLocked() {
-        wifiLock?.let { lock ->
-            wifiLock = null
-            runCatching { lock.takeIf { it.isHeld }?.release() }
-                .onFailure { Log.w(LOG_TAG, "Unable to release the AI agent Wi-Fi lock", it) }
-        }
-        val lock = wakeLock ?: return
-        wakeLock = null
-        runCatching { lock.takeIf { it.isHeld }?.release() }
-            .onFailure { Log.w(LOG_TAG, "Unable to release the AI agent wake lock", it) }
+    private fun releaseWakeLock() {
+        executionLock.release()
     }
 
     private fun stopWhenIdle(startId: Int) {
-        if (workerThread != null) return
+        synchronized(workerLock) {
+            if (workerThread != null || followUpScheduled) return
+        }
         // Every idle exit funnels through here, so the lease cannot outlive the run even on paths
         // that do not call finishWorker (cancel of a job this service never started).
         releaseWakeLock()
-        stopForeground(true)
-        if (startId > 0) stopSelfResult(startId) else stopSelf()
+        ForegroundServiceSupport.stopForegroundRemoveCompat(this)
+        val effectiveStartId = if (startId > 0) startId else lastStartId
+        if (effectiveStartId > 0) stopSelfResult(effectiveStartId) else stopSelf()
     }
 
     private fun conversationStore(modId: String): AiConversationStore = AiConversationStore(

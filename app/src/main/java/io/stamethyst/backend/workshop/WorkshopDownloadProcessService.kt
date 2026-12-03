@@ -15,6 +15,8 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import io.stamethyst.R
 import io.stamethyst.LauncherActivity
+import io.stamethyst.backend.background.BackgroundExecutionLock
+import io.stamethyst.backend.background.ForegroundServiceSupport
 import io.stamethyst.backend.notify.ForegroundNotificationIds
 import io.stamethyst.ui.main.NewlyImportedModHighlightStore
 import io.stamethyst.ui.preferences.LauncherPreferences
@@ -103,19 +105,15 @@ class WorkshopDownloadProcessService : Service() {
 
         fun start(context: Context, details: WorkshopItemDetails, receiver: ResultReceiver? = null): Boolean {
             val appContext = context.applicationContext
-            return try {
-                val intent = downloadIntent(appContext, details, receiver)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    appContext.startForegroundService(intent)
-                } else {
-                    appContext.startService(intent)
-                }
-                true
-            } catch (error: IllegalStateException) {
-                if (!isForegroundServiceStartRejected(error)) throw error
-                Log.w(TAG, "Workshop download service start deferred until the launcher is visible", error)
-                false
-            }
+            val intent = downloadIntent(appContext, details, receiver)
+            return ForegroundServiceSupport.startForegroundServiceCompat(appContext, intent).fold(
+                onSuccess = { true },
+                onFailure = { error ->
+                    if (!ForegroundServiceSupport.isForegroundServiceStartRejected(error)) throw error
+                    Log.w(TAG, "Workshop download service start deferred until the launcher is visible", error)
+                    false
+                },
+            )
         }
 
         fun start(context: Context, summary: WorkshopItemSummary, receiver: ResultReceiver? = null) {
@@ -129,9 +127,10 @@ class WorkshopDownloadProcessService : Service() {
 
             // A running foreground service can continue its own queue without asking Android to
             // start another foreground service from a worker thread after the old worker exits.
-            runningService?.let { service ->
-                service.startClaimedTasks(claimedTasks)
-                return
+            runningService?.takeUnless { it.destroying }?.let { service ->
+                if (service.startClaimedTasks(claimedTasks)) {
+                    return
+                }
             }
 
             claimedTasks.forEach { task ->
@@ -152,11 +151,6 @@ class WorkshopDownloadProcessService : Service() {
             putExtra(EXTRA_RESULT_RECEIVER, receiver)
             putExtra(EXTRA_APP_ID, details.summary.appId.toString())
             putExtra(EXTRA_PUBLISHED_FILE_ID, details.summary.publishedFileId.toString())
-        }
-
-        private fun isForegroundServiceStartRejected(error: IllegalStateException): Boolean {
-            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-                error.javaClass.name == "android.app.ForegroundServiceStartNotAllowedException"
         }
 
         private fun WorkshopDownloadTaskStore.requeueAfterDeferredStart(publishedFileId: ULong) {
@@ -227,15 +221,68 @@ class WorkshopDownloadProcessService : Service() {
                 putExtra(EXTRA_PUBLISHED_FILE_ID, publishedFileId.toString())
                 putExtra(EXTRA_RESULT_RECEIVER, receiver)
             }
-            appContext.startService(intent)
+            val active = runningService?.takeUnless { it.destroying }
+            if (active != null) {
+                active.handleControlIntent(intent)
+                return
+            }
+            if (!ForegroundServiceSupport.safeStartService(appContext, intent, TAG, action)) {
+                val stopReason = if (action == ACTION_PAUSE) StopReason.Pause else StopReason.Cancel
+                applyControlWithoutWorker(appContext, appId, publishedFileId, stopReason)
+            }
+        }
+
+        private fun applyControlWithoutWorker(
+            appContext: Context,
+            appId: UInt,
+            publishedFileId: ULong,
+            stopReason: StopReason,
+        ) {
+            val taskStore = WorkshopDownloadTaskStore(appContext)
+            when (stopReason) {
+                StopReason.Pause -> {
+                    taskStore.update(publishedFileId) {
+                        it.copy(
+                            status = WorkshopDownloadTaskStatus.Paused,
+                            message = "下载已暂停",
+                            updatedAtMillis = System.currentTimeMillis(),
+                            preservePartialDownload = true,
+                        )
+                    }
+                    WorkshopMetadataStore(appContext).updateState(
+                        appId = appId,
+                        publishedFileId = publishedFileId,
+                        state = WorkshopModCardState.DownloadPaused,
+                        statusText = "下载已暂停",
+                    )
+                }
+                StopReason.Cancel -> {
+                    taskStore.removeAndMarkDeleted(publishedFileId)
+                    WorkshopMetadataStore(appContext).restoreInstalledOrRemove(appId, publishedFileId)
+                    RuntimePaths.workshopItemDirs(appContext, appId, publishedFileId)
+                        .forEach { it.deleteRecursively() }
+                }
+            }
         }
     }
+
+    private val lifecycleLock = Any()
+    private val executionLock by lazy {
+        BackgroundExecutionLock(this, tagSuffix = "workshop-download", logTag = TAG)
+    }
+
+    @Volatile
+    private var lastStartId: Int = 0
+
+    @Volatile
+    private var destroying: Boolean = false
 
     @Volatile
     private var workerThreads: MutableMap<String, Thread> = ConcurrentHashMap()
 
     override fun onCreate() {
         super.onCreate()
+        destroying = false
         runningService = this
     }
 
@@ -245,18 +292,42 @@ class WorkshopDownloadProcessService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val safeIntent = intent ?: return START_NOT_STICKY
-        if (safeIntent.action == ACTION_PAUSE || safeIntent.action == ACTION_CANCEL) {
-            handleControlIntent(safeIntent)
+        if (startId > 0) {
+            lastStartId = startId
+        }
+        val safeIntent = intent ?: run {
+            stopIfIdle()
             return START_NOT_STICKY
         }
-        if (safeIntent.action != ACTION_DOWNLOAD) return START_NOT_STICKY
+        if (safeIntent.action == ACTION_PAUSE || safeIntent.action == ACTION_CANCEL) {
+            handleControlIntent(safeIntent)
+            stopIfIdle()
+            return START_NOT_STICKY
+        }
+        if (safeIntent.action != ACTION_DOWNLOAD) {
+            stopIfIdle()
+            return START_NOT_STICKY
+        }
 
         val receiver = extractResultReceiver(safeIntent)
-        startForeground(NOTIFICATION_ID, buildNotification("准备下载"))
+        val foregroundResult = ForegroundServiceSupport.startForegroundDataSync(
+            service = this,
+            notificationId = NOTIFICATION_ID,
+            notification = buildNotification("准备下载"),
+        )
+        if (foregroundResult.isFailure) {
+            Log.w(TAG, "Unable to enter foreground for Workshop download", foregroundResult.exceptionOrNull())
+            safeIntent.publishedFileIdOrNull()?.let { publishedFileId ->
+                if (!isActiveDownload(publishedFileId)) {
+                    WorkshopDownloadTaskStore(applicationContext).requeueAfterDeferredStart(publishedFileId)
+                }
+            }
+            stopIfIdle()
+            return START_NOT_STICKY
+        }
         val requestedDownloadKey = safeIntent.downloadKeyOrNull()
         if (requestedDownloadKey != null && workerThreads.containsKey(requestedDownloadKey)) {
-            startForeground(NOTIFICATION_ID, buildNotification("下载正在进行"))
+            updateNotification("下载正在进行")
             receiver?.send(RESULT_PROGRESS, Bundle().apply {
                 putString(EXTRA_MESSAGE, "下载已在后台进行中")
                 putString(EXTRA_TASK_STATUS, "Downloading")
@@ -269,10 +340,7 @@ class WorkshopDownloadProcessService : Service() {
                 val deferredTask = deferredTaskStore.find(publishedFileId)
                 if (deferredTask != null && WorkshopDownloadBlocklist.isBlocked(deferredTask.details.summary)) {
                     cancelBlockedTask(deferredTaskStore, deferredTask, receiver)
-                    if (workerThreads.isEmpty()) {
-                        stopForegroundCompat()
-                        stopSelf()
-                    }
+                    stopIfIdle()
                     return START_NOT_STICKY
                 }
                 deferredTaskStore.update(publishedFileId) { task ->
@@ -291,44 +359,30 @@ class WorkshopDownloadProcessService : Service() {
                 putString(EXTRA_MESSAGE, "等待下载")
                 putString(EXTRA_TASK_STATUS, "Queued")
             })
-            if (workerThreads.isEmpty()) {
-                stopForegroundCompat()
-                stopSelf()
-            }
+            stopIfIdle()
             return START_NOT_STICKY
         }
 
         val startingTaskStore = WorkshopDownloadTaskStore(applicationContext)
         val requestedPublishedFileId = safeIntent.publishedFileIdOrNull()
         if (requestedPublishedFileId == null) {
-            if (workerThreads.isEmpty()) {
-                stopForegroundCompat()
-                stopSelf()
-            }
+            stopIfIdle()
             return START_NOT_STICKY
         }
         val startingTask = startingTaskStore.find(requestedPublishedFileId)
         if (startingTask == null) {
-            if (workerThreads.isEmpty()) {
-                stopForegroundCompat()
-                stopSelf()
-            }
+            stopIfIdle()
             return START_NOT_STICKY
         }
         if (startingTaskStore.isMarkedDeleted(startingTask.publishedFileId) || !startingTask.status.canStartDownload()) {
-            if (workerThreads.isEmpty()) {
-                stopForegroundCompat()
-                stopSelf()
-            }
+            stopIfIdle()
             return START_NOT_STICKY
         }
         if (WorkshopDownloadBlocklist.isBlocked(startingTask.details.summary)) {
             cancelBlockedTask(startingTaskStore, startingTask, receiver)
-            if (workerThreads.isEmpty()) {
-                stopForegroundCompat()
-                stopSelf()
-            }
+            // Claim the next queued task before deciding whether to tear down this foreground service.
             startNextQueued(applicationContext)
+            stopIfIdle()
             return START_NOT_STICKY
         }
         val rateLimitStore = WorkshopSteamRateLimitStore(applicationContext)
@@ -340,10 +394,7 @@ class WorkshopDownloadProcessService : Service() {
                 message = rateLimitStore.cooldownMessage(),
                 receiver = receiver,
             )
-            if (workerThreads.isEmpty()) {
-                stopForegroundCompat()
-                stopSelf()
-            }
+            stopIfIdle()
             return START_NOT_STICKY
         }
         val startingDetails = startingTask.details
@@ -360,14 +411,35 @@ class WorkshopDownloadProcessService : Service() {
         requestedStops.remove(activeDownloadKey)
         touchActiveDownloadMarker(startingDetails.summary.publishedFileId)
         val thread = Thread({ runDownload(startId, safeIntent, receiver) }, "STS-WorkshopDownload-$activeDownloadKey")
-        workerThreads[activeDownloadKey] = thread
-        activeDownloadKeySnapshot = workerThreads.keys.toSet()
+        synchronized(lifecycleLock) {
+            if (destroying) {
+                startingTaskStore.requeueAfterDeferredStart(startingDetails.summary.publishedFileId)
+                return START_NOT_STICKY
+            }
+            workerThreads[activeDownloadKey] = thread
+            activeDownloadKeySnapshot = workerThreads.keys.toSet()
+            executionLock.ensureHeld()
+        }
         thread.start()
-        return START_REDELIVER_INTENT
+        return START_NOT_STICKY
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground dataSync timeout reached (startId=$startId, fgsType=$fgsType); pausing active downloads")
+        val threads = workerThreads.values.toList()
+        workerThreads.keys.forEach { key -> requestedStops[key] = StopReason.Pause }
+        activeServices.values.forEach { it.cancelActiveCalls() }
+        threads.forEach { it.interrupt() }
+        executionLock.release()
+        stopForegroundCompat()
+        stopSelf(startId)
     }
 
     override fun onDestroy() {
-        if (runningService === this) runningService = null
+        synchronized(lifecycleLock) {
+            destroying = true
+            if (runningService === this) runningService = null
+        }
         val threads = workerThreads.values.toList()
         activeServices.values.forEach { it.cancelActiveCalls() }
         activeServices.clear()
@@ -376,6 +448,7 @@ class WorkshopDownloadProcessService : Service() {
         threads.forEach { thread ->
             thread.interrupt()
         }
+        executionLock.release()
         super.onDestroy()
     }
 
@@ -395,31 +468,7 @@ class WorkshopDownloadProcessService : Service() {
     private fun handleControlWithoutWorker(intent: Intent, stopReason: StopReason) {
         val appId = intent.getStringExtra(EXTRA_APP_ID)?.toUIntOrNull() ?: return
         val publishedFileId = intent.publishedFileIdOrNull() ?: return
-        val taskStore = WorkshopDownloadTaskStore(applicationContext)
-        when (stopReason) {
-            StopReason.Pause -> {
-                taskStore.update(publishedFileId) {
-                    it.copy(
-                        status = WorkshopDownloadTaskStatus.Paused,
-                        message = "下载已暂停",
-                        updatedAtMillis = System.currentTimeMillis(),
-                        preservePartialDownload = true,
-                    )
-                }
-                WorkshopMetadataStore(applicationContext).updateState(
-                    appId = appId,
-                    publishedFileId = publishedFileId,
-                    state = WorkshopModCardState.DownloadPaused,
-                    statusText = "下载已暂停",
-                )
-            }
-            StopReason.Cancel -> {
-                taskStore.removeAndMarkDeleted(publishedFileId)
-                WorkshopMetadataStore(applicationContext).restoreInstalledOrRemove(appId, publishedFileId)
-                RuntimePaths.workshopItemDirs(applicationContext, appId, publishedFileId)
-                    .forEach { it.deleteRecursively() }
-            }
-        }
+        applyControlWithoutWorker(applicationContext, appId, publishedFileId, stopReason)
     }
 
     private fun runDownload(startId: Int, intent: Intent, receiver: ResultReceiver?) {
@@ -435,11 +484,8 @@ class WorkshopDownloadProcessService : Service() {
             activeServices.remove(downloadKey)
             requestedStops.remove(downloadKey)
             activeDownloadKeySnapshot = workerThreads.keys.toSet()
-            if (workerThreads.isEmpty()) {
-                stopForegroundCompat()
-                stopSelf()
-            }
             startNextQueued(applicationContext)
+            stopIfIdle()
             return
         }
         var details = loadedDetails
@@ -595,7 +641,8 @@ class WorkshopDownloadProcessService : Service() {
                         is WorkshopDownloadEvent.StateChanged -> {
                             if (taskStore.isMarkedDeleted(details.summary.publishedFileId)) return@collect
                             val message = event.state.displayText()
-                            updateNotification(message)
+                            executionLock.renewIfDue()
+        updateNotification(message)
                             if (event.state == WorkshopDownloadState.Success) {
                                 rememberCompletedJarBeforeFinalization(
                                     metadataStore = metadataStore,
@@ -987,15 +1034,17 @@ class WorkshopDownloadProcessService : Service() {
             requestedStops.remove(downloadKey)
             activeDownloadKeySnapshot = workerThreads.keys.toSet()
             startNextQueued(applicationContext)
-            if (workerThreads.isEmpty()) {
-                stopForegroundCompat()
-                stopSelf()
-            }
+            stopIfIdle()
         }
     }
 
-    private fun startClaimedTasks(tasks: List<WorkshopDownloadTaskRecord>) {
+    private fun startClaimedTasks(tasks: List<WorkshopDownloadTaskRecord>): Boolean {
+        if (destroying) return false
         tasks.forEach { task ->
+            if (destroying) {
+                WorkshopDownloadTaskStore(applicationContext).requeueAfterDeferredStart(task.publishedFileId)
+                return@forEach
+            }
             runCatching {
                 onStartCommand(
                     Intent(applicationContext, WorkshopDownloadProcessService::class.java).apply {
@@ -1008,6 +1057,26 @@ class WorkshopDownloadProcessService : Service() {
                 )
             }.onFailure { error ->
                 WorkshopDownloadTaskStore(applicationContext).markStartFailure(task, error)
+            }
+        }
+        return true
+    }
+
+    private fun stopIfIdle() {
+        synchronized(lifecycleLock) {
+            if (workerThreads.isNotEmpty() || destroying) return
+            executionLock.release()
+            stopForegroundCompat()
+            val stopId = lastStartId
+            val stopped = if (stopId > 0) {
+                stopSelfResult(stopId)
+            } else {
+                stopSelf()
+                true
+            }
+            if (stopped) {
+                destroying = true
+                if (runningService === this) runningService = null
             }
         }
     }
@@ -1084,6 +1153,7 @@ class WorkshopDownloadProcessService : Service() {
                 try {
                     Thread.sleep(ACTIVE_MARKER_HEARTBEAT_MS)
                     touchActiveDownloadMarker(publishedFileId)
+                    executionLock.renewIfDue()
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
                 }
@@ -1145,6 +1215,7 @@ class WorkshopDownloadProcessService : Service() {
         progress: WorkshopDownloadProgress? = null,
         progressPercent: Int? = null,
     ) {
+        executionLock.renewIfDue()
         updateNotification(message)
         receiver?.send(
             RESULT_PROGRESS,
@@ -1426,12 +1497,7 @@ class WorkshopDownloadProcessService : Service() {
     }
 
     private fun stopForegroundCompat() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
-        }
+        ForegroundServiceSupport.stopForegroundRemoveCompat(this)
     }
 
     private enum class StopReason { Pause, Cancel }
