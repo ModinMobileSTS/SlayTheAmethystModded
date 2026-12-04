@@ -55,6 +55,14 @@
 # obfuscating or removing the fields changes the wire names or leaves Jackson
 # with no properties (notably StreamOptions.includeUsage).
 -keep class dev.langchain4j.model.openai.internal.** { *; }
+
+# Jackson identifies its built-in serializers, deserializers, and key deserializers
+# at runtime via @JacksonStdImpl (ClassUtil.isJacksonStdImpl). R8 full mode strips
+# RuntimeVisibleAnnotations from non-kept classes, which breaks untyped Map/List
+# deserialization (used by OpenAiResponsesClient for /v1/responses) with an NPE
+# inside MapDeserializer/CollectionDeserializer on nested objects or arrays.
+-keep class com.fasterxml.jackson.databind.annotation.JacksonStdImpl
+-keep,allowshrinking,allowobfuscation @com.fasterxml.jackson.databind.annotation.JacksonStdImpl class *
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }

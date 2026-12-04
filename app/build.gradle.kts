@@ -433,6 +433,10 @@ android {
                 )
             ).withPropertyName("floatingToolPanelSource")
                 .withPathSensitivity(PathSensitivity.RELATIVE)
+            // LlmModelTestServiceTest checks Jackson R8 keep rules in proguard-rules.pro.
+            it.inputs.file(layout.projectDirectory.file("proguard-rules.pro"))
+                .withPropertyName("appProguardRules")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
         }
     }
 }
