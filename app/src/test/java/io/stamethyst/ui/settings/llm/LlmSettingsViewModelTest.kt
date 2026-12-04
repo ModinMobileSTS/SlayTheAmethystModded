@@ -339,6 +339,95 @@ class LlmSettingsViewModelTest {
         assertEquals(initial.copy(models = emptyList(), modelName = ""), repository.get())
     }
 
+    @Test fun switchingProfilesFlushesPendingEditsToPreviousProfileWithoutBleed() {
+        repository.set(initial)
+        val secondSettings = LlmSettings(
+            apiKey = "second-key",
+            baseUrl = "https://second.invalid/v1",
+            modelName = "second-model",
+            models = listOf("second-model"),
+            endpoint = LlmEndpoint.RESPONSES,
+        )
+        val created = repository.createProfile("Second", secondSettings, activate = false)
+        val secondId = created.profiles.last().id
+
+        val editor = editor()
+        editor.model.edit(LlmSettingsPatch(apiKey = "edited-first-key", requestTimeoutSeconds = 600))
+        // Switch before debounce fires; pending edits must land on the first profile, not the second.
+        editor.model.selectProfile(secondId)
+
+        assertEquals(secondId, editor.model.activeProfileId)
+        assertEquals(secondSettings, editor.model.settings)
+        assertEquals(secondSettings, repository.get())
+        val firstProfile = repository.getProfileState().profiles.first { it.id != secondId }
+        assertEquals("edited-first-key", firstProfile.settings.apiKey)
+        assertEquals(600, firstProfile.settings.requestTimeoutSeconds)
+
+        // Late debounce wakeup must not overwrite the newly active profile.
+        editor.flush()
+        assertEquals(secondSettings, repository.get())
+    }
+
+    @Test fun staleEditFromAnotherEditorCannotOverwriteAfterProfileSwitch() {
+        repository.set(initial)
+        val secondSettings = LlmSettings(
+            apiKey = "second-key",
+            baseUrl = "https://second.invalid/v1",
+            modelName = "second-model",
+            models = listOf("second-model"),
+        )
+        val secondId = repository.createProfile("Second", secondSettings, activate = false).profiles.last().id
+
+        val firstEditor = editor()
+        val secondEditor = editor()
+        firstEditor.model.edit(LlmSettingsPatch(requestTimeoutSeconds = 1200, apiKey = "stale-first-key"))
+        secondEditor.model.selectProfile(secondId)
+
+        // First editor's debounced write fires after second editor switched profiles.
+        firstEditor.flush()
+        assertEquals(secondId, repository.getProfileState().activeProfileId)
+        assertEquals(secondSettings, repository.get())
+    }
+
+    @Test fun deletingActiveProfileDropsItsPendingEditsAndActivatesRemainingProfile() {
+        repository.set(initial)
+        val secondSettings = LlmSettings(
+            apiKey = "second-key",
+            baseUrl = "https://second.invalid/v1",
+            modelName = "second-model",
+            models = listOf("second-model"),
+        )
+        val editor = editor()
+        editor.model.createProfile("Second", secondSettings)
+        val secondId = editor.model.activeProfileId
+        editor.model.edit(LlmSettingsPatch(apiKey = "doomed-edit", requestTimeoutSeconds = 900))
+        editor.model.deleteProfile(secondId)
+
+        assertEquals(1, editor.model.profiles.size)
+        assertEquals(initial, editor.model.settings)
+        assertEquals(initial, repository.get())
+        editor.flush()
+        assertEquals(initial, repository.get())
+    }
+
+    @Test fun createRenameDuplicateProfileWorkThroughViewModel() {
+        repository.set(initial)
+        val editor = editor()
+        editor.model.createProfile("Relay", buildProfileSettingsForPreset(LlmProfileCreatePreset.AIHUB, initial))
+        val relayId = editor.model.activeProfileId
+        assertEquals("https://api.aihub8.top/v1", editor.model.settings.baseUrl)
+        assertEquals(LlmEndpoint.RESPONSES, editor.model.settings.endpoint)
+        assertEquals("", editor.model.settings.apiKey)
+
+        editor.model.renameProfile(relayId, "AIHub Primary")
+        assertEquals("AIHub Primary", editor.model.profileState.activeProfile.name)
+
+        editor.model.duplicateProfile(relayId, "AIHub Backup")
+        assertEquals(3, editor.model.profiles.size)
+        assertEquals("AIHub Backup", editor.model.profileState.activeProfile.name)
+        assertEquals("https://api.aihub8.top/v1", editor.model.settings.baseUrl)
+    }
+
     private fun editor(ioDispatcher: CoroutineDispatcher = Dispatchers.Unconfined): Editor = Editor(ioDispatcher).also(editors::add)
 
     private inner class Editor(ioDispatcher: CoroutineDispatcher) {

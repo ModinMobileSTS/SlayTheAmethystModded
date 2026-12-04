@@ -51,7 +51,10 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.stamethyst.R
 import io.stamethyst.navigation.Route
+import io.stamethyst.backend.llm.LlmConfigProfile
 import io.stamethyst.backend.llm.LlmEndpoint
+import io.stamethyst.backend.llm.LlmProfileState
+import io.stamethyst.backend.llm.LlmSettings
 import io.stamethyst.backend.llm.LlmSettingsRepository
 import io.stamethyst.backend.llm.LlmSettingsEdit
 import io.stamethyst.backend.llm.LlmSettingsPatch
@@ -83,6 +86,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class LlmSettingsViewModel(
@@ -92,8 +97,14 @@ class LlmSettingsViewModel(
     private val awaitDebounce: suspend () -> Unit = { delay(350) },
     private val cacheCatalog: (String, List<NewApiModel>) -> Unit = { _, _ -> },
 ) : ViewModel() {
-    var settings by mutableStateOf(repository.get())
+    var profileState by mutableStateOf(repository.getProfileState())
         private set
+    val profiles: List<LlmConfigProfile>
+        get() = profileState.profiles
+    val activeProfileId: String
+        get() = profileState.activeProfile.id
+    val settings: LlmSettings
+        get() = profileState.activeProfile.settings
     var refreshingModels by mutableStateOf(false)
         private set
     var modelFetchError by mutableStateOf<String?>(null)
@@ -115,6 +126,7 @@ class LlmSettingsViewModel(
     // Conflate wakeups, not edits: a timeout change must not drop a queued key/model change.
     private val writes = Channel<Unit>(Channel.CONFLATED)
     private val pendingEdits = mutableListOf<LlmSettingsEdit>()
+    private val ioMutex = Mutex()
     private val writeScope = CoroutineScope(SupervisorJob() + writeDispatcher)
 
     init {
@@ -123,17 +135,20 @@ class LlmSettingsViewModel(
                 for (ignored in writes) {
                     awaitDebounce()
                     while (writes.tryReceive().isSuccess) Unit
-                    val edits = pendingEdits.toList()
-                    runCatching {
-                        withContext(ioDispatcher) { repository.update(edits) }
-                    }.onSuccess {
-                        pendingEdits.removeAll(edits.toSet())
-                        // Edits received during IO remain visible and queued for the next write.
-                        settings = repository.preview(it, pendingEdits)
-                        saveError = false
-                    }.onFailure { saveError = true }
+                    ioMutex.withLock {
+                        val edits = pendingEdits.toList()
+                        runCatching {
+                            withContext(ioDispatcher) { repository.updateState(edits) }
+                        }.onSuccess { persisted ->
+                            pendingEdits.removeAll(edits.toSet())
+                            // Edits received during IO remain visible and queued for the next write.
+                            profileState = repository.previewState(persisted, pendingEdits)
+                            saveError = false
+                        }.onFailure { saveError = true }
+                    }
                 }
             } finally {
+                ioMutex.withLock {}
                 writeScope.cancel()
             }
         }
@@ -146,7 +161,7 @@ class LlmSettingsViewModel(
         }
         val edit = repository.newEdit(patch) ?: return
         pendingEdits += edit
-        settings = edit.patch.applyTo(settings)
+        profileState = profileState.withActiveSettings(edit.patch.applyTo(settings))
         writes.trySend(Unit)
     }
 
@@ -155,7 +170,80 @@ class LlmSettingsViewModel(
     }
 
     fun refreshSettings() {
-        settings = repository.preview(repository.get(), pendingEdits)
+        profileState = repository.previewState(repository.getProfileState(), pendingEdits)
+    }
+
+    fun selectProfile(profileId: String) {
+        if (profileId == activeProfileId) return
+        runProfileAction(flushPendingFirst = true, clearPendingAfter = false) {
+            repository.selectProfile(profileId)
+        }
+    }
+
+    fun createProfile(name: String, initialSettings: LlmSettings = LlmSettings()) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        runProfileAction(flushPendingFirst = true, clearPendingAfter = false) {
+            repository.createProfile(name = trimmed, settings = initialSettings, activate = true)
+        }
+    }
+
+    fun duplicateProfile(sourceProfileId: String, name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        runProfileAction(flushPendingFirst = true, clearPendingAfter = false) {
+            repository.duplicateProfile(sourceProfileId = sourceProfileId, name = trimmed, activate = true)
+        }
+    }
+
+    fun renameProfile(profileId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return
+        runProfileAction(flushPendingFirst = true, clearPendingAfter = false) {
+            repository.renameProfile(profileId = profileId, newName = trimmed)
+        }
+    }
+
+    fun deleteProfile(profileId: String) {
+        val deletingActive = profileId == activeProfileId
+        runProfileAction(flushPendingFirst = !deletingActive, clearPendingAfter = deletingActive) {
+            repository.deleteProfile(profileId)
+        }
+    }
+
+    private fun runProfileAction(
+        flushPendingFirst: Boolean,
+        clearPendingAfter: Boolean,
+        action: () -> LlmProfileState,
+    ) {
+        writeScope.launch {
+            ioMutex.withLock {
+                val edits = if (flushPendingFirst) pendingEdits.toList() else emptyList()
+                val snapshotToClear = if (clearPendingAfter) pendingEdits.toList() else emptyList()
+                runCatching {
+                    withContext(ioDispatcher) {
+                        if (edits.isNotEmpty()) {
+                            repository.updateState(edits)
+                        }
+                        action()
+                    }
+                }.onSuccess { updated ->
+                    if (edits.isNotEmpty()) {
+                        pendingEdits.removeAll(edits.toSet())
+                    }
+                    if (snapshotToClear.isNotEmpty()) {
+                        pendingEdits.removeAll(snapshotToClear.toSet())
+                    }
+                    profileState = repository.previewState(updated, pendingEdits)
+                    saveError = false
+                }.onFailure { saveError = true }
+            }
+        }
+    }
+
+    fun clearTransientModelErrors() {
+        modelFetchError = null
+        remoteModelsEmpty = false
     }
 
     fun addModels(modelIds: List<String>) {
@@ -192,6 +280,7 @@ class LlmSettingsViewModel(
 
     fun refreshModels(baseUrl: String, apiKey: String) {
         if (refreshingModels || baseUrl.isBlank() || apiKey.isBlank()) return
+        val targetProfileId = activeProfileId
         refreshingModels = true
         modelFetchError = null
         remoteModelsEmpty = false
@@ -202,12 +291,16 @@ class LlmSettingsViewModel(
                 }
             } }
                 .onSuccess { models ->
-                    replaceModels(models.map { it.id })
-                    remoteModelsEmpty = models.isEmpty()
+                    if (activeProfileId == targetProfileId) {
+                        replaceModels(models.map { it.id })
+                        remoteModelsEmpty = models.isEmpty()
+                    }
                 }
                 .onFailure { error ->
                     if (error is kotlinx.coroutines.CancellationException) throw error
-                    modelFetchError = llmSettingsErrorDetail(error, apiKey)
+                    if (activeProfileId == targetProfileId) {
+                        modelFetchError = llmSettingsErrorDetail(error, apiKey)
+                    }
                 }
             refreshingModels = false
         }
@@ -292,9 +385,12 @@ internal fun LlmSettingsContent(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    val profiles = viewModel.profiles
+    val activeProfileId = viewModel.activeProfileId
     val current = viewModel.settings
     var apiKey by remember { mutableStateOf("") }
     var baseUrl by rememberSaveable { mutableStateOf(current.baseUrl) }
+    var syncedProfileId by rememberSaveable { mutableStateOf(activeProfileId) }
     val modelName = current.modelName
     val endpoint = current.endpoint
     val requestTimeoutSeconds = current.requestTimeoutSeconds
@@ -304,11 +400,24 @@ internal fun LlmSettingsContent(
     var showModels by rememberSaveable { mutableStateOf(false) }
     var showAddCustomModel by rememberSaveable { mutableStateOf(false) }
     var modelQuery by rememberSaveable { mutableStateOf("") }
+    var showManageProfiles by rememberSaveable { mutableStateOf(false) }
+    var showCreateProfile by rememberSaveable { mutableStateOf(false) }
+    var renamingProfileId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deletingProfileId by rememberSaveable { mutableStateOf<String?>(null) }
     val effectiveKey = apiKey.trim().ifEmpty { current.apiKey }
     fun validBaseUrl(value: String) = isValidLlmBaseUrl(value)
+    LaunchedEffect(activeProfileId) {
+        if (syncedProfileId != activeProfileId) {
+            syncedProfileId = activeProfileId
+            baseUrl = viewModel.settings.baseUrl
+            apiKey = ""
+            modelQuery = ""
+            viewModel.clearTransientModelErrors()
+        }
+    }
     LaunchedEffect(current.baseUrl) {
         // Keep raw typing (notably a trailing slash) while reflecting another editor's saved URL.
-        if (validBaseUrl(baseUrl) && baseUrl.trim().trimEnd('/') != current.baseUrl) {
+        if ((baseUrl.isBlank() || validBaseUrl(baseUrl)) && baseUrl.trim().trimEnd('/') != current.baseUrl) {
             baseUrl = current.baseUrl
         }
     }
@@ -316,6 +425,7 @@ internal fun LlmSettingsContent(
         if (apiKey.isNotBlank() && apiKey.trim() != current.apiKey) apiKey = ""
     }
     val validUrl = validBaseUrl(baseUrl)
+    val showUrlError = baseUrl.isNotBlank() && !validUrl
     val draft = current.copy(
         apiKey = effectiveKey,
         baseUrl = if (validUrl) baseUrl.trim().trimEnd('/') else current.baseUrl,
@@ -327,6 +437,14 @@ internal fun LlmSettingsContent(
         spec = SettingsLlmRouteSpec,
         onGoBack = onGoBack,
     ) {
+        LlmProfileSwitcherSection(
+            profiles = profiles,
+            activeProfileId = activeProfileId,
+            enabled = !uiState.busy,
+            onSelectProfile = viewModel::selectProfile,
+            onCreateClick = { showCreateProfile = true },
+            onManageClick = { showManageProfiles = true },
+        )
         SettingsGroup(
             topSpacing = 0.dp,
             dividerStartIndent = 50.dp,
@@ -391,9 +509,9 @@ internal fun LlmSettingsContent(
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.settings_llm_base_url)) },
                     supportingText = {
-                        Text(stringResource(if (!validUrl) R.string.llm_invalid_url else R.string.settings_llm_base_url_hint))
+                        Text(stringResource(if (showUrlError) R.string.llm_invalid_url else R.string.settings_llm_base_url_hint))
                     },
-                    isError = !validUrl,
+                    isError = showUrlError,
                     singleLine = true,
                 )
             }
@@ -409,7 +527,14 @@ internal fun LlmSettingsContent(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     label = { Text(stringResource(R.string.settings_llm_api_key)) },
-                    supportingText = { Text(stringResource(R.string.llm_key_hint)) },
+                    supportingText = {
+                        Text(
+                            stringResource(
+                                if (effectiveKey.isNotBlank()) R.string.llm_key_saved_hint
+                                else R.string.llm_key_empty_hint,
+                            ),
+                        )
+                    },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                 )
@@ -639,6 +764,61 @@ internal fun LlmSettingsContent(
                         }
                     }
                 }
+            },
+        )
+    }
+
+    if (showManageProfiles) {
+        LlmManageProfilesDialog(
+            profiles = profiles,
+            activeProfileId = activeProfileId,
+            onDismiss = { showManageProfiles = false },
+            onSelectProfile = viewModel::selectProfile,
+            onCreateClick = { showCreateProfile = true },
+            onRenameClick = { profile -> renamingProfileId = profile.id },
+            onDuplicateClick = { profile ->
+                val baseName = profile.name.ifBlank { context.getString(R.string.llm_profile_default_name) }
+                viewModel.duplicateProfile(
+                    sourceProfileId = profile.id,
+                    name = context.getString(R.string.llm_profile_copy_suffix, baseName),
+                )
+            },
+            onDeleteClick = { profile -> deletingProfileId = profile.id },
+        )
+    }
+
+    if (showCreateProfile) {
+        val activeProfileName = viewModel.profileState.activeProfile.displayName()
+        LlmCreateProfileDialog(
+            activeProfileName = activeProfileName,
+            currentSettings = draft,
+            onDismiss = { showCreateProfile = false },
+            onCreate = { name, initialSettings ->
+                showCreateProfile = false
+                showManageProfiles = false
+                viewModel.createProfile(name = name, initialSettings = initialSettings)
+            },
+        )
+    }
+
+    profiles.firstOrNull { it.id == renamingProfileId }?.let { profile ->
+        LlmRenameProfileDialog(
+            initialName = profile.displayName(),
+            onDismiss = { renamingProfileId = null },
+            onConfirm = { newName ->
+                renamingProfileId = null
+                viewModel.renameProfile(profile.id, newName)
+            },
+        )
+    }
+
+    profiles.firstOrNull { it.id == deletingProfileId }?.let { profile ->
+        LlmDeleteProfileDialog(
+            profileName = profile.displayName(),
+            onDismiss = { deletingProfileId = null },
+            onConfirm = {
+                deletingProfileId = null
+                viewModel.deleteProfile(profile.id)
             },
         )
     }

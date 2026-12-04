@@ -202,6 +202,113 @@ class LlmSettingsRepositoryTest {
         ), repository(encrypted, Preferences()).get())
     }
 
+    @Test fun legacySingleSettingsAppearAsDefaultProfileWithoutWriting() {
+        val encrypted = saved(old)
+        val fallback = Preferences()
+        val state = repository(encrypted, fallback).getProfileState()
+        assertEquals(1, state.profiles.size)
+        assertEquals(DEFAULT_LLM_PROFILE_ID, state.activeProfileId)
+        assertEquals("", state.activeProfile.name)
+        assertEquals(old, state.activeProfile.settings)
+        assertEquals(0, encrypted.commits + fallback.commits)
+    }
+
+    @Test fun profilesCanBeCreatedSwitchedDuplicatedRenamedDeletedAndSurviveRestart() {
+        val encrypted = Preferences()
+        val fallback = Preferences()
+        val repo = repository(encrypted, fallback)
+        repo.set(old)
+
+        val relaySettings = LlmSettings(
+            apiKey = "relay-key",
+            baseUrl = "https://relay.invalid/v1/",
+            modelName = "gpt-5.4",
+            models = listOf("gpt-5.4", "gpt-5.4-mini"),
+            endpoint = LlmEndpoint.RESPONSES,
+            requestTimeoutSeconds = 180,
+            reasoningEffort = LlmReasoningEffort.MEDIUM,
+            supportsImageInput = true,
+            availableReasoningEfforts = listOf(LlmReasoningEffort.LOW, LlmReasoningEffort.MEDIUM),
+        )
+        val afterCreate = repo.createProfile("Relay", relaySettings)
+        assertEquals(2, afterCreate.profiles.size)
+        val relayId = afterCreate.activeProfileId
+        assertNotEquals(DEFAULT_LLM_PROFILE_ID, relayId)
+        assertEquals(relaySettings.copy(baseUrl = "https://relay.invalid/v1"), repo.get())
+
+        // Duplicate preserves independent copy.
+        val afterDup = repo.duplicateProfile(relayId, "Relay Copy")
+        assertEquals(3, afterDup.profiles.size)
+        val copyId = afterDup.activeProfileId
+        assertNotEquals(relayId, copyId)
+        assertEquals("Relay Copy", afterDup.activeProfile.name)
+        assertEquals("relay-key", repo.get().apiKey)
+
+        // Rename updates only the target profile name.
+        val afterRename = repo.renameProfile(copyId, "Backup Relay")
+        assertEquals("Backup Relay", afterRename.profiles.first { it.id == copyId }.name)
+
+        // Switch back to default profile and verify all fields are restored.
+        val afterSelect = repo.selectProfile(DEFAULT_LLM_PROFILE_ID)
+        assertEquals(DEFAULT_LLM_PROFILE_ID, afterSelect.activeProfileId)
+        assertEquals(old, repo.get())
+
+        // Restart preserves every profile and active selection.
+        val reopened = repository(encrypted.reopen(), fallback.reopen())
+        val reloadedState = reopened.getProfileState()
+        assertEquals(3, reloadedState.profiles.size)
+        assertEquals(DEFAULT_LLM_PROFILE_ID, reloadedState.activeProfileId)
+        assertEquals(old, reopened.get())
+        assertEquals("https://relay.invalid/v1", reloadedState.profiles.first { it.id == relayId }.settings.baseUrl)
+        assertEquals("Backup Relay", reloadedState.profiles.first { it.id == copyId }.name)
+
+        // Deleting active profile selects a remaining profile; cannot delete the last profile.
+        val afterDeleteDefault = reopened.deleteProfile(DEFAULT_LLM_PROFILE_ID)
+        assertEquals(2, afterDeleteDefault.profiles.size)
+        assertEquals(relayId, afterDeleteDefault.activeProfileId)
+        val afterDeleteCopy = reopened.deleteProfile(copyId)
+        assertEquals(1, afterDeleteCopy.profiles.size)
+        val afterDeleteLast = reopened.deleteProfile(relayId)
+        assertEquals(1, afterDeleteLast.profiles.size)
+        assertEquals(relayId, afterDeleteLast.activeProfileId)
+    }
+
+    @Test fun blankProfilePreservesEmptyUrlKeyAndModelsAcrossRestart() {
+        val encrypted = Preferences()
+        val fallback = Preferences()
+        val repo = repository(encrypted, fallback)
+        val blank = LlmSettings(apiKey = "", baseUrl = "", modelName = "", models = emptyList())
+        val state = repo.createProfile("Blank", blank)
+        val reloaded = repository(encrypted.reopen(), fallback.reopen()).getProfileState()
+        assertEquals(state.activeProfileId, reloaded.activeProfileId)
+        assertEquals(blank, reloaded.activeProfile.settings)
+    }
+
+    @Test fun recoveringEncryptedStoreClearsFallbackProfilesJsonAndActiveId() {
+        val encrypted = Preferences().apply { throwOnWrite = true }
+        val fallback = Preferences()
+        repository(encrypted, fallback).createProfile("Relay", updated)
+        assertTrue(fallback.disk.containsKey("profiles"))
+        assertTrue(fallback.disk.containsKey("active_profile_id"))
+
+        encrypted.throwOnWrite = false
+        val recovered = repository(encrypted.reopen(), fallback.reopen())
+        recovered.renameProfile(recovered.getProfileState().activeProfileId, "Relay Encrypted")
+        assertFalse(fallback.disk.containsKey("profiles"))
+        assertFalse(fallback.disk.containsKey("active_profile_id"))
+        assertFalse(fallback.disk.containsKey("api_key"))
+        val reloaded = repository(encrypted.reopen(), fallback.reopen()).getProfileState()
+        assertEquals("Relay Encrypted", reloaded.activeProfile.name)
+        assertEquals(updated, reloaded.activeProfile.settings)
+    }
+
+    @Test fun corruptedProfilesJsonFallsBackToLegacyFlatFields() {
+        val encrypted = saved(old).apply { disk["profiles"] = "{not-json"; value.edit().putString("profiles", "{not-json").commit() }
+        val state = repository(encrypted, Preferences()).getProfileState()
+        assertEquals(1, state.profiles.size)
+        assertEquals(old, state.activeProfile.settings)
+    }
+
     private fun repository(encrypted: Preferences?, fallback: Preferences): LlmSettingsRepository {
         val context = object : ContextWrapper(Application()) {
             override fun getApplicationContext(): Context = this
