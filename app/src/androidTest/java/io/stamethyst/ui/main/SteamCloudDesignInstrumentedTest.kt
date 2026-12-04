@@ -74,18 +74,24 @@ class SteamCloudDesignInstrumentedTest {
         }
     }
 
-    @Test fun sheetKeepsConnectionWithoutLowerStageSummaryInAnyState() {
+    @Test fun sheetShowsRealProgressBarOnlyDuringInFlightOperations() {
         val state = mutableStateOf(State(state = Status.SYNCING, phase = SteamCloudSyncPhase.DOWNLOADING,
-            completedFiles = 3, totalFiles = 8))
+            completedFiles = 3, totalFiles = 8, progressPercent = 42, progressCurrentPath = "saves/IRONCLAD.autosave"))
         compose.setContent { MaterialTheme {
             SteamCloudStatusDetails(state.value, true, {}, {}, {}, {}, {}, {})
         } }
         compose.onNodeWithTag("steam-cloud-connection").assertIsDisplayed()
-        compose.onNodeWithTag("steam-cloud-stage-progress").assertDoesNotExist()
-        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
+        compose.onNodeWithTag("steam-cloud-progress-bar").assertIsDisplayed()
+        compose.onNodeWithTag("steam-cloud-progress-percent").assertIsDisplayed()
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(1)
         Status.entries.forEach { status ->
             compose.runOnIdle { state.value = State(state = status) }
-            compose.onNodeWithTag("steam-cloud-stage-progress").assertDoesNotExist()
+            compose.waitForIdle()
+            if (state.value.operationInFlight) {
+                compose.onNodeWithTag("steam-cloud-progress-bar").assertIsDisplayed()
+            } else {
+                compose.onNodeWithTag("steam-cloud-progress-bar").assertDoesNotExist()
+            }
         }
     }
 
@@ -102,7 +108,7 @@ class SteamCloudDesignInstrumentedTest {
         val collapsed = compose.onNodeWithTag("steam-cloud-status-card").fetchSemanticsNode().boundsInRoot.height
         compose.mainClock.autoAdvance = false
         compose.runOnUiThread { state.value = State(state = Status.SYNCING,
-            phase = SteamCloudSyncPhase.DOWNLOADING, completedFiles = 3, totalFiles = 8) }
+            phase = SteamCloudSyncPhase.DOWNLOADING, completedFiles = 3, totalFiles = 8, progressPercent = 38) }
         compose.mainClock.advanceTimeBy(128)
         compose.waitForIdle()
         val middle = compose.onNodeWithTag("steam-cloud-status-card").fetchSemanticsNode().boundsInRoot.height
@@ -110,11 +116,13 @@ class SteamCloudDesignInstrumentedTest {
         compose.waitForIdle()
         val expanded = compose.onNodeWithTag("steam-cloud-status-card").fetchSemanticsNode().boundsInRoot.height
         assertTrue("$collapsed < $middle < $expanded", middle > collapsed && middle < expanded)
-        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(0)
+        compose.onNodeWithTag("steam-cloud-progress-bar").assertIsDisplayed()
+        compose.onNodeWithTag("steam-cloud-progress-percent").assertIsDisplayed()
         compose.runOnUiThread { state.value = State(state = Status.UP_TO_DATE) }
         compose.mainClock.advanceTimeBy(800)
         compose.waitForIdle()
         assertEquals(collapsed, compose.onNodeWithTag("steam-cloud-status-card").fetchSemanticsNode().boundsInRoot.height, 1f)
+        compose.onNodeWithTag("steam-cloud-progress-bar").assertDoesNotExist()
     }
 
     @Test fun sheetBackgroundButtonMatchesWebRulesForAllStates() {
@@ -135,6 +143,11 @@ class SteamCloudDesignInstrumentedTest {
         }
         assertEquals(4, background)
         assertEquals(0, launch)
+
+        compose.runOnIdle { state.value = State(state = Status.CHECKING, backgroundLaunchQueued = true) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("steam-cloud-background").assertIsDisplayed().assertIsNotEnabled()
+        compose.onNodeWithTag("steam-cloud-background-loading").assertIsDisplayed()
     }
 
     @Test fun warningsAndRecoveryEvidenceStayBehindTechnicalDetails() {
@@ -186,7 +199,15 @@ class SteamCloudDesignInstrumentedTest {
                 sync.performClick()
             }
         }
-        assertEquals(2, cancelled)
+        compose.runOnIdle { state.value = State(state = Status.SYNCING, backgroundLaunchQueued = true) }
+        compose.waitForIdle()
+        val queuedCancel = compose.onNodeWithTag("steam-cloud-cancel").assertIsDisplayed()
+        val queuedSync = compose.onNodeWithTag("steam-cloud-background").assertIsDisplayed()
+        assertEquals(queuedCancel.fetchSemanticsNode().boundsInRoot.width, queuedSync.fetchSemanticsNode().boundsInRoot.width, 1f)
+        queuedSync.assertIsNotEnabled()
+        compose.onNodeWithTag("steam-cloud-background-loading").assertIsDisplayed()
+        queuedCancel.performClick()
+        assertEquals(3, cancelled)
         assertEquals(2, background)
     }
 

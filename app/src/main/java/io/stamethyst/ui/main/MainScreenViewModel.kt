@@ -253,6 +253,7 @@ class MainScreenViewModel : ViewModel() {
         val progressPercent: Int? = null,
         val progressCurrentPath: String = "",
         val backgroundUploadReady: Boolean = false,
+        val backgroundLaunchQueued: Boolean = false,
         val lastCheckedAtMs: Long? = null,
         val syncDisabled: Boolean = false,
         val phase: io.stamethyst.backend.steamcloud.SteamCloudSyncPhase? = null,
@@ -949,7 +950,10 @@ class MainScreenViewModel : ViewModel() {
         pending: SteamCloudGameReturn.Pending?): Boolean {
         steamCloudCheckInFlight = true
         steamCloudSyncInFlight = false
-        if (pending == null) steamCloudSyncCancelRequested = false
+        if (pending == null) {
+            steamCloudSyncCancelRequested = false
+            pendingSteamCloudManualBackgroundLaunch = false
+        }
         val receiver = buildSteamCloudSyncReceiver(host)
         uiState = uiState.copy(
             steamCloudIndicator = SteamCloudIndicatorUi(
@@ -963,6 +967,7 @@ class MainScreenViewModel : ViewModel() {
                 progressPercent = null,
                 progressCurrentPath = "",
                 backgroundUploadReady = false,
+                backgroundLaunchQueued = pendingSteamCloudManualBackgroundLaunch,
             )
         )
         val started = SteamCloudSyncProcessService.startCheckAndSync(
@@ -1964,7 +1969,10 @@ class MainScreenViewModel : ViewModel() {
         pendingSteamCloudAutoLaunchAfterSync = false
         pendingSteamCloudManualBackgroundLaunch = false
         uiState = uiState.copy(steamCloudIndicator = uiState.steamCloudIndicator.copy(
-            state = SteamCloudIndicatorState.CANCELLING, backgroundUploadReady = false))
+            state = SteamCloudIndicatorState.CANCELLING,
+            backgroundUploadReady = false,
+            backgroundLaunchQueued = false,
+        ))
         SteamCloudSyncProcessService.cancel(host)
     }
 
@@ -1976,7 +1984,10 @@ class MainScreenViewModel : ViewModel() {
         pendingSteamCloudAutoLaunchAfterSync = false
         pendingSteamCloudManualBackgroundLaunch = false
         uiState = uiState.copy(steamCloudIndicator = uiState.steamCloudIndicator.copy(
-            state = SteamCloudIndicatorState.CANCELLING, backgroundUploadReady = false))
+            state = SteamCloudIndicatorState.CANCELLING,
+            backgroundUploadReady = false,
+            backgroundLaunchQueued = false,
+        ))
         SteamCloudSyncProcessService.cancel(host)
     }
 
@@ -2041,7 +2052,7 @@ class MainScreenViewModel : ViewModel() {
         publishSteamCloudIndicatorSyncing(
             direction = SteamCloudSyncDirection.PUSH_LOCAL_TO_CLOUD,
             progressMessage = host.getString(R.string.main_steam_cloud_progress_preparing_local_override),
-            progressPercent = 0,
+            progressPercent = null,
             currentPath = "",
         )
         SteamCloudSyncProcessService.startUseLocal(
@@ -2058,30 +2069,31 @@ class MainScreenViewModel : ViewModel() {
 
     /**
      * Launch immediately when a conflict-free pure upload from a frozen snapshot is already
-     * underway; otherwise start/keep syncing and launch automatically once check or download
-     * completes (or transitions into a confirmed pure upload).
+     * underway (returns `true` so the sheet can dismiss); otherwise start/keep syncing, queue
+     * automatic launch once safe, and keep the sheet open with the background-sync button disabled
+     * in a loading state (returns `false`).
      */
     fun onBackgroundSteamCloudSyncAndLaunch(host: Activity): Boolean {
         val indicator = uiState.steamCloudIndicator
         if (uiState.initializing || uiState.busy || launchInFlight || steamCloudSyncCancelRequested) return false
         steamCloudHostActivityReference = WeakReference(host)
         val action = steamCloudBackgroundLaunchAction(indicator)
-        return performSteamCloudBackgroundLaunch(
+        val result = performSteamCloudBackgroundLaunch(
             action = action,
             startSync = { syncSteamCloudIndicatorIfNeeded(host, force = true) },
             queueLaunch = {
                 pendingSteamCloudAutoLaunchAfterSync = true
                 pendingSteamCloudManualBackgroundLaunch = true
-                _effects.tryEmit(
-                    Effect.ShowSnackbar(
-                        message = UiText.StringResource(R.string.cloud_card_background_launch_queued),
-                        duration = LauncherTransientNoticeDuration.SHORT,
-                    )
+                uiState = uiState.copy(
+                    steamCloudIndicator = uiState.steamCloudIndicator.copy(backgroundLaunchQueued = true)
                 )
             },
             launchNow = {
                 pendingSteamCloudAutoLaunchAfterSync = false
                 pendingSteamCloudManualBackgroundLaunch = false
+                uiState = uiState.copy(
+                    steamCloudIndicator = uiState.steamCloudIndicator.copy(backgroundLaunchQueued = false)
+                )
                 prepareSteamCloudBackgroundLaunch(host) {
                     dismissCrashRecovery()
                     beginLaunchFlow(
@@ -2093,6 +2105,7 @@ class MainScreenViewModel : ViewModel() {
                 }
             },
         )
+        return result == SteamCloudBackgroundLaunchResult.LAUNCHED
     }
 
     private fun launchWithSteamCloudUpload(host: Activity): Boolean {
@@ -2106,6 +2119,9 @@ class MainScreenViewModel : ViewModel() {
         }
         pendingSteamCloudAutoLaunchAfterSync = false
         pendingSteamCloudManualBackgroundLaunch = false
+        uiState = uiState.copy(
+            steamCloudIndicator = uiState.steamCloudIndicator.copy(backgroundLaunchQueued = false)
+        )
         return prepareSteamCloudBackgroundLaunch(host) {
             dismissCrashRecovery()
             beginLaunchFlow(
@@ -2163,7 +2179,7 @@ class MainScreenViewModel : ViewModel() {
         publishSteamCloudIndicatorSyncing(
             direction = SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL,
             progressMessage = host.getString(R.string.main_steam_cloud_progress_preparing_cloud_override),
-            progressPercent = 0,
+            progressPercent = null,
             currentPath = "",
         )
         SteamCloudSyncProcessService.startUseCloud(
@@ -4699,7 +4715,11 @@ class MainScreenViewModel : ViewModel() {
                 steamCloudCheckInFlight = true
                 steamCloudSyncInFlight = false
                 if (!steamCloudSyncCancelRequested) uiState = uiState.copy(steamCloudIndicator =
-                    SteamCloudIndicatorUi(visible = true, state = SteamCloudIndicatorState.CHECKING))
+                    SteamCloudIndicatorUi(
+                        visible = true,
+                        state = SteamCloudIndicatorState.CHECKING,
+                        backgroundLaunchQueued = pendingSteamCloudManualBackgroundLaunch,
+                    ))
             }
 
             SteamCloudSyncProcessService.RESULT_PLAN_READY -> {
@@ -4749,9 +4769,10 @@ class MainScreenViewModel : ViewModel() {
                         ?.takeIf { it.isNotBlank() }
                         ?: currentIndicator.progressMessage.takeIf { it.isNotBlank() }
                         ?: appContext.getString(R.string.main_steam_cloud_progress_preparing_auto_sync),
-                    progressPercent = null,
+                    progressPercent = data.steamCloudIntOrNull(SteamCloudSyncProcessService.EXTRA_PROGRESS_PERCENT),
                     backgroundUploadReady = data.getBoolean(SteamCloudSyncProcessService.EXTRA_BACKGROUND_UPLOAD_READY,
                         false),
+                    backgroundLaunchQueued = pendingSteamCloudManualBackgroundLaunch,
                     plan = data.steamCloudUploadPlanOrNull(),
                     warnings = data.steamCloudWarnings()))
                 hostActivity?.let(::maybeAutoLaunchAfterSteamCloudUpdate)
@@ -4780,6 +4801,7 @@ class MainScreenViewModel : ViewModel() {
                     ).orEmpty(),
                     backgroundUploadReady = data.getBoolean(SteamCloudSyncProcessService.EXTRA_BACKGROUND_UPLOAD_READY,
                         currentIndicator.backgroundUploadReady),
+                    backgroundLaunchQueued = pendingSteamCloudManualBackgroundLaunch,
                     phase = data.getString(SteamCloudSyncProcessService.EXTRA_PROGRESS_PHASE)?.let {
                         runCatching { io.stamethyst.backend.steamcloud.SteamCloudSyncPhase.valueOf(it) }.getOrNull()
                     },
@@ -5073,6 +5095,7 @@ class MainScreenViewModel : ViewModel() {
                 progressPercent = progressPercent?.coerceIn(0, 100),
                 progressCurrentPath = currentPath,
                 backgroundUploadReady = backgroundUploadReady,
+                backgroundLaunchQueued = pendingSteamCloudManualBackgroundLaunch,
                 lastCheckedAtMs = uiState.steamCloudIndicator.lastCheckedAtMs,
                 plan = uiState.steamCloudIndicator.plan,
                 warnings = uiState.steamCloudIndicator.warnings,

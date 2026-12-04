@@ -47,12 +47,18 @@ internal fun canLaunchSteamCloudCard(state: SteamCloudIndicatorUi): Boolean = !s
  * Background sync stays available for unchecked, checking, transfer, cancelling, and cancelled
  * states. Confirmed conflict-free pure uploads launch immediately while uploading in the
  * foreground service; unchecked/checking/downloading/mixed states queue automatic launch once
- * safe (up-to-date, downloaded, or confirmed pure upload) so the game never starts on stale
- * local saves and causes BOTH_CHANGED conflicts.
+ * safe (up-to-date, downloaded, or confirmed pure upload) and keep the button disabled with a
+ * loading state so the user cannot trigger duplicate requests and the game never starts on stale
+ * local saves.
  */
 internal fun shouldShowSteamCloudBackgroundSyncAction(state: SteamCloudIndicatorUi): Boolean =
     state.state in setOf(SteamCloudIndicatorState.HIDDEN, SteamCloudIndicatorState.CHECKING,
         SteamCloudIndicatorState.SYNCING, SteamCloudIndicatorState.CANCELLING, SteamCloudIndicatorState.CANCELLED)
+
+internal fun canClickSteamCloudBackgroundSyncAction(state: SteamCloudIndicatorUi): Boolean =
+    shouldShowSteamCloudBackgroundSyncAction(state) &&
+        state.state != SteamCloudIndicatorState.CANCELLING &&
+        !state.backgroundLaunchQueued
 
 internal enum class SteamCloudBackgroundLaunchAction {
     REJECT,
@@ -61,8 +67,14 @@ internal enum class SteamCloudBackgroundLaunchAction {
     LAUNCH_NOW,
 }
 
+internal enum class SteamCloudBackgroundLaunchResult {
+    REJECTED,
+    QUEUED,
+    LAUNCHED,
+}
+
 internal fun steamCloudBackgroundLaunchAction(state: SteamCloudIndicatorUi): SteamCloudBackgroundLaunchAction = when {
-    !shouldShowSteamCloudBackgroundSyncAction(state) || state.state == SteamCloudIndicatorState.CANCELLING ->
+    !canClickSteamCloudBackgroundSyncAction(state) ->
         SteamCloudBackgroundLaunchAction.REJECT
     shouldShowSteamCloudBackgroundUploadAction(state) ->
         SteamCloudBackgroundLaunchAction.LAUNCH_NOW
@@ -77,19 +89,20 @@ internal fun performSteamCloudBackgroundLaunch(
     startSync: () -> Boolean,
     queueLaunch: () -> Unit,
     launchNow: () -> Boolean,
-): Boolean = when (action) {
-    SteamCloudBackgroundLaunchAction.REJECT -> false
-    SteamCloudBackgroundLaunchAction.LAUNCH_NOW -> launchNow()
+): SteamCloudBackgroundLaunchResult = when (action) {
+    SteamCloudBackgroundLaunchAction.REJECT -> SteamCloudBackgroundLaunchResult.REJECTED
+    SteamCloudBackgroundLaunchAction.LAUNCH_NOW ->
+        if (launchNow()) SteamCloudBackgroundLaunchResult.LAUNCHED else SteamCloudBackgroundLaunchResult.REJECTED
     SteamCloudBackgroundLaunchAction.QUEUE_LAUNCH -> {
         queueLaunch()
-        true
+        SteamCloudBackgroundLaunchResult.QUEUED
     }
     SteamCloudBackgroundLaunchAction.START_SYNC_AND_QUEUE_LAUNCH -> {
         if (startSync()) {
             queueLaunch()
-            true
+            SteamCloudBackgroundLaunchResult.QUEUED
         } else {
-            false
+            SteamCloudBackgroundLaunchResult.REJECTED
         }
     }
 }
@@ -102,4 +115,10 @@ internal fun steamCloudStageFraction(state: SteamCloudIndicatorUi): Float? =
     if (state.state == SteamCloudIndicatorState.SYNCING && state.totalFiles > 0 &&
         state.phase in setOf(SteamCloudSyncPhase.DOWNLOADING, SteamCloudSyncPhase.UPLOADING, SteamCloudSyncPhase.DELETING_REMOTE)) {
         state.completedFiles.coerceIn(0, state.totalFiles).toFloat() / state.totalFiles
+    } else null
+
+/** Overall real synchronization progress once the plan is known; null means indeterminate. */
+internal fun steamCloudProgressFraction(state: SteamCloudIndicatorUi): Float? =
+    if (state.state == SteamCloudIndicatorState.SYNCING) {
+        state.progressPercent?.coerceIn(0, 100)?.div(100f) ?: steamCloudStageFraction(state)
     } else null
