@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class BootBridgeGameStateProbe {
+    private static final String CARD_CRAWL_GAME_CLASS = "com.megacrit.cardcrawl.core.CardCrawlGame";
     private volatile Class<?> cachedCardCrawlGameClass;
     private volatile Field cachedModeField;
     private volatile Field cachedMainMenuField;
@@ -100,7 +101,25 @@ final class BootBridgeGameStateProbe {
     }
 
     private Class<?> loadCardCrawlGameClass() throws ClassNotFoundException {
+        MtsPatchCacheBootstrap.ChildFirstJarClassLoader cachedLoader =
+                MtsPatchCacheBootstrap.getActiveCachedClassLoader();
         Class<?> cached = cachedCardCrawlGameClass;
+        if (cachedLoader != null) {
+            if (cached != null && cached.getClassLoader() == cachedLoader) {
+                return cached;
+            }
+            // Only probe CardCrawlGame after the cached launcher has loaded it so the
+            // watcher thread never triggers premature classloading/<clinit> before
+            // SpireEnum busting and mod initializers finish.
+            Class<?> loaded = cachedLoader.findAlreadyLoadedClass(CARD_CRAWL_GAME_CLASS);
+            if (loaded != null) {
+                cachedCardCrawlGameClass = loaded;
+                return loaded;
+            }
+            throw new ClassNotFoundException(
+                    CARD_CRAWL_GAME_CLASS + " is not yet loaded in cached MTS classloader"
+            );
+        }
         if (cached != null) {
             return cached;
         }
@@ -116,7 +135,7 @@ final class BootBridgeGameStateProbe {
                 continue;
             }
             try {
-                Class<?> loaded = Class.forName("com.megacrit.cardcrawl.core.CardCrawlGame", false, loader);
+                Class<?> loaded = Class.forName(CARD_CRAWL_GAME_CLASS, false, loader);
                 cachedCardCrawlGameClass = loaded;
                 return loaded;
             } catch (ClassNotFoundException error) {
@@ -126,7 +145,7 @@ final class BootBridgeGameStateProbe {
         if (last != null) {
             throw last;
         }
-        Class<?> loaded = Class.forName("com.megacrit.cardcrawl.core.CardCrawlGame");
+        Class<?> loaded = Class.forName(CARD_CRAWL_GAME_CLASS);
         cachedCardCrawlGameClass = loaded;
         return loaded;
     }

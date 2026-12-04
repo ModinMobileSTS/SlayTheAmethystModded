@@ -49,8 +49,17 @@ public final class MtsPatchCacheBootstrap {
     private static final String SPIRE_ENUM = "com.evacipated.cardcrawl.modthespire.lib.SpireEnum";
     private static final String ENUM_BUSTER_REFLECT = "com.evacipated.cardcrawl.modthespire.EnumBusterReflect";
     private static final String REFLECTION_HELPER = "com.evacipated.cardcrawl.modthespire.ReflectionHelper";
+    private static volatile ChildFirstJarClassLoader activeCachedClassLoader;
 
     private MtsPatchCacheBootstrap() {
+    }
+
+    static ChildFirstJarClassLoader getActiveCachedClassLoader() {
+        return activeCachedClassLoader;
+    }
+
+    static void setActiveCachedClassLoaderForTest(ChildFirstJarClassLoader loader) {
+        activeCachedClassLoader = loader;
     }
 
     public static boolean launchIfCurrent() {
@@ -565,6 +574,7 @@ public final class MtsPatchCacheBootstrap {
         Thread thread = Thread.currentThread();
         ClassLoader previousContextLoader = thread.getContextClassLoader();
         String previousUserDir = System.getProperty("user.dir");
+        boolean handedOffToCachedLauncher = false;
         try {
             thread.setContextClassLoader(loader);
             File cacheRoot = cachedJar.getParentFile();
@@ -578,6 +588,10 @@ public final class MtsPatchCacheBootstrap {
             Method main = launcher.getMethod("main", String[].class);
             logElapsed("Resolved cached MTS launcher main", methodLookupStartNs);
             log("Invoking cached MTS prepackaged launcher");
+            // Keep the cached classloader visible to BootBridgeGameStateProbe even after
+            // DesktopLauncher.main returns, because LibGDX runs the game loop on its own thread.
+            activeCachedClassLoader = loader;
+            handedOffToCachedLauncher = true;
             try {
                 main.invoke(null, (Object) args);
             } catch (Throwable gameFailure) {
@@ -593,6 +607,9 @@ public final class MtsPatchCacheBootstrap {
                 throw new CachedGameLaunchFailure(cause == null ? gameFailure : cause);
             }
         } finally {
+            if (!handedOffToCachedLauncher && activeCachedClassLoader == loader) {
+                activeCachedClassLoader = null;
+            }
             if (previousUserDir == null) {
                 System.clearProperty("user.dir");
             } else {
@@ -768,6 +785,10 @@ public final class MtsPatchCacheBootstrap {
             this.overrideResources = overrideResources == null
                     ? Collections.<String, URL>emptyMap()
                     : overrideResources;
+        }
+
+        Class<?> findAlreadyLoadedClass(String name) {
+            return findLoadedClass(name);
         }
 
         @Override

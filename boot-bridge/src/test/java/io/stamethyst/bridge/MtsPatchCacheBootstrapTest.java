@@ -1149,6 +1149,7 @@ public class MtsPatchCacheBootstrapTest {
     }
 
     private static void clearCacheProperties() {
+        MtsPatchCacheBootstrap.setActiveCachedClassLoaderForTest(null);
         System.clearProperty(PROP_ENABLED);
         System.clearProperty(PROP_CURRENT);
         System.clearProperty(PROP_JAR);
