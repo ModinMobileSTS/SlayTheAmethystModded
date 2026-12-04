@@ -10,6 +10,7 @@ import io.stamethyst.compatmod.presence.RichPresenceBridge;
 import io.stamethyst.compatmod.core.CompatRuntimeState;
 import io.stamethyst.compatmod.diagnostics.RuntimeMemoryDiagnostics;
 import io.stamethyst.compatmod.save.EventRollPriorRoomSaveField;
+import io.stamethyst.compatmod.save.EventRoomPostCombatSeedSaveField;
 import io.stamethyst.compatmod.save.ShrineListSaveField;
 
 @SpireInitializer
@@ -20,6 +21,7 @@ public class AmethystRuntimeCompat {
         RichPresenceBridge.initialize();
         ShrineListSaveField.initialize();
         EventRollPriorRoomSaveField.initialize();
+        EventRoomPostCombatSeedSaveField.initialize();
         CompatRuntimeState.logStartupConfiguration();
         RuntimeMemoryDiagnostics.logStartupConfiguration();
         if (AutoplayConfig.isEnabled()) {
