@@ -32,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -56,7 +57,7 @@ import io.stamethyst.R
 import io.stamethyst.ui.Icons
 import io.stamethyst.ui.icon.ArrowBack
 
-private data class StagePalette(
+internal data class StagePalette(
     val topGlow: Color,
     val centerGlow: Color,
     val midDark: Color,
@@ -66,7 +67,7 @@ private data class StagePalette(
     val accentSoft: Color,
 )
 
-private fun stagePaletteFor(theme: BadgeRingTheme): StagePalette = when (theme) {
+internal fun stagePaletteFor(theme: BadgeRingTheme): StagePalette = when (theme) {
     BadgeRingTheme.AMETHYST -> StagePalette(
         topGlow = Color(0x6B7E5EEE),
         centerGlow = Color(0xFF1A123A),
@@ -144,6 +145,17 @@ internal fun BadgeShowcaseScreen(
         initialAlloy = badge.alloy,
         initialRingTheme = badge.ringTheme,
     )
+
+    var lastObservedTier by remember(badge.id) { mutableStateOf(tier) }
+    var lastObservedOverride by remember(badge.id) { mutableStateOf(tierOverride) }
+    LaunchedEffect(badge.id, tier, tierOverride) {
+        val changed = tier != lastObservedTier || tierOverride != lastObservedOverride
+        if (changed && tier != null) {
+            controller.playShowcaseSpin()
+        }
+        lastObservedTier = tier
+        lastObservedOverride = tierOverride
+    }
 
     Box(
         modifier = modifier

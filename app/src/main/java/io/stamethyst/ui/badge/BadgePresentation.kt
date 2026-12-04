@@ -1,11 +1,16 @@
 package io.stamethyst.ui.badge
 
+import android.content.Context
 import android.database.sqlite.SQLiteException
+import android.graphics.BitmapFactory
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.stamethyst.R
@@ -15,9 +20,28 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+internal object BadgeAssetBitmapCache {
+    private val cache = ConcurrentHashMap<String, ImageBitmap>()
+
+    fun peek(assetPath: String): ImageBitmap? = cache[assetPath]
+
+    fun load(context: Context, assetPath: String): ImageBitmap? {
+        cache[assetPath]?.let { return it }
+        return runCatching {
+            val opts = BitmapFactory.Options().apply { inScaled = false }
+            context.applicationContext.assets.open(assetPath).use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
+            }
+        }.getOrNull()?.also { bmp ->
+            cache.putIfAbsent(assetPath, bmp)
+        }
+    }
+}
 
 @Composable
-internal fun badgeUserState(): BadgeUserState {
+internal fun BadgeStateSyncEffect() {
     val context = LocalContext.current.applicationContext
     LaunchedEffect(context) {
         withContext(Dispatchers.IO) {
@@ -43,8 +67,21 @@ internal fun badgeUserState(): BadgeUserState {
             }
         }
     }
+}
+
+@Composable
+internal fun badgeUserState(): BadgeUserState {
+    BadgeStateSyncEffect()
     val state by BadgeStateStore.state.collectAsState()
     return state
+}
+
+@StringRes
+internal fun BadgeTier.shortLabelResId(): Int = when (this) {
+    BadgeTier.TIER_1 -> R.string.badge_tier_1_short
+    BadgeTier.TIER_2 -> R.string.badge_tier_2_short
+    BadgeTier.TIER_3 -> R.string.badge_tier_3_short
+    BadgeTier.TIER_4 -> R.string.badge_tier_4_short
 }
 
 @Composable

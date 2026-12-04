@@ -10,6 +10,123 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
+
+internal enum class BadgeUnlockSource {
+    EARNED,
+    MANUAL_TIER_EDIT,
+}
+
+internal data class BadgeUnlockEvent(
+    val eventId: Long,
+    val badgeId: String,
+    val tier: BadgeTier,
+    val previousTier: BadgeTier?,
+    val source: BadgeUnlockSource = BadgeUnlockSource.EARNED,
+) {
+    val badge: BadgeDefinition get() = BadgeCatalog.findById(badgeId)
+    val isUpgrade: Boolean get() = previousTier != null && tier.index > previousTier.index
+}
+
+internal fun detectEarnedUnlock(
+    badge: BadgeDefinition,
+    previousState: BadgeUserState,
+    nextState: BadgeUserState,
+    eventId: Long,
+): BadgeUnlockEvent? {
+    val previousTier = badge.earnedTier(previousState.count(badge))
+    val nextTier = badge.earnedTier(nextState.count(badge)) ?: return null
+    if (previousTier != null && nextTier.index <= previousTier.index) return null
+    return BadgeUnlockEvent(
+        eventId = eventId,
+        badgeId = badge.id,
+        tier = nextTier,
+        previousTier = previousTier,
+        source = BadgeUnlockSource.EARNED,
+    )
+}
+
+internal fun detectManualTierUnlock(
+    badge: BadgeDefinition,
+    previousState: BadgeUserState,
+    nextState: BadgeUserState,
+    selectedLevel: Int?,
+    eventId: Long,
+): BadgeUnlockEvent? {
+    if (!previousState.tierEditingEnabled) return null
+    val previousOverride = previousState.activeTierOverride(badge)
+    val previousTier = previousState.tier(badge)
+    val nextTier = nextState.tier(badge) ?: return null
+
+    if (selectedLevel != null) {
+        if (selectedLevel <= 0 || previousOverride == selectedLevel) return null
+        return BadgeUnlockEvent(
+            eventId = eventId,
+            badgeId = badge.id,
+            tier = nextTier,
+            previousTier = previousTier,
+            source = BadgeUnlockSource.MANUAL_TIER_EDIT,
+        )
+    }
+
+    if (previousTier != null && nextTier.index <= previousTier.index) return null
+    return BadgeUnlockEvent(
+        eventId = eventId,
+        badgeId = badge.id,
+        tier = nextTier,
+        previousTier = previousTier,
+        source = BadgeUnlockSource.MANUAL_TIER_EDIT,
+    )
+}
+
+internal fun enqueueBadgeUnlockEvent(
+    queue: List<BadgeUnlockEvent>,
+    event: BadgeUnlockEvent,
+): List<BadgeUnlockEvent> {
+    if (event.source == BadgeUnlockSource.MANUAL_TIER_EDIT) {
+        val withoutManual = queue.filterNot { it.source == BadgeUnlockSource.MANUAL_TIER_EDIT }
+        return listOf(event) + withoutManual
+    }
+    val existingIndex = queue.indexOfFirst {
+        it.source == BadgeUnlockSource.EARNED && it.badgeId == event.badgeId
+    }
+    if (existingIndex < 0) return queue + event
+    val existing = queue[existingIndex]
+    val mergedTier = if (event.tier.index >= existing.tier.index) event.tier else existing.tier
+    val merged = existing.copy(tier = mergedTier)
+    return queue.toMutableList().apply { this[existingIndex] = merged }
+}
+
+internal fun serializePendingEarnedUnlocks(queue: List<BadgeUnlockEvent>): String =
+    queue.filter { it.source == BadgeUnlockSource.EARNED }
+        .joinToString(";") { event ->
+            val prevIndex = event.previousTier?.index ?: -1
+            "${event.badgeId}|${event.tier.index}|$prevIndex"
+        }
+
+internal fun deserializePendingEarnedUnlocks(
+    raw: String?,
+    allocateId: () -> Long,
+): List<BadgeUnlockEvent> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return raw.split(';').mapNotNull { entry ->
+        val parts = entry.split('|')
+        if (parts.size != 3) return@mapNotNull null
+        val badgeId = parts[0]
+        if (BadgeCatalog.all.none { it.id == badgeId }) return@mapNotNull null
+        val tierIndex = parts[1].toIntOrNull() ?: return@mapNotNull null
+        val tier = BadgeTier.entries.getOrNull(tierIndex) ?: return@mapNotNull null
+        val prevIndex = parts[2].toIntOrNull() ?: -1
+        val previousTier = if (prevIndex >= 0) BadgeTier.entries.getOrNull(prevIndex) else null
+        BadgeUnlockEvent(
+            eventId = allocateId(),
+            badgeId = badgeId,
+            tier = tier,
+            previousTier = previousTier,
+            source = BadgeUnlockSource.EARNED,
+        )
+    }
+}
 
 internal data class BadgeUserState(
     val editorTokens: Long = 0,
@@ -65,6 +182,7 @@ internal data class BadgeUserState(
 /** Only the launcher process owns these preferences; :game reports READY via a private receiver. */
 internal object BadgeStateStore {
     private const val TIER_EDITING_ENABLED = "tier_editing_enabled"
+    private const val PENDING_UNLOCKS = "pending_unlocks_v1"
     private fun tierOverrideKey(badge: BadgeDefinition) = "tier_override_${badge.id}"
 
     private fun prefs(context: Context) =
@@ -73,8 +191,11 @@ internal object BadgeStateStore {
     private fun date(time: Long = System.currentTimeMillis()) =
         SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(time))
 
+    private val nextUnlockEventId = AtomicLong(1L)
     private val current = MutableStateFlow(BadgeUserState())
     val state = current.asStateFlow()
+    private val pendingUnlocksFlow = MutableStateFlow<List<BadgeUnlockEvent>>(emptyList())
+    val pendingUnlocks = pendingUnlocksFlow.asStateFlow()
     private var loaded = false
 
     @Synchronized
@@ -96,9 +217,36 @@ internal object BadgeStateStore {
                     if (level in 0..badge.milestones.size) badge.id to level else null
                 }.toMap(),
             )
+            pendingUnlocksFlow.value = deserializePendingEarnedUnlocks(
+                raw = store.getString(PENDING_UNLOCKS, null),
+                allocateId = nextUnlockEventId::getAndIncrement,
+            )
             loaded = true
         }
         return current.value
+    }
+
+    private fun enqueueUnlockLocked(context: Context, event: BadgeUnlockEvent?) {
+        if (event == null) return
+        val updated = enqueueBadgeUnlockEvent(pendingUnlocksFlow.value, event)
+        pendingUnlocksFlow.value = updated
+        if (event.source == BadgeUnlockSource.EARNED) {
+            prefs(context).edit()
+                .putString(PENDING_UNLOCKS, serializePendingEarnedUnlocks(updated))
+                .apply()
+        }
+    }
+
+    @Synchronized
+    fun consumeUnlockEvent(context: Context, eventId: Long) {
+        ensureLoaded(context)
+        val previous = pendingUnlocksFlow.value
+        val updated = previous.filterNot { it.eventId == eventId }
+        if (updated.size == previous.size) return
+        pendingUnlocksFlow.value = updated
+        prefs(context).edit()
+            .putString(PENDING_UNLOCKS, serializePendingEarnedUnlocks(updated))
+            .apply()
     }
 
     @Synchronized
@@ -125,46 +273,106 @@ internal object BadgeStateStore {
             previous.tierOverrides + (badge.id to level)
         }
         editor.apply()
-        current.value = previous.copy(tierOverrides = overrides)
+        val next = previous.copy(tierOverrides = overrides)
+        current.value = next
+        enqueueUnlockLocked(
+            context,
+            detectManualTierUnlock(
+                badge = badge,
+                previousState = previous,
+                nextState = next,
+                selectedLevel = level,
+                eventId = nextUnlockEventId.getAndIncrement(),
+            ),
+        )
     }
 
     @Synchronized
-    fun recordEditorUsage(context: Context, usage: EditorTokenUsage) {
+    fun recordEditorUsage(context: Context, usage: EditorTokenUsage, notify: Boolean = true) {
         val previous = ensureLoaded(context)
         val earliest = listOfNotNull(previous.editorDate.ifBlank { null }, usage.firstUseMs?.let { date(it) }).minOrNull().orEmpty()
         val next = previous.copy(editorTokens = maxOf(previous.editorTokens, usage.tokens), editorDate = earliest)
         if (next == previous) return
         prefs(context).edit().putLong("editor_tokens", next.editorTokens).putString("editor_date", earliest).apply()
         current.value = next
+        if (notify) {
+            enqueueUnlockLocked(
+                context,
+                detectEarnedUnlock(
+                    badge = BadgeCatalog.RuneCompiler,
+                    previousState = previous,
+                    nextState = next,
+                    eventId = nextUnlockEventId.getAndIncrement(),
+                ),
+            )
+        }
     }
 
     @Synchronized
-    fun recordLaunch(context: Context, id: String) {
+    fun recordLaunch(context: Context, id: String, notify: Boolean = true) {
         val previous = ensureLoaded(context)
         val next = previous.withLaunch(id, date())
         if (next == previous) return
         prefs(context).edit().putString("last_launch", id).putInt("launch_count", next.launchCount)
             .putString("launch_date", next.launchDate).apply()
         current.value = next
+        if (notify) {
+            enqueueUnlockLocked(
+                context,
+                detectEarnedUnlock(
+                    badge = BadgeCatalog.StarGate,
+                    previousState = previous,
+                    nextState = next,
+                    eventId = nextUnlockEventId.getAndIncrement(),
+                ),
+            )
+        }
     }
 
     @Synchronized
-    fun recordDownloads(context: Context, ids: Set<String>, time: Long = System.currentTimeMillis()) {
+    fun recordDownloads(
+        context: Context,
+        ids: Set<String>,
+        time: Long = System.currentTimeMillis(),
+        notify: Boolean = true,
+    ) {
         val previous = ensureLoaded(context)
         val next = previous.withDownloads(ids, date(time))
         if (next == previous) return
         prefs(context).edit().putStringSet("workshop_ids", next.workshopIds)
             .putString("download_date", next.downloadDate).apply()
         current.value = next
+        if (notify) {
+            enqueueUnlockLocked(
+                context,
+                detectEarnedUnlock(
+                    badge = BadgeCatalog.ModArchive,
+                    previousState = previous,
+                    nextState = next,
+                    eventId = nextUnlockEventId.getAndIncrement(),
+                ),
+            )
+        }
     }
 
     @Synchronized
-    fun recordCrash(context: Context) {
+    fun recordCrash(context: Context, notify: Boolean = true) {
         val previous = ensureLoaded(context)
         val next = previous.withCrash(date())
         if (next == previous) return
         prefs(context).edit().putString("crash_date", next.crashDate).apply()
         current.value = next
+        if (notify) {
+            enqueueUnlockLocked(
+                context,
+                detectEarnedUnlock(
+                    badge = BadgeCatalog.LastEmber,
+                    previousState = previous,
+                    nextState = next,
+                    eventId = nextUnlockEventId.getAndIncrement(),
+                ),
+            )
+        }
     }
 
     /** Run off the UI thread. Queued and failed records can also have an installedAt timestamp. */
@@ -178,8 +386,12 @@ internal object BadgeStateStore {
             .filter { it.localJarPath.isNotBlank() || it.localJarPaths.isNotEmpty() || it.contentPath.isNotBlank() }
             .map { it.publishedFileId to it.installedAtMillis }
         val history = downloads + installed
-        recordDownloads(context, history.mapTo(mutableSetOf()) { it.first.toString() },
-            history.map { it.second }.filter { it > 0 }.minOrNull() ?: System.currentTimeMillis())
+        recordDownloads(
+            context = context,
+            ids = history.mapTo(mutableSetOf()) { it.first.toString() },
+            time = history.map { it.second }.filter { it > 0 }.minOrNull() ?: System.currentTimeMillis(),
+            notify = false,
+        )
         store.edit().putBoolean("download_history_imported", true).apply()
     }
 }

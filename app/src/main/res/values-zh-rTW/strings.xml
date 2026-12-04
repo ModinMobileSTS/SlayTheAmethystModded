@@ -595,6 +595,7 @@
     <string name="badge_wall_title">勳章牆</string>
     <string name="badge_wall_collected_count">已點亮 %1$d / %2$d 枚勳章</string>
     <string name="badge_wall_subtitle">點擊任意勳章進入 3D 詳情頁</string>
+    <string name="badge_wall_collected_label">已點亮勳章</string>
     <string name="badge_detail_acquired_on">獲得於 %1$s</string>
     <string name="badge_compiler_name">符文編譯師</string>
     <string name="badge_gate_name">星門行者</string>
@@ -621,6 +622,11 @@
     <string name="badge_tier_2_short">II 階 · 精工</string>
     <string name="badge_tier_3_short">III 階 · 大師</string>
     <string name="badge_tier_4_short">IV 階 · 傳奇</string>
+    <string name="badge_unlock_eyebrow">獲得新勳章</string>
+    <string name="badge_upgrade_eyebrow">勳章進階</string>
+    <string name="badge_unlock_commemorative">紀念勳章</string>
+    <string name="badge_unlock_tap_inspect">點擊鑑賞 3D</string>
+    <string name="badge_unlock_showcase_updated">已切換至目前階位</string>
     <string name="main_renderer_quick_title">圖形渲染</string>
     <string name="main_renderer_quick_accessibility">目前 %1$s，切換到 %2$s</string>
     <string name="main_renderer_quick_saved">已儲存，下次啟動生效</string>

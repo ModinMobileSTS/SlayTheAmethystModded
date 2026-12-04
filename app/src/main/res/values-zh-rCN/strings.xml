@@ -572,6 +572,7 @@
     <string name="badge_wall_title">勋章墙</string>
     <string name="badge_wall_collected_count">已点亮 %1$d / %2$d 枚勋章</string>
     <string name="badge_wall_subtitle">点击任意勋章进入 3D 详情页</string>
+    <string name="badge_wall_collected_label">已点亮勋章</string>
     <string name="badge_detail_acquired_on">获得于 %1$s</string>
     <string name="badge_compiler_name">符文编译师</string>
     <string name="badge_gate_name">星门行者</string>
@@ -598,6 +599,11 @@
     <string name="badge_tier_2_short">II 阶 · 精工</string>
     <string name="badge_tier_3_short">III 阶 · 大师</string>
     <string name="badge_tier_4_short">IV 阶 · 传奇</string>
+    <string name="badge_unlock_eyebrow">获得新勋章</string>
+    <string name="badge_upgrade_eyebrow">勋章进阶</string>
+    <string name="badge_unlock_commemorative">纪念勋章</string>
+    <string name="badge_unlock_tap_inspect">点击鉴赏 3D</string>
+    <string name="badge_unlock_showcase_updated">已切换至当前阶位</string>
     <string name="main_renderer_quick_title">图形渲染</string>
     <string name="main_renderer_quick_accessibility">当前 %1$s，切换到 %2$s</string>
     <string name="main_renderer_quick_saved">已保存，下次启动生效</string>

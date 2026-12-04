@@ -120,6 +120,7 @@ import io.stamethyst.ui.main.GameJarDownloadTaskSheet
 import io.stamethyst.ui.main.GameJarImportPickerSheet
 import io.stamethyst.ui.main.LaunchRequestAction
 import io.stamethyst.ui.badge.BadgeShowcaseScreen
+import io.stamethyst.ui.badge.BadgeUnlockOverlayHost
 import io.stamethyst.ui.badge.BadgeWallScreen
 import io.stamethyst.ui.compatibility.LauncherCompatibilityScreen
 import io.stamethyst.ui.feedback.LauncherFeedbackScreen
@@ -1374,6 +1375,17 @@ fun LauncherContent(
                 )
                 WorkshopDownloadFlightOverlay(
                     controller = downloadFlightController,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                BadgeUnlockOverlayHost(
+                    currentRoute = currentRoute,
+                    suppressed = shouldShowBlockingBusyWindow,
+                    onInspectBadge = { badgeId ->
+                        val activeDetail = currentRoute as? Route.BadgeDetail
+                        if (activeDetail?.badgeId != badgeId) {
+                            navigator.push(Route.BadgeDetail(badgeId))
+                        }
+                    },
                     modifier = Modifier.fillMaxSize(),
                 )
                 WorkshopDownloadPreparationCoordinator.currentPendingDependency?.let { pending ->

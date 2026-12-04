@@ -1,6 +1,8 @@
 package io.stamethyst.ui.badge
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -100,5 +102,117 @@ class BadgeProgressTest {
         assertEquals("0 / 1", compiler.compactProgressLabel(0L))
         assertEquals("12,345 / 1M", compiler.compactProgressLabel(12_345L))
         assertEquals("1,500,000,000", compiler.compactProgressLabel(1_500_000_000L))
+    }
+
+    @Test
+    fun earnedUnlockDetectsFirstUnlockAndUpgradesWithoutDuplicateNoise() {
+        val gate = BadgeCatalog.StarGate
+        val launch1 = initial.withLaunch("l1", today)
+        val firstEvent = detectEarnedUnlock(gate, initial, launch1, eventId = 1L)
+        assertNotNull(firstEvent)
+        assertEquals(BadgeTier.TIER_1, firstEvent!!.tier)
+        assertNull(firstEvent.previousTier)
+        assertFalse(firstEvent.isUpgrade)
+        assertEquals(BadgeUnlockSource.EARNED, firstEvent.source)
+
+        val launch2 = launch1.withLaunch("l2", today)
+        assertNull(detectEarnedUnlock(gate, launch1, launch2, eventId = 2L))
+
+        val launch10 = launch2.copy(launchCount = 10)
+        val upgradeEvent = detectEarnedUnlock(gate, launch2, launch10, eventId = 3L)
+        assertNotNull(upgradeEvent)
+        assertEquals(BadgeTier.TIER_2, upgradeEvent!!.tier)
+        assertEquals(BadgeTier.TIER_1, upgradeEvent.previousTier)
+        assertTrue(upgradeEvent.isUpgrade)
+    }
+
+    @Test
+    fun manualTierAdjustmentTriggersUnlockWhenTierEditingIsEnabled() {
+        val gate = BadgeCatalog.StarGate
+        val editable = initial.copy(tierEditingEnabled = true)
+
+        // Disabled mode never emits manual unlock
+        assertNull(
+            detectManualTierUnlock(
+                badge = gate,
+                previousState = initial,
+                nextState = initial.copy(tierOverrides = mapOf(gate.id to 1)),
+                selectedLevel = 1,
+                eventId = 1L,
+            ),
+        )
+
+        // Locked -> Tier I unlocks
+        val tier1State = editable.copy(tierOverrides = mapOf(gate.id to 1))
+        val tier1Event = detectManualTierUnlock(gate, editable, tier1State, selectedLevel = 1, eventId = 2L)
+        assertNotNull(tier1Event)
+        assertEquals(BadgeTier.TIER_1, tier1Event!!.tier)
+        assertFalse(tier1Event.isUpgrade)
+        assertEquals(BadgeUnlockSource.MANUAL_TIER_EDIT, tier1Event.source)
+
+        // Selecting the exact same manual tier again is a no-op
+        assertNull(detectManualTierUnlock(gate, tier1State, tier1State, selectedLevel = 1, eventId = 3L))
+
+        // Tier I -> Tier III triggers upgrade
+        val tier3State = editable.copy(tierOverrides = mapOf(gate.id to 3))
+        val tier3Event = detectManualTierUnlock(gate, tier1State, tier3State, selectedLevel = 3, eventId = 4L)
+        assertNotNull(tier3Event)
+        assertEquals(BadgeTier.TIER_3, tier3Event!!.tier)
+        assertEquals(BadgeTier.TIER_1, tier3Event.previousTier)
+        assertTrue(tier3Event.isUpgrade)
+
+        // Tier III -> Tier II still plays obtain effect (non-upgrade)
+        val tier2State = editable.copy(tierOverrides = mapOf(gate.id to 2))
+        val tier2Event = detectManualTierUnlock(gate, tier3State, tier2State, selectedLevel = 2, eventId = 5L)
+        assertNotNull(tier2Event)
+        assertEquals(BadgeTier.TIER_2, tier2Event!!.tier)
+        assertFalse(tier2Event.isUpgrade)
+
+        // Selecting Locked (0) does NOT trigger unlock
+        val lockedState = editable.copy(tierOverrides = mapOf(gate.id to 0))
+        assertNull(detectManualTierUnlock(gate, tier2State, lockedState, selectedLevel = 0, eventId = 6L))
+
+        // Restoring automatic progression from locked when actually earned triggers unlock
+        val earnedButLocked = editable.withLaunch("l1", today).copy(tierOverrides = mapOf(gate.id to 0))
+        val restoredAuto = earnedButLocked.copy(tierOverrides = emptyMap())
+        val autoEvent = detectManualTierUnlock(gate, earnedButLocked, restoredAuto, selectedLevel = null, eventId = 7L)
+        assertNotNull(autoEvent)
+        assertEquals(BadgeTier.TIER_1, autoEvent!!.tier)
+        assertFalse(autoEvent.isUpgrade)
+    }
+
+    @Test
+    fun unlockQueueMergesEarnedEventsAndPrioritizesLatestManualEdit() {
+        val earned1 = BadgeUnlockEvent(1L, BadgeCatalog.StarGate.id, BadgeTier.TIER_1, null, BadgeUnlockSource.EARNED)
+        val earned2 = BadgeUnlockEvent(2L, BadgeCatalog.ModArchive.id, BadgeTier.TIER_1, null, BadgeUnlockSource.EARNED)
+        val earned1Up = BadgeUnlockEvent(3L, BadgeCatalog.StarGate.id, BadgeTier.TIER_2, BadgeTier.TIER_1, BadgeUnlockSource.EARNED)
+
+        var queue = enqueueBadgeUnlockEvent(emptyList(), earned1)
+        queue = enqueueBadgeUnlockEvent(queue, earned2)
+        queue = enqueueBadgeUnlockEvent(queue, earned1Up)
+        assertEquals(2, queue.size)
+        assertEquals(BadgeCatalog.StarGate.id, queue[0].badgeId)
+        assertEquals(BadgeTier.TIER_2, queue[0].tier)
+        assertNull(queue[0].previousTier)
+
+        val manual1 = BadgeUnlockEvent(4L, BadgeCatalog.LastEmber.id, BadgeTier.TIER_1, null, BadgeUnlockSource.MANUAL_TIER_EDIT)
+        val manual2 = BadgeUnlockEvent(5L, BadgeCatalog.RuneCompiler.id, BadgeTier.TIER_4, BadgeTier.TIER_3, BadgeUnlockSource.MANUAL_TIER_EDIT)
+        queue = enqueueBadgeUnlockEvent(queue, manual1)
+        queue = enqueueBadgeUnlockEvent(queue, manual2)
+        assertEquals(3, queue.size)
+        assertEquals(5L, queue[0].eventId)
+        assertEquals(BadgeUnlockSource.MANUAL_TIER_EDIT, queue[0].source)
+        assertEquals(BadgeCatalog.StarGate.id, queue[1].badgeId)
+        assertEquals(BadgeCatalog.ModArchive.id, queue[2].badgeId)
+
+        // Only earned unlocks persist across serialization
+        val serialized = serializePendingEarnedUnlocks(queue)
+        var nextId = 100L
+        val restored = deserializePendingEarnedUnlocks(serialized) { nextId++ }
+        assertEquals(2, restored.size)
+        assertEquals(BadgeCatalog.StarGate.id, restored[0].badgeId)
+        assertEquals(BadgeTier.TIER_2, restored[0].tier)
+        assertEquals(BadgeCatalog.ModArchive.id, restored[1].badgeId)
+        assertEquals(BadgeTier.TIER_1, restored[1].tier)
     }
 }

@@ -596,6 +596,7 @@ Do you still want to continue?</string>
     <string name="badge_wall_title">Badge Wall</string>
     <string name="badge_wall_collected_count">%1$d / %2$d badges collected</string>
     <string name="badge_wall_subtitle">Tap a badge to inspect it in 3D</string>
+    <string name="badge_wall_collected_label">Badges lit</string>
     <string name="badge_detail_acquired_on">Earned on %1$s</string>
     <string name="badge_compiler_name">Rune Compiler</string>
     <string name="badge_gate_name">Stargate Walker</string>
@@ -622,6 +623,11 @@ Do you still want to continue?</string>
     <string name="badge_tier_2_short">Tier II · Refined</string>
     <string name="badge_tier_3_short">Tier III · Master</string>
     <string name="badge_tier_4_short">Tier IV · Legend</string>
+    <string name="badge_unlock_eyebrow">BADGE UNLOCKED</string>
+    <string name="badge_upgrade_eyebrow">BADGE TIER UP</string>
+    <string name="badge_unlock_commemorative">Commemorative</string>
+    <string name="badge_unlock_tap_inspect">Tap to inspect 3D</string>
+    <string name="badge_unlock_showcase_updated">3D showcase updated</string>
     <string name="main_renderer_quick_title">Graphics renderer</string>
     <string name="main_renderer_quick_accessibility">Current %1$s, switch to %2$s</string>
     <string name="main_renderer_quick_saved">Saved, applies next launch</string>
