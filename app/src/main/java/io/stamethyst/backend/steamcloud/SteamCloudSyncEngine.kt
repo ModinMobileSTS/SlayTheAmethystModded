@@ -90,31 +90,42 @@ internal class SteamCloudSyncEngine(
         }
         val work = File(stateRoot, "work-v2/${UUID.randomUUID()}")
         check(work.mkdirs()) { "Cannot prepare sync workspace" }
+        val remoteWrites = plan.uploadCandidates.isNotEmpty() || plan.remoteDeleteCandidates.isNotEmpty()
+        val progressTracker = SteamCloudSyncProgressTracker(
+            downloads = downloads,
+            uploads = plan.uploadCandidates,
+            deletes = plan.remoteDeleteCandidates,
+            hasRemoteWrites = remoteWrites,
+        )
         try {
             if (downloads.isNotEmpty()) report(SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL,
-                SteamCloudSyncPhase.DOWNLOADING, 0, downloads.size, "")
+                SteamCloudSyncPhase.DOWNLOADING, 0, downloads.size, "", progressTracker.currentPercent())
             downloads.forEachIndexed { index, change ->
                 checkCancelled()
                 requireLocalChangesAllowed()
                 report(SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL, SteamCloudSyncPhase.DOWNLOADING,
-                    index, downloads.size, change.localRelativePath)
+                    index, downloads.size, change.localRelativePath, progressTracker.currentPercent())
                 change.currentRemote?.takeIf { it.isLive }?.let { entry ->
                     val target = File(work, "download/${change.localRelativePath}")
                     check(target.parentFile.mkdirs() || target.parentFile.isDirectory)
-                    transport.download(entry, target)
+                    transport.download(entry, target) { transferred, total ->
+                        val percent = progressTracker.onDownloadBytes(index, transferred, total)
+                        report(SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL, SteamCloudSyncPhase.DOWNLOADING,
+                            index, downloads.size, change.localRelativePath, percent)
+                    }
                     // Do not rely on a particular transport to validate downloaded content.
                     val downloaded = SteamCloudLocalSnapshotCollector.collectFile(File(work, "download"), entry.localRelativePath)
                     check(SteamCloudSyncPlanner.matches(downloaded, entry)) { "Downloaded save failed verification" }
                 }
                 requireLocalChangesAllowed()
+                val percent = progressTracker.onDownloadCompleted(index)
                 report(SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL, SteamCloudSyncPhase.DOWNLOADING,
-                    index + 1, downloads.size, change.localRelativePath)
+                    index + 1, downloads.size, change.localRelativePath, percent)
             }
             checkCancelled()
             // A launch request can arrive while downloading. Stop before starting a mixed remote
             // write batch; do not manufacture an uncertain cloud commit for deferred local work.
             requireLocalChangesAllowed()
-            val remoteWrites = plan.uploadCandidates.isNotEmpty() || plan.remoteDeleteCandidates.isNotEmpty()
             if (downloads.isNotEmpty() && remoteWrites && !sameLocalSet(originalLive, collect(liveRoot))) {
                 throw SteamCloudStalePlanException("Local saves changed during download; no local files were replaced.")
             }
@@ -151,25 +162,36 @@ internal class SteamCloudSyncEngine(
                     val batch = transport.begin(uploadPaths, deletePaths)
                     idleBatch = batch
                     if (plan.uploadCandidates.isNotEmpty()) report(SteamCloudSyncDirection.PUSH_LOCAL_TO_CLOUD,
-                        SteamCloudSyncPhase.UPLOADING, 0, plan.uploadCandidates.size, "")
+                        SteamCloudSyncPhase.UPLOADING, 0, plan.uploadCandidates.size, "", progressTracker.currentPercent())
                     plan.uploadCandidates.forEachIndexed { index, candidate ->
                         checkCancelled()
-                        idleBatch = null
-                        transport.upload(candidate, File(frozenRoot, candidate.localRelativePath), batch)
-                        idleBatch = batch
                         report(SteamCloudSyncDirection.PUSH_LOCAL_TO_CLOUD, SteamCloudSyncPhase.UPLOADING,
-                            index + 1, plan.uploadCandidates.size, candidate.localRelativePath)
+                            index, plan.uploadCandidates.size, candidate.localRelativePath, progressTracker.currentPercent())
+                        idleBatch = null
+                        transport.upload(candidate, File(frozenRoot, candidate.localRelativePath), batch) { transferred, total ->
+                            val percent = progressTracker.onUploadBytes(index, transferred, total)
+                            report(SteamCloudSyncDirection.PUSH_LOCAL_TO_CLOUD, SteamCloudSyncPhase.UPLOADING,
+                                index, plan.uploadCandidates.size, candidate.localRelativePath, percent)
+                        }
+                        idleBatch = batch
+                        val percent = progressTracker.onUploadCompleted(index)
+                        report(SteamCloudSyncDirection.PUSH_LOCAL_TO_CLOUD, SteamCloudSyncPhase.UPLOADING,
+                            index + 1, plan.uploadCandidates.size, candidate.localRelativePath, percent)
                     }
                     plan.remoteDeleteCandidates.forEachIndexed { index, candidate ->
                         checkCancelled()
                         report(SteamCloudSyncDirection.PUSH_LOCAL_TO_CLOUD, SteamCloudSyncPhase.DELETING_REMOTE,
-                            index, plan.remoteDeleteCandidates.size, candidate.localRelativePath)
+                            index, plan.remoteDeleteCandidates.size, candidate.localRelativePath, progressTracker.currentPercent())
                         idleBatch = null
                         transport.delete(candidate.remotePath, batch)
                         idleBatch = batch
+                        val percent = progressTracker.onDeleteCompleted()
+                        report(SteamCloudSyncDirection.PUSH_LOCAL_TO_CLOUD, SteamCloudSyncPhase.DELETING_REMOTE,
+                            index + 1, plan.remoteDeleteCandidates.size, candidate.localRelativePath, percent)
                     }
                     checkCancelled()
-                    report(SteamCloudSyncDirection.PUSH_LOCAL_TO_CLOUD, SteamCloudSyncPhase.VERIFYING_REMOTE, 0, 0, "")
+                    report(SteamCloudSyncDirection.PUSH_LOCAL_TO_CLOUD, SteamCloudSyncPhase.VERIFYING_REMOTE, 0, 0, "",
+                        progressTracker.currentPercent())
                     idleBatch = null
                     var completionError: Exception? = null
                     try { transport.complete(batch) } catch (error: Exception) {
@@ -188,6 +210,7 @@ internal class SteamCloudSyncEngine(
                         pendingStore.markRequireExplicitResolution(pending)
                         throw SteamCloudPushReconciliationException("Cloud commit could not be verified; recheck before resolving.", completionError)
                     }
+                    progressTracker.onVerifyRemoteCompleted()
                 } catch (error: Exception) {
                     idleBatch?.let { batchId ->
                         val interrupted = Thread.interrupted()
@@ -206,7 +229,7 @@ internal class SteamCloudSyncEngine(
             } else {
                 SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL
             }
-            report(commitDirection, SteamCloudSyncPhase.PREPARING_LOCAL_COMMIT, 0, 0, "")
+            report(commitDirection, SteamCloudSyncPhase.PREPARING_LOCAL_COMMIT, 0, 0, "", progressTracker.currentPercent())
             val finalLocal = local.associateBy { it.localRelativePath }.toMutableMap()
             val downloadedEntries = collect(File(work, "download")).associateBy { it.localRelativePath }
             downloads.forEach { change ->
@@ -237,11 +260,11 @@ internal class SteamCloudSyncEngine(
                 SteamCloudPathReplacement(stagedManifest, File(stateRoot, "manifest.json")))
             // Do not hold the live-save lease across network RPCs. Steam exposes no conditional
             // write token here: this is an optimistic race check, not a distributed lock.
-            report(commitDirection, SteamCloudSyncPhase.RECHECKING_REMOTE, 0, 0, "")
+            report(commitDirection, SteamCloudSyncPhase.RECHECKING_REMOTE, 0, 0, "", progressTracker.onCommitStepCompleted(1))
             requireUnchanged(finalRemote, readRemote())
             val apply = {
                 checkCancelled()
-                report(commitDirection, SteamCloudSyncPhase.RECHECKING_LOCAL, 0, 0, "")
+                report(commitDirection, SteamCloudSyncPhase.RECHECKING_LOCAL, 0, 0, "", progressTracker.onCommitStepCompleted(2))
                 if (downloads.isNotEmpty() || requiresLocalInstall) {
                     val liveDirectories = hashSetOf<String>()
                     if (!sameLocalSet(originalLive, collect(liveRoot, liveDirectories))) {
@@ -251,24 +274,24 @@ internal class SteamCloudSyncEngine(
                         SteamCloudSyncPlanner.validatePathTree(downloads.map { it.localRelativePath }, liveDirectories)
                     }
                 }
-                report(commitDirection, SteamCloudSyncPhase.SAVING_SYNC_STATE, 0, 0, "")
+                report(commitDirection, SteamCloudSyncPhase.SAVING_SYNC_STATE, 0, 0, "", progressTracker.onCommitStepCompleted(3))
                 transact {
                     // The Android adapter serializes this check and commit with the control file
                     // update made by an immediate launch, in addition to the game's live lease.
                     requireLocalChangesAllowed()
                     report(commitDirection,
                         if (downloads.isNotEmpty() || requiresLocalInstall) SteamCloudSyncPhase.APPLYING_TO_LOCAL
-                        else SteamCloudSyncPhase.SAVING_SYNC_STATE, 0, 0, "")
+                        else SteamCloudSyncPhase.SAVING_SYNC_STATE, 0, 0, "", progressTracker.currentPercent())
                     SteamCloudFileTransaction.execute(File(stateRoot, "transactions-v2"), storageRoot,
                         replacements + metadata?.invoke(work, projectedRoot).orEmpty(),
                         retainBackup = downloads.isNotEmpty() || requiresLocalInstall)
                 }
             }
             if (downloads.isNotEmpty() || metadataRequiresLiveLease || requiresLocalInstall) {
-                report(commitDirection, SteamCloudSyncPhase.WAITING_FOR_LOCAL_ACCESS, 0, 0, "")
+                report(commitDirection, SteamCloudSyncPhase.WAITING_FOR_LOCAL_ACCESS, 0, 0, "", progressTracker.onCommitStepCompleted(2))
                 mutate(apply)
             } else apply()
-            report(commitDirection, SteamCloudSyncPhase.CLEANING_UP, 0, 0, "")
+            report(commitDirection, SteamCloudSyncPhase.CLEANING_UP, 0, 0, "", progressTracker.onCommitStepCompleted(4))
             journalToClear?.let(pendingStore::clear)
             return Result(plan, plan.uploadCandidates.size, plan.remoteDeleteCandidates.size,
                 downloads.count { it.currentRemote?.isLive == true })
@@ -358,8 +381,15 @@ internal class SteamCloudSyncEngine(
     private fun sameLocalSet(a: List<SteamCloudLocalFileSnapshotEntry>, b: List<SteamCloudLocalFileSnapshotEntry>): Boolean =
         a.size == b.size && a.all { entry -> SteamCloudSyncPlanner.sameLocal(entry, b.find { it.localRelativePath == entry.localRelativePath }) }
     private fun checkCancelled() { if (!shouldContinue() || Thread.currentThread().isInterrupted) throw CancellationException("Cloud sync cancelled") }
-    private fun report(direction: SteamCloudSyncDirection, phase: SteamCloudSyncPhase, count: Int, total: Int, path: String) {
+    private fun report(
+        direction: SteamCloudSyncDirection,
+        phase: SteamCloudSyncPhase,
+        count: Int,
+        total: Int,
+        path: String,
+        progressPercent: Int? = null,
+    ) {
         trace?.progress(phase)
-        progress(SteamCloudSyncProgress(direction, phase, count, total, path))
+        progress(SteamCloudSyncProgress(direction, phase, count, total, path, progressPercent))
     }
 }

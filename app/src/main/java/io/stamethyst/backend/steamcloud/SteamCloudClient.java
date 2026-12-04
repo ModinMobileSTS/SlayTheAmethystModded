@@ -91,11 +91,13 @@ import in.dragonbra.javasteam.protobufs.steamclient.SteammessagesClientserverUse
 import in.dragonbra.javasteam.util.log.LogListener;
 import in.dragonbra.javasteam.util.log.LogManager;
 import io.stamethyst.config.RuntimePaths;
+import okhttp3.MediaType;
 import okhttp3.RequestBody;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 import okhttp3.ResponseBody;
+import okio.BufferedSink;
 
 public final class SteamCloudClient implements AutoCloseable {
     private static final String TAG = "SteamCloudClient";
@@ -906,8 +908,12 @@ public final class SteamCloudClient implements AutoCloseable {
         return persistState.name();
     }
 
+    public interface TransferProgressListener {
+        void onProgress(long transferredBytes, long totalBytes);
+    }
+
     public DownloadResult downloadFile(int appId, String remotePath, File outputFile) throws Exception {
-        return downloadFile(appId, remotePath, outputFile, -1L, "");
+        return downloadFile(appId, remotePath, outputFile, -1L, "", null);
     }
 
     public DownloadResult downloadFile(
@@ -917,10 +923,28 @@ public final class SteamCloudClient implements AutoCloseable {
         long expectedRawSize,
         String expectedSha1
     ) throws Exception {
+        return downloadFile(appId, remotePath, outputFile, expectedRawSize, expectedSha1, null);
+    }
+
+    public DownloadResult downloadFile(
+        int appId,
+        String remotePath,
+        File outputFile,
+        long expectedRawSize,
+        String expectedSha1,
+        TransferProgressListener progressListener
+    ) throws Exception {
         outputFile = outputFile.getAbsoluteFile();
         for (int attempt = 1; attempt <= DOWNLOAD_MAX_ATTEMPTS; attempt++) {
             try {
-                return downloadFileOnce(appId, remotePath, outputFile, expectedRawSize, expectedSha1);
+                return downloadFileOnce(
+                    appId,
+                    remotePath,
+                    outputFile,
+                    expectedRawSize,
+                    expectedSha1,
+                    progressListener
+                );
             } catch (Exception error) {
                 if (!isRetryableDownloadException(error) || attempt >= DOWNLOAD_MAX_ATTEMPTS) {
                     Log.e(TAG, "Steam Cloud file download failed for " + remotePath + '.', error);
@@ -954,7 +978,8 @@ public final class SteamCloudClient implements AutoCloseable {
         String remotePath,
         File outputFile,
         long expectedRawSize,
-        String expectedSha1
+        String expectedSha1,
+        TransferProgressListener progressListener
     ) throws Exception {
         SteamCloudSyncPolicy.requireSyncEnabled(appContext);
         long startedAtNs = System.nanoTime();
@@ -1023,11 +1048,14 @@ public final class SteamCloudClient implements AutoCloseable {
                                 + " limit=" + downloadLimits.getMaxCompressedDownloadBytes()
                         );
                     }
+                    long expectedTransferBytes = contentLength > 0L ? contentLength : info.getFileSize();
                     compressedBytesCount = copyToFile(
                         responseBody.byteStream(),
                         compressedTempFile,
                         downloadLimits.getMaxCompressedDownloadBytes(),
-                        "compressed download for " + remotePath
+                        "compressed download for " + remotePath,
+                        expectedTransferBytes,
+                        progressListener
                     );
                 }
             } catch (IOException error) {
@@ -1156,6 +1184,16 @@ public final class SteamCloudClient implements AutoCloseable {
     }
 
     public UploadedFile uploadFile(int appId, String remotePath, File sourceFile, long uploadBatchId) throws Exception {
+        return uploadFile(appId, remotePath, sourceFile, uploadBatchId, null);
+    }
+
+    public UploadedFile uploadFile(
+        int appId,
+        String remotePath,
+        File sourceFile,
+        long uploadBatchId,
+        TransferProgressListener progressListener
+    ) throws Exception {
         SteamCloudSyncPolicy.requireSyncEnabled(appContext);
         if (!sourceFile.isFile()) {
             throw new IOException("Steam Cloud upload source file is missing: " + sourceFile.getAbsolutePath());
@@ -1220,9 +1258,12 @@ public final class SteamCloudClient implements AutoCloseable {
                     + " headers="
                     + body.getRequestHeadersCount()
             );
+            RequestBody uploadBody = progressListener == null
+                ? RequestBody.create(uploadSnapshot, null)
+                : new ProgressFileRequestBody(uploadSnapshot, fileSizeLong, progressListener);
             Request.Builder requestBuilder = new Request.Builder()
                 .url(url)
-                .put(RequestBody.create(uploadSnapshot, null));
+                .put(uploadBody);
             for (int index = 0; index < body.getRequestHeadersCount(); index++) {
                 SteammessagesCloudSteamclient.CCloud_BeginHTTPUpload_Response.HTTPHeaders header =
                     body.getRequestHeaders(index);
@@ -2300,11 +2341,68 @@ public final class SteamCloudClient implements AutoCloseable {
         }
     }
 
+    private static final class ProgressFileRequestBody extends RequestBody {
+        private final File file;
+        private final long contentLength;
+        private final TransferProgressListener progressListener;
+
+        private ProgressFileRequestBody(
+            File file,
+            long contentLength,
+            TransferProgressListener progressListener
+        ) {
+            this.file = file;
+            this.contentLength = contentLength;
+            this.progressListener = progressListener;
+        }
+
+        @Override
+        public MediaType contentType() {
+            return null;
+        }
+
+        @Override
+        public long contentLength() {
+            return contentLength;
+        }
+
+        @Override
+        public void writeTo(BufferedSink sink) throws IOException {
+            long written = 0L;
+            byte[] buffer = new byte[IO_BUFFER_SIZE];
+            try (InputStream input = new FileInputStream(file)) {
+                while (true) {
+                    int read = input.read(buffer);
+                    if (read < 0) {
+                        break;
+                    }
+                    if (read == 0) {
+                        continue;
+                    }
+                    sink.write(buffer, 0, read);
+                    written += read;
+                    progressListener.onProgress(written, contentLength);
+                }
+            }
+        }
+    }
+
     private static long copyToFile(
         InputStream input,
         File target,
         long maxBytes,
         String description
+    ) throws IOException {
+        return copyToFile(input, target, maxBytes, description, -1L, null);
+    }
+
+    private static long copyToFile(
+        InputStream input,
+        File target,
+        long maxBytes,
+        String description,
+        long expectedTotalBytes,
+        TransferProgressListener progressListener
     ) throws IOException {
         if (maxBytes < 0L) {
             throw new IllegalArgumentException("maxBytes must not be negative");
@@ -2327,6 +2425,9 @@ public final class SteamCloudClient implements AutoCloseable {
                 }
                 output.write(buffer, 0, read);
                 copied += read;
+                if (progressListener != null) {
+                    progressListener.onProgress(copied, expectedTotalBytes);
+                }
             }
             output.getFD().sync();
         }

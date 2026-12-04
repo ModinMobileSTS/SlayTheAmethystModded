@@ -346,6 +346,8 @@ class SteamCloudSyncProcessService : Service() {
         var warnings = emptyList<String>()
         val progressPolicy = SteamCloudProgressPublishPolicy()
         var lastNotificationMessage = getString(R.string.main_steam_cloud_progress_preparing_auto_sync)
+        var lastNotificationPercent: Int? = null
+        var lastNotificationUpdateAtMs = 0L
         fun publish(code: Int, data: Bundle = Bundle.EMPTY) {
             val payload = Bundle(data).apply {
                 putBoolean(EXTRA_USER_INITIATED, request.userInitiated)
@@ -373,12 +375,21 @@ class SteamCloudSyncProcessService : Service() {
             deliver(this, receiver, id, sequence, code, payload)
             val notificationMessage = data.getString(EXTRA_PROGRESS_MESSAGE)
                 ?: getString(R.string.main_steam_cloud_progress_preparing_auto_sync)
+            val notificationPercent = if (data.containsKey(EXTRA_PROGRESS_PERCENT)) {
+                data.getInt(EXTRA_PROGRESS_PERCENT).coerceIn(0, 100)
+            } else null
             if (active) {
                 executionLock.renewIfDue()
-                if (notificationMessage != lastNotificationMessage) {
+                val nowMs = SystemClock.elapsedRealtime()
+                val messageChanged = notificationMessage != lastNotificationMessage
+                val percentChanged = notificationPercent != lastNotificationPercent
+                if (messageChanged || (percentChanged && (notificationPercent == 100 || nowMs - lastNotificationUpdateAtMs >= 500L))) {
                     currentNotificationMessage = notificationMessage
-                    getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(notificationMessage))
+                    getSystemService(NotificationManager::class.java)
+                        .notify(NOTIFICATION_ID, notification(notificationMessage, notificationPercent))
                     lastNotificationMessage = notificationMessage
+                    lastNotificationPercent = notificationPercent
+                    lastNotificationUpdateAtMs = nowMs
                 }
             }
             stateObserver?.takeUnless { it === receiver }?.send(code, Bundle(snapshot))
@@ -403,8 +414,11 @@ class SteamCloudSyncProcessService : Service() {
                             putString(EXTRA_PROGRESS_PHASE, progress.phase.name)
                             putInt(EXTRA_PROGRESS_COMPLETED_FILES, progress.completedFiles)
                             putInt(EXTRA_PROGRESS_TOTAL_FILES, progress.totalFiles)
-                            if (progress.totalFiles > 0) putInt(EXTRA_PROGRESS_PERCENT,
-                                (progress.completedFiles.toLong() * 100 / progress.totalFiles).toInt().coerceIn(0, 100))
+                            val resolvedPercent = progress.progressPercent?.coerceIn(0, 100)
+                                ?: if (progress.totalFiles > 0) {
+                                    (progress.completedFiles.toLong() * 100 / progress.totalFiles).toInt().coerceIn(0, 100)
+                                } else null
+                            resolvedPercent?.let { putInt(EXTRA_PROGRESS_PERCENT, it) }
                             putString(EXTRA_PROGRESS_CURRENT_PATH, progress.currentPath)
                             putString(EXTRA_PROGRESS_MESSAGE, getString(steamCloudPhaseLabel(progress.phase)))
                         })
@@ -417,6 +431,7 @@ class SteamCloudSyncProcessService : Service() {
                         putSerializable(EXTRA_PLAN, plan)
                         putString(EXTRA_SYNC_DIRECTION, if (plan.remoteOnlyChanges.isEmpty())
                             SteamCloudSyncDirection.PUSH_LOCAL_TO_CLOUD.name else SteamCloudSyncDirection.PULL_CLOUD_TO_LOCAL.name)
+                        putInt(EXTRA_PROGRESS_PERCENT, 0)
                         putBoolean(EXTRA_BACKGROUND_UPLOAD_READY, plan.remoteOnlyChanges.isEmpty() &&
                             request.allowBackgroundUpload)
                     })
@@ -504,7 +519,7 @@ class SteamCloudSyncProcessService : Service() {
         commands.shutdown()
         super.onDestroy()
     }
-    private fun notification(message: String): Notification {
+    private fun notification(message: String, progressPercent: Int? = null): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Steam Cloud", NotificationManager.IMPORTANCE_LOW))
@@ -512,6 +527,7 @@ class SteamCloudSyncProcessService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return NotificationCompat.Builder(this, CHANNEL_ID).setSmallIcon(R.drawable.ic_cloud_sync)
             .setContentTitle(getString(R.string.main_steam_cloud_progress_dialog_title)).setContentText(message)
+            .setProgress(100, progressPercent ?: 0, progressPercent == null)
             .setContentIntent(launch).setOngoing(true).setOnlyAlertOnce(true).build()
     }
 }

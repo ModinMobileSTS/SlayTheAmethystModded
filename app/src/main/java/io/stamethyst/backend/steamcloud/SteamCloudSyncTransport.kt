@@ -8,8 +8,23 @@ import java.io.File
 internal interface SteamCloudSyncTransport : AutoCloseable {
     fun manifest(): SteamCloudManifestSnapshot
     fun download(entry: SteamCloudManifestEntry, target: File)
+    fun download(
+        entry: SteamCloudManifestEntry,
+        target: File,
+        onProgress: (transferredBytes: Long, totalBytes: Long) -> Unit,
+    ) {
+        download(entry, target)
+    }
     fun begin(uploads: List<String>, deletes: List<String>): Long
     fun upload(candidate: SteamCloudUploadCandidate, source: File, batch: Long)
+    fun upload(
+        candidate: SteamCloudUploadCandidate,
+        source: File,
+        batch: Long,
+        onProgress: (transferredBytes: Long, totalBytes: Long) -> Unit,
+    ) {
+        upload(candidate, source, batch)
+    }
     fun delete(path: String, batch: Long)
     fun complete(batch: Long)
     fun abort(batch: Long)
@@ -31,12 +46,40 @@ internal class SteamCloudSteamTransport(
         System.currentTimeMillis(), client.listFiles(STEAM_CLOUD_APP_ID), auth.steamId64,
     ).also(SteamCloudSyncPlanner::validateManifest)
     override fun download(entry: SteamCloudManifestEntry, target: File) {
-        client.downloadFile(STEAM_CLOUD_APP_ID, entry.remotePath, target, entry.rawSize, entry.sha1)
+        download(entry, target) { _, _ -> }
+    }
+    override fun download(
+        entry: SteamCloudManifestEntry,
+        target: File,
+        onProgress: (transferredBytes: Long, totalBytes: Long) -> Unit,
+    ) {
+        client.downloadFile(
+            STEAM_CLOUD_APP_ID,
+            entry.remotePath,
+            target,
+            entry.rawSize,
+            entry.sha1,
+            SteamCloudClient.TransferProgressListener(onProgress),
+        )
     }
     override fun begin(uploads: List<String>, deletes: List<String>): Long =
         client.beginUploadBatch(STEAM_CLOUD_APP_ID, uploads, deletes).batchId
     override fun upload(candidate: SteamCloudUploadCandidate, source: File, batch: Long) {
-        val result = client.uploadFile(STEAM_CLOUD_APP_ID, candidate.remotePath, source, batch)
+        upload(candidate, source, batch) { _, _ -> }
+    }
+    override fun upload(
+        candidate: SteamCloudUploadCandidate,
+        source: File,
+        batch: Long,
+        onProgress: (transferredBytes: Long, totalBytes: Long) -> Unit,
+    ) {
+        val result = client.uploadFile(
+            STEAM_CLOUD_APP_ID,
+            candidate.remotePath,
+            source,
+            batch,
+            SteamCloudClient.TransferProgressListener(onProgress),
+        )
         check(result.fileSize == candidate.fileSize && result.sha1Hex.equals(candidate.sha1, true)) {
             "Frozen upload changed: ${candidate.localRelativePath}"
         }
