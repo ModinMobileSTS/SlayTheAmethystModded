@@ -15,6 +15,43 @@ import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class AiExecutionHistoryStoreInstrumentedTest {
+    @Test fun lifetimeUsageMergesReportsAcrossModsAndSurvivesDeletingConversations() = withStore { root, _ ->
+        val first = AiConversationStore(File(root, "first-mod"))
+        val second = AiConversationStore(File(root, "second-mod"))
+        seed(first)
+        seed(first, "another")
+        seed(second)
+        val request = step().copy(inputTokens = 3_000_000_000L, outputTokens = null)
+        first.recordExecutionStep("test", 2, request)
+        first.recordExecutionStep("test", 2, request.copy(inputTokens = null, outputTokens = 43L))
+        first.recordExecutionStep("test", 2, request)
+        first.recordExecutionStep("test", 2, request.copy(id = "wait", kind = AgentStepKind.RETRY))
+        second.recordExecutionStep("test", 2, request.copy(inputTokens = null))
+        first.recordExecutionStep("another", 2, step().copy(kind = AgentStepKind.COMPACTION, startedAtMs = 500))
+        second.recordExecutionStep("test", 2, step())
+        val expected = EditorTokenUsage(3_000_000_343L, 500L)
+        assertEquals(expected, EditorTokenLedger.acrossMods(root))
+        first.mutate("test") { it.copy(messages = it.messages.take(1)) }
+        assertEquals(AiConversationDeleteResult.DELETED, first.delete("another"))
+        assertNull(first.load("another"))
+        assertEquals(expected, EditorTokenLedger.acrossMods(root))
+    }
+
+    @Test fun schemaUpgradeBackfillsActualReportsOnlyAndDoesNotDoubleCountCompaction() = withStore { root, store ->
+        seed(store)
+        val event = """{"id":"compact","status":"completed","inputTokens":120,"outputTokens":30,"startedAtMs":900}"""
+        val parts = listOf(AiMessagePart(AiMessagePartKind.COMPACTION, event, toolId = "compact"))
+        store.updateMessage("test", 2) { it.copy(parts = parts, contextTokens = 1_000_000) }
+        store.recordExecutionStep("test", 2, step().copy(id = "compact", kind = AgentStepKind.COMPACTION, startedAtMs = 900))
+        store.recordExecutionStep("test", 2, step())
+        val file = root.listFiles { file -> file.extension == "db" }!!.single()
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL("DROP TABLE editor_token_receipts")
+            db.version = 10
+        }
+        repeat(2) { assertEquals(EditorTokenUsage(300, 900), AiConversationStore(root).tokenUsage()) }
+    }
+
     @Test fun versionSixUpgradePreservesMessagesAndMakesHistoryDurable() = withStore { root, store ->
         seed(store)
         val file = root.listFiles { file -> file.extension == "db" }!!.single()
@@ -83,8 +120,8 @@ class AiExecutionHistoryStoreInstrumentedTest {
         assertEquals(150L, AiHistoryBuilder().build(listOf(restored)).usage.tokens)
     }
 
-    private fun seed(store: AiConversationStore) {
-        store.mutate("test", create = AiEditorSession("test", listOf(
+    private fun seed(store: AiConversationStore, sessionId: String = "test") {
+        store.mutate(sessionId, create = AiEditorSession(sessionId, listOf(
             AiEditorMessage(1, true, "Inspect"), AiEditorMessage(2, false, "", streaming = true),
         ))) { it }
     }

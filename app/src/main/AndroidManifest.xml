@@ -108,6 +108,8 @@
             android:exported="false"
             android:process=":diag" />
 
+        <receiver android:name=".ui.badge.BadgeGameReadyReceiver" android:exported="false" />
+
         <!-- Runs the AI patch smoke test's game session with no window and no display. It lives in
              :game because that is the process the game JVM is loaded into. It is only ever bound
              (never started), so no foreground-service notification is required. -->

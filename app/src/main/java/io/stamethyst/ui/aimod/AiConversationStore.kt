@@ -6,6 +6,7 @@ import android.database.CursorWrapper
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteDatabaseLockedException
 import io.stamethyst.backend.llm.AgentContextState
+import io.stamethyst.backend.llm.AgentCompactionProgress
 import io.stamethyst.backend.llm.AgentExecutionStep
 import io.stamethyst.backend.workshop.WorkshopJsonFileStore
 import java.io.File
@@ -34,6 +35,14 @@ internal class AiConversationStore(root: File) {
     private val json = Json { ignoreUnknownKeys = true }
     private val contextStorage = AiContextStorage()
     private val workspaceRoot = File(this.root.parentFile?.parentFile, this.root.name)
+
+    fun tokenUsage(): EditorTokenUsage {
+        migrateLegacyConversations()
+        return databaseFiles().fold(EditorTokenUsage()) { total, file ->
+            val usage = withDatabaseFile(file, includeDeleted = true, block = EditorTokenLedger::read)
+            total + (usage ?: EditorTokenUsage())
+        }
+    }
 
     /** Sole writer of explicit binding changes. Context/stream checkpoints never own this column. */
     fun selectWorkspace(sessionId: String, patchId: String?, fromTool: Boolean): AiEditorSession? {
@@ -410,12 +419,13 @@ internal class AiConversationStore(root: File) {
     private fun <T> withDatabase(sessionId: String, create: Boolean, block: (SQLiteDatabase) -> T): T? {
         val file = databaseFile(sessionId)
         if (!create && !file.isFile) return null
-        return withDatabaseFile(file, create, block)
+        return withDatabaseFile(file, create, block = block)
     }
 
     private fun <T> withDatabaseFile(
         file: File,
         create: Boolean = false,
+        includeDeleted: Boolean = false,
         block: (SQLiteDatabase) -> T,
     ): T? = synchronized(lockFor(file)) {
         if (!create && !file.isFile) return@synchronized null
@@ -438,7 +448,7 @@ internal class AiConversationStore(root: File) {
             }
         }
         try {
-            if (database.isDeleted()) null else block(database)
+            if (!includeDeleted && database.isDeleted()) null else block(database)
         } catch (_: DeletedConversationException) {
             null
         } catch (error: Throwable) {
@@ -505,8 +515,13 @@ internal class AiConversationStore(root: File) {
      */
     private fun ensureSchema(db: SQLiteDatabase) {
         if (db.version >= SCHEMA_VERSION) return
-        db.beginWriteTransactionWithRetry()
+        // Deleted conversations keep anonymous usage receipts and must also be able to migrate.
+        retryDatabaseLocked { db.beginTransactionNonExclusive() }
         try {
+            if (db.version >= SCHEMA_VERSION) {
+                db.setTransactionSuccessful()
+                return
+            }
             createSchema(db)
             if (db.version < 2) {
                 addColumnIfMissing(db, TABLE_MESSAGES, COLUMN_NOTICE, "INTEGER NOT NULL DEFAULT 0")
@@ -520,6 +535,19 @@ internal class AiConversationStore(root: File) {
             addColumnIfMissing(db, TABLE_ATTACHMENTS, COLUMN_MIME, "TEXT NOT NULL DEFAULT 'text/plain'")
             addColumnIfMissing(db, TABLE_ATTACHMENTS, COLUMN_ATTACHMENT_DATA, "TEXT NOT NULL DEFAULT ''")
             addColumnIfMissing(db, TABLE_TOOLS, COLUMN_IMAGE_ATTACHMENTS_JSON, "TEXT NOT NULL DEFAULT '[]'")
+            db.rawQuery("SELECT message_id, data_json FROM execution_steps", null).use { rows ->
+                while (rows.moveToNext()) {
+                    val step = runCatching { json.decodeFromString<AgentExecutionStep>(rows.getString(1)) }.getOrNull()
+                    if (step != null) EditorTokenLedger.record(db, rows.getLong(0), step)
+                }
+            }
+            db.queryWindowSafe(TABLE_MESSAGES, arrayOf("id", COLUMN_PARTS_JSON),
+                "$COLUMN_PARTS_JSON LIKE '%COMPACTION%'", null, null, null, null).use { rows ->
+                while (rows.moveToNext()) {
+                    val parts = runCatching { json.decodeFromString<List<AiMessagePart>>(rows.getString(1)) }.getOrNull()
+                    if (parts != null) recordCompactionParts(db, rows.getLong(0), parts)
+                }
+            }
             db.version = SCHEMA_VERSION
             db.setTransactionSuccessful()
         } finally {
@@ -528,6 +556,7 @@ internal class AiConversationStore(root: File) {
     }
 
     private fun createSchema(db: SQLiteDatabase) {
+        EditorTokenLedger.create(db)
         db.execSQL("CREATE TABLE IF NOT EXISTS conversation_deleted (id INTEGER PRIMARY KEY CHECK (id = 1))")
         db.execSQL(
             """
@@ -980,6 +1009,10 @@ internal class AiConversationStore(root: File) {
         if (db.update(TABLE_MESSAGES, values, "id = ?", arrayOf(message.id.toString())) == 0) {
             db.insertOrThrow(TABLE_MESSAGES, null, values)
         }
+        // Older transcripts may carry usage only on compaction parts. Live steps use writeExecutionStep.
+        if (previous == null) {
+            recordCompactionParts(db, message.id, message.parts)
+        }
         if (previous?.executionSteps !== message.executionSteps) {
             val old = previous?.executionSteps?.associateBy { it.id }.orEmpty()
             val nextIds = message.executionSteps.mapTo(HashSet()) { it.id }
@@ -1103,7 +1136,18 @@ internal class AiConversationStore(root: File) {
         )
     }
 
+    private fun recordCompactionParts(db: SQLiteDatabase, messageId: Long, parts: List<AiMessagePart>) {
+        for (part in parts) {
+            if (part.kind != AiMessagePartKind.COMPACTION) continue
+            val event = runCatching { json.decodeFromString<AgentCompactionProgress>(part.content) }
+                .getOrNull() ?: continue
+            val step = event.copy(startedAtMs = event.startedAtMs ?: 0).executionStep() ?: continue
+            EditorTokenLedger.record(db, messageId, step)
+        }
+    }
+
     private fun writeExecutionStep(db: SQLiteDatabase, messageId: Long, step: AgentExecutionStep) {
+        EditorTokenLedger.record(db, messageId, step)
         val data = json.encodeToString(step)
         if (db.update(TABLE_STEPS, ContentValues().apply { put("data_json", data) },
                 "message_id = ? AND id = ?", arrayOf(messageId.toString(), step.id)) == 0) {
@@ -1207,7 +1251,7 @@ internal class AiConversationStore(root: File) {
     private companion object {
         const val LOG_TAG = "AiModStore"
         /** Bump when [createSchema] changes so existing files are migrated on next open. */
-        const val SCHEMA_VERSION = 10
+        const val SCHEMA_VERSION = 11
         const val DATABASE_EXTENSION = "db"
         const val LEGACY_CONVERSATIONS_FILE = "conversations.json"
         const val LEGACY_JOBS_FILE = "agent_jobs.json"

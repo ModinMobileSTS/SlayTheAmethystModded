@@ -64,7 +64,9 @@ class JvmLaunchController(
     private val mtsModFileListOverride: File? = null,
     private val mtsModFileListAudit: File? = null,
     /** ModTheSpire's `--mods` list for this run; those ids must all resolve to loaded mods. */
-    private val mtsLaunchModIdsOverride: List<String>? = null
+    private val mtsLaunchModIdsOverride: List<String>? = null,
+    /** Boot bridge confirmed a playable game, rather than just JVM initialization or splash. */
+    private val onGameReady: () -> Unit = {},
 ) {
     private class LaunchCancelledException : IOException("Launch cancelled")
 
@@ -801,6 +803,7 @@ class JvmLaunchController(
                     bootOverlayController,
                     readyMessage
                 )
+                onGameReady()
                 return true
             }
 

@@ -26,6 +26,12 @@ sealed interface Route : NavKey {
     @Serializable
     data object Main : Route
     @Serializable
+    data object Badges : Route
+    @Serializable
+    data class BadgeDetail(
+        val badgeId: String,
+    ) : Route
+    @Serializable
     data object CrashRecovery : Route
     @Serializable
     data object Mods : Route

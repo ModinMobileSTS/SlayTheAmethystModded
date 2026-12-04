@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Slay the Amethyst · 勋章设计稿</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 14px/1.5 var(--font-sans, system-ui, sans-serif); }
+    main { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    article {
+      min-width: 0; overflow: hidden; padding: 16px; border-radius: var(--radius, 14px);
+      color: #f4ede0; background: radial-gradient(ellipse at 50% 16%, var(--glow), transparent 54%), #15151b;
+    }
+    .gate { --glow: #254355; --accent: #9fdbed; }
+    .archive { --glow: #433455; --accent: #dcb7fa; }
+    .ember { --glow: #55362f; --accent: #f6b485; }
+    .issue { display: flex; justify-content: space-between; color: #cbc5be; font: 11px/1.4 ui-monospace, monospace; letter-spacing: .08em; }
+    .issue b { color: var(--accent); font-weight: 500; }
+    .medal { display: block; width: 100%; max-width: 240px; margin: 14px auto 12px; overflow: visible; }
+    h2 { margin: 0; font-size: 22px; font-family: "Noto Serif CJK SC", "Songti SC", serif; letter-spacing: .08em; }
+    .caption { margin: 2px 0 14px; color: #d2c8bf; font-size: 13px; }
+    .spec { padding-top: 12px; border-top: 1px solid #ffffff24; }
+    .spec p { margin: 8px 0 0; }
+    .rule { color: #d0c9c2; font-size: 13px; }
+    .steps { display: flex; gap: 4px; }
+    button, .edition {
+      border-radius: 4px; border: 1px solid #ffffff32; background: #ffffff08; color: #e2d9cf;
+      font: 600 13px/1.2 Georgia, serif; text-align: center;
+    }
+    button { flex: 1; min-height: 32px; cursor: pointer; }
+    button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #201d22; }
+    button:focus-visible { outline: 2px solid white; outline-offset: 1px; }
+    .edition { display: inline-flex; align-items: center; padding: 0 9px; min-height: 32px; color: var(--accent); font: inherit; font-size: 12px; }
+    .condition { font-weight: 600; }
+    .definitions { width: 0; height: 0; position: absolute; overflow: hidden; }
+    .rank { font: bold 14px Georgia, serif; fill: #3b2a1b; text-anchor: middle; }
+    .jewels use { color: #272732; }
+    .jewels use.lit { color: var(--accent); }
+    @media (max-width: 550px) {
+      main { grid-template-columns: 1fr; }
+      article { display: grid; grid-template-columns: minmax(90px, .72fr) 1fr; gap: 0 14px; align-items: center; }
+      .issue { grid-column: 1 / -1; }
+      .medal { grid-row: 2 / 4; margin: 12px auto; }
+      header { align-self: end; }
+      .spec { align-self: start; }
+      .caption { margin-bottom: 8px; }
+      .steps button { min-height: 36px; }
+    }
+  </style>
+</head>
+<body>
+  <svg class="definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <linearGradient id="rim" x1=".08" y1="0" x2=".9" y2="1" gradientUnits="objectBoundingBox">
+        <stop stop-color="#785a3d"/><stop offset=".14" stop-color="#fff7dc"/><stop offset=".31" stop-color="#ba9365"/>
+        <stop offset=".48" stop-color="#71543d"/><stop offset=".63" stop-color="#e7cc9b"/>
+        <stop offset=".81" stop-color="#fff3cd"/><stop offset="1" stop-color="#94714a"/>
+      </linearGradient>
+      <linearGradient id="pale" x2=".9" y2="1">
+        <stop stop-color="#ffffe9"/><stop offset=".55" stop-color="#ffe7ad"/><stop offset="1" stop-color="#aa794a"/>
+      </linearGradient>
+      <linearGradient id="bronze" x2=".2" y2="1">
+        <stop stop-color="#b88f54"/><stop offset=".42" stop-color="#9d7649"/><stop offset="1" stop-color="#604634"/>
+      </linearGradient>
+      <linearGradient id="glass" x1=".15" y1=".05" x2=".85" y2=".95">
+        <stop stop-color="#fff" stop-opacity=".48"/><stop offset=".22" stop-color="#fff" stop-opacity=".06"/>
+        <stop offset=".53" stop-color="#050517" stop-opacity=".58"/><stop offset=".79" stop-color="#fff" stop-opacity=".18"/>
+        <stop offset="1" stop-color="#141021" stop-opacity=".56"/>
+      </linearGradient>
+      <radialGradient id="field" cx=".28" cy=".24" r=".88">
+        <stop stop-color="#fff" stop-opacity=".18"/><stop offset=".65" stop-color="#13101c" stop-opacity=".42"/>
+        <stop offset="1" stop-color="#07070d" stop-opacity=".8"/>
+      </radialGradient>
+      <pattern id="turning" width="3" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(-22)">
+        <path d="M0 0H3" stroke="#fff6cd" opacity=".09" stroke-width=".6"/>
+      </pattern>
+      <pattern id="flecks" width="21" height="19" patternUnits="userSpaceOnUse">
+        <circle cx="2" cy="5" r=".8" fill="#ffefdd" opacity=".66"/><circle cx="14" cy="12" r=".55" fill="#fff" opacity=".48"/>
+      </pattern>
+      <filter id="relief" x="-30%" y="-30%" width="160%" height="170%">
+        <feDropShadow dx="1" dy="3" stdDeviation="2" flood-color="#09070f" flood-opacity=".8"/>
+      </filter>
+      <g id="coin">
+        <circle cx="100" cy="103" r="94" fill="#604a38"/>
+        <circle cx="100" cy="100" r="94" fill="url(#rim)" stroke="#f8dfb6" stroke-width=".7"/>
+        <circle cx="100" cy="100" r="91.4" fill="none" stroke="#4f3d33" stroke-dasharray=".8 2.3" stroke-width="1.6"/>
+        <circle cx="100" cy="100" r="88.5" fill="currentColor" stroke="#493726" stroke-width="1.2"/>
+        <circle cx="100" cy="100" r="88" fill="url(#glass)"/>
+        <circle cx="100" cy="100" r="87" fill="url(#flecks)"/>
+        <circle cx="100" cy="100" r="72" fill="url(#rim)" stroke="#3c3128"/>
+        <circle cx="100" cy="100" r="68" fill="currentColor"/>
+        <circle cx="100" cy="100" r="68" fill="url(#field)"/>
+        <circle cx="100" cy="100" r="68" fill="url(#turning)"/>
+        <circle cx="100" cy="100" r="63" fill="none" stroke="#ffeabc" opacity=".23" stroke-width=".6"/>
+        <path d="M18 100l4-2 4 2-4 2z M174 100l4-2 4 2-4 2z" fill="url(#pale)"/>
+        <path d="M82 171Q100 175 118 171L122 186Q100 192 78 186Z" fill="url(#rim)" stroke="#654e37" stroke-width=".9"/>
+      </g>
+      <g id="socket">
+        <path d="M0-3.8 3 0 0 3.8-3 0Z" fill="currentColor" stroke="#d2b997" stroke-width=".8"/>
+      </g>
+      <g id="north-star">
+        <path d="M0-12 2.7-2.8 10 0 2.7 2.6 0 12-2.7 2.6-10 0-2.7-2.8Z" fill="url(#pale)"/>
+      </g>
+      <!-- A pointed arch is open to the sky; the steps grow wider toward the viewer. -->
+      <g id="gate" filter="url(#relief)">
+        <path d="M63 126V84Q63 61 100 38Q137 61 137 84V126H124V84Q124 69 100 54Q76 69 76 84V126Z" fill="url(#rim)" stroke="#443c38"/>
+        <path d="M67 123V84Q67 64 100 43V49Q72 66 72 84V123Z" fill="#fff2c8"/>
+        <path d="M100 49Q128 66 128 84V123H134V84Q134 63 100 43Z" fill="url(#bronze)"/>
+        <use href="#north-star" transform="translate(100 83) scale(.93)"/>
+        <g fill="url(#pale)" stroke="#796043" stroke-width=".7">
+          <path d="M90 105h20l5 6H85Z"/><path d="M83 115h34l7 7H76Z"/>
+          <path d="M76 127h48l8 8H68Z"/><path d="M67 140h66l8 8H59Z"/>
+        </g>
+        <path d="M85 111h30v4H85z M76 122h48v5H76z M68 135h64v5H68z M59 148h82v4H59z" fill="url(#bronze)"/>
+      </g>
+      <!-- An insertable crystal module and an open, empty compartment. -->
+      <g id="archive" filter="url(#relief)" stroke-linejoin="round">
+        <path d="M100 45 122 58 100 71 78 58Z" fill="#f4e2ff" stroke="#e8c2ff"/>
+        <path d="M78 58 100 71V96L78 83Z" fill="#b38bd5"/>
+        <path d="M100 71 122 58V83L100 96Z" fill="#735687"/>
+        <path d="m87 53 22 13v8l6-3v-8l-22-13Z" fill="url(#pale)"/>
+        <path d="M59 105 100 84 141 105 100 127Z" fill="url(#rim)" stroke="#503d39"/>
+        <path d="M69 105 100 90 131 105 100 120Z" fill="#34283f"/>
+        <path d="M100 90v15l-16 8-15-8Z" fill="#514057"/>
+        <path d="M59 105 100 126V155L59 133Z" fill="url(#pale)"/>
+        <path d="M100 126 141 105V133L100 155Z" fill="url(#bronze)"/>
+        <path d="M59 105 100 126 88 133 47 111Z M100 126 141 105 153 111 112 133Z" fill="url(#rim)" stroke="#685039" stroke-width=".8"/>
+        <path d="M78 129v9l6 3v-9Z" fill="#72523c"/>
+      </g>
+      <!-- The gap between the shield halves exposes a single glowing ember. -->
+      <g id="ember" filter="url(#relief)" stroke-linejoin="round">
+        <path d="M94 46 86 67 96 82 80 104 88 120 84 143Q61 130 56 109L50 66Q74 62 94 46Z"
+              fill="#4b4754" stroke="url(#rim)" stroke-width="3"/>
+        <path d="M56 69 86 54 78 70 87 82 63 111Z" fill="#78737d"/>
+        <path d="M63 111 87 82 80 104 88 120 84 138Z" fill="#302d38"/>
+        <path d="M108 46Q126 59 149 63L144 105Q140 134 103 155L98 136 109 118 105 99 119 79 105 66Z"
+              fill="#35333f" stroke="url(#rim)" stroke-width="3"/>
+        <path d="M108 50 141 66 119 79 107 65Z" fill="#827378"/>
+        <path d="M119 79 141 66 136 106 109 130 113 118 109 101Z" fill="#524b59"/>
+        <path d="M100 127Q84 117 94 99Q97 93 96 85Q104 90 104 99Q111 94 114 89Q118 108 107 118Z" fill="#e48446"/>
+        <path d="M99 121Q94 115 100 107L105 100Q109 111 99 121Z" fill="#ffe2a0"/>
+        <path d="m98 79 2-9 3 6-2 6z m9-17 2-6 2 4-2 4z" fill="#ffce83"/>
+      </g>
+    </defs>
+  </svg>
+  <main aria-label="勋章设计预览"></main>
+  <script>
+    const designs = [
+      {
+        id: "gate", name: "星门行者", type: "游戏启动", color: "#346781",
+        caption: "塔门后的那颗星，又亮了。",
+        milestones: [1, 10, 50, 100],
+        condition: n => n === 1 ? "首次成功启动游戏" : `累计启动游戏 ${n} 次`,
+        rule: "进入游戏主菜单记一次；切回前台或从对局返回主菜单不重复计数。"
+      },
+      {
+        id: "archive", name: "万象藏匣", type: "模组收藏", color: "#755883",
+        caption: "每一格，都藏着另一种玩法。",
+        milestones: [1, 5, 20, 50],
+        condition: n => n === 1 ? "首次成功下载模组" : `成功下载 ${n} 款不同模组`,
+        rule: "按模组 ID 去重；更新、重下不累加，卸载也不扣回。"
+      },
+      {
+        id: "ember", name: "余烬未熄", type: "崩溃纪念", color: "#724c46",
+        caption: "盾裂了，火还在。",
+        rule: "仅在检测到游戏崩溃后，下次回到启动器时点亮。主动退出不计，无需提交报告。"
+      }
+    ];
+    const numerals = ["I", "II", "III", "IV"];
+    for (const [index, design] of designs.entries()) {
+      const card = document.createElement("article");
+      card.className = design.id;
+      const sockets = [-21, -7, 7, 21].map(angle =>
+        `<use href="#socket" transform="rotate(${angle} 100 100) translate(100 20)"/>`
+      ).join("");
+      card.innerHTML = `
+        <div class="issue"><span>STA / 0${index + 2}</span><b>${design.type}</b></div>
+        <svg class="medal" viewBox="0 0 200 204" role="img" aria-label="${design.name}正面浮雕">
+          <use href="#coin" color="${design.color}"/>
+          <use href="#${design.id}"/>
+          ${design.milestones ? `<g class="jewels">${sockets}</g>` : ""}
+          <text class="rank" x="100" y="185">${design.milestones ? "I" : "✦"}</text>
+        </svg>
+        <header><h2>${design.name}</h2><p class="caption">${design.caption}</p></header>
+        <div class="spec">
+          ${design.milestones
+            ? `<div class="steps" role="group" aria-label="${design.name}阶位预览"></div>`
+            : `<span class="edition">一次性纪念</span>`}
+          <p class="condition" aria-live="polite"></p><p class="rule">${design.rule}</p>
+        </div>`;
+      document.querySelector("main").append(card);
+      const condition = card.querySelector(".condition");
+      if (!design.milestones) {
+        condition.textContent = "首次遇到游戏崩溃";
+        continue;
+      }
+      function showTier(tier) {
+        condition.textContent = design.condition(design.milestones[tier]);
+        card.querySelector(".rank").textContent = numerals[tier];
+        card.querySelectorAll(".jewels use").forEach((jewel, i) => jewel.classList.toggle("lit", i <= tier));
+        card.querySelectorAll("button").forEach((button, i) => button.setAttribute("aria-pressed", String(i === tier)));
+      }
+      design.milestones.forEach((count, tier) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = numerals[tier];
+        button.setAttribute("aria-label", `${numerals[tier]} 阶：${design.condition(count)}`);
+        button.addEventListener("click", () => showTier(tier));
+        card.querySelector(".steps").append(button);
+      });
+      showTier(0);
+    }
+  </script>
+</body>
+</html>

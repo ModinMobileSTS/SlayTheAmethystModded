@@ -197,6 +197,7 @@ import io.stamethyst.ui.rememberCloudControlSettings
 import io.stamethyst.model.ModItemUi
 import io.stamethyst.model.WorkshopModState
 import io.stamethyst.ui.Icons
+import io.stamethyst.ui.badge.BadgeOverviewCard
 import io.stamethyst.ui.haptics.LauncherHaptics
 import io.stamethyst.ui.resolve
 import io.stamethyst.ui.rememberLoadingSkeletonStyle
@@ -236,6 +237,7 @@ private enum class GamePageCard(
     STEAM_CLOUD("steam_cloud", R.string.main_game_card_visibility_steam_cloud),
     EASY_TIER("easytier", R.string.main_game_card_visibility_easytier),
     ACHIEVEMENTS("achievements", R.string.main_game_card_visibility_achievements),
+    BADGES("badges", R.string.main_game_card_visibility_badges),
     RENDERER("renderer", R.string.main_game_card_visibility_renderer),
 }
 
@@ -280,6 +282,7 @@ private fun LauncherGamePage(
     onSteamCloudClick: () -> Unit,
     onEasyTierClick: () -> Unit,
     onSteamAchievementsClick: () -> Unit,
+    onBadgesClick: () -> Unit,
     onLaunch: () -> Unit,
 ) {
     val steamCloudIndicator = uiState.steamCloudIndicator
@@ -642,6 +645,15 @@ private fun LauncherGamePage(
                             SteamAchievementOverviewCard(
                                 state = uiState.steamAchievements,
                                 onClick = onSteamAchievementsClick,
+                            )
+                        }
+
+                        AnimatedGameCardSlot(
+                            visible = isGameCardVisible(GamePageCard.BADGES),
+                            label = "gameBadgesCardVisibility",
+                        ) {
+                            BadgeOverviewCard(
+                                onClick = onBadgesClick,
                             )
                         }
 
@@ -4508,6 +4520,7 @@ fun LauncherMainScreen(
     feedbackActiveIssueCount: Int = 0,
     onOpenFeedbackUpdates: () -> Unit = {},
     onOpenFeedbackSubscriptions: () -> Unit = {},
+    onOpenBadges: () -> Unit = {},
     onUpdateNoticeClick: () -> Unit = {},
     onEasyTierCompatibilityUpdateClick: () -> Unit = {},
 ) {
@@ -4528,6 +4541,7 @@ fun LauncherMainScreen(
             feedbackActiveIssueCount = feedbackActiveIssueCount,
             onOpenFeedbackUpdates = onOpenFeedbackUpdates,
             onOpenFeedbackSubscriptions = onOpenFeedbackSubscriptions,
+            onOpenBadges = onOpenBadges,
             onUpdateNoticeClick = onUpdateNoticeClick,
             onEasyTierCompatibilityUpdateClick = onEasyTierCompatibilityUpdateClick,
         )
@@ -5252,6 +5266,7 @@ internal fun LauncherGameScreenContent(
     feedbackActiveIssueCount: Int = 0,
     onOpenFeedbackUpdates: () -> Unit = {},
     onOpenFeedbackSubscriptions: () -> Unit = {},
+    onOpenBadges: () -> Unit = {},
     onUpdateNoticeClick: () -> Unit = {},
     onEasyTierCompatibilityUpdateClick: () -> Unit = {},
     gameJarDownloadSnapshot: GameJarDownloadSnapshot = GameJarDownloadSnapshot(),
@@ -5282,6 +5297,7 @@ internal fun LauncherGameScreenContent(
         feedbackActiveIssueCount = feedbackActiveIssueCount,
         onOpenFeedbackUpdates = onOpenFeedbackUpdates,
         onOpenFeedbackSubscriptions = onOpenFeedbackSubscriptions,
+        onOpenBadges = onOpenBadges,
         onUpdateNoticeClick = onUpdateNoticeClick,
         onEasyTierCompatibilityUpdateClick = onEasyTierCompatibilityUpdateClick,
         gameJarDownloadSnapshot = gameJarDownloadSnapshot,
@@ -5352,6 +5368,7 @@ private fun LauncherMainScreenContent(
     feedbackActiveIssueCount: Int = 0,
     onOpenFeedbackUpdates: () -> Unit = {},
     onOpenFeedbackSubscriptions: () -> Unit = {},
+    onOpenBadges: () -> Unit = {},
     onUpdateNoticeClick: () -> Unit = {},
     onEasyTierCompatibilityUpdateClick: () -> Unit = {},
     gameJarDownloadSnapshot: GameJarDownloadSnapshot = GameJarDownloadSnapshot(),
@@ -5668,6 +5685,7 @@ private fun LauncherMainScreenContent(
                              onSteamAchievementsClick = {
                                  showSteamAchievementsBottomSheet = true
                              },
+                             onBadgesClick = onOpenBadges,
                             onLaunch = {
                                 when (actions.onLaunch()) {
                                     LaunchRequestAction.OPEN_STEAM_CLOUD_SHEET -> showSteamCloudBottomSheet = true

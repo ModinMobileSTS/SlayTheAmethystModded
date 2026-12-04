@@ -17,6 +17,8 @@ import io.stamethyst.backend.easytier.EasyTierInGameSessionState
 import io.stamethyst.backend.easytier.EasyTierInGameStatusReporter
 import io.stamethyst.backend.launch.progressText
 import io.stamethyst.backend.crash.LatestLogCrashDetector
+import io.stamethyst.ui.badge.BadgeGameReadyReceiver
+import java.util.UUID
 import io.stamethyst.backend.launch.BackExitNotice
 import io.stamethyst.backend.launch.ExpectedGameExitNotice
 import io.stamethyst.backend.launch.ExpectedGameExitReturnPolicy
@@ -237,6 +239,7 @@ internal class GameSessionCoordinator(
         onSignalLaunchFailure = { detail -> signalLaunchFailure(detail) }
     )
 
+    private val badgeLaunchSession = UUID.randomUUID().toString()
     private val jvmLaunchController: JvmLaunchController = JvmLaunchController(
         context = activity,
         launchMode = config.launchMode,
@@ -265,6 +268,7 @@ internal class GameSessionCoordinator(
         onLaunchComplete = { exitCode -> handleJvmExit(exitCode) },
         onLaunchFailed = { throwable -> handleJvmLaunchFailed(throwable) },
         onRuntimeCrashDetected = { detail -> handleRuntimeCrashDetected(detail) },
+        onGameReady = { BadgeGameReadyReceiver.report(activity, badgeLaunchSession) },
         onRuntimeReady = {
             activity.runOnUiThread {
                 // JVM/native library initialization has completed before Swappy touches EGL.

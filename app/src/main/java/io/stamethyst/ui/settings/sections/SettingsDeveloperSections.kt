@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -55,9 +56,12 @@ import io.stamethyst.config.GpuResourceGuardianMode
 import io.stamethyst.config.RenderSurfaceBackend
 import io.stamethyst.config.RamSaverOptimization
 import io.stamethyst.config.CardArtPlaceholder
+import io.stamethyst.ui.badge.BadgeStateStore
 import io.stamethyst.ui.preferences.LauncherPreferences
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 
 internal data class DeveloperRuntimeSettingsActions(
@@ -486,6 +490,9 @@ internal fun LauncherDeveloperSettingsScreenContent(
                 item {
                     SettingsApplyModFileNameAliasesAction(uiState.busy, onApplyModFileNameAliases)
                 }
+                item {
+                    SettingsBadgeTierEditingSwitch(uiState.busy)
+                }
             }
         }
 
@@ -543,6 +550,25 @@ internal fun LauncherDeveloperSettingsScreenContent(
             },
         )
     }
+}
+
+@Composable
+private fun SettingsBadgeTierEditingSwitch(busy: Boolean) {
+    val context = LocalContext.current.applicationContext
+    val badgeState by BadgeStateStore.state.collectAsState()
+    LaunchedEffect(context) {
+        withContext(Dispatchers.IO) { BadgeStateStore.ensureLoaded(context) }
+    }
+    SettingsSwitchItem(
+        SettingsSwitchSpec(
+            checked = badgeState.tierEditingEnabled,
+            enabled = !busy,
+            title = stringResource(R.string.badge_edit_tier),
+            description = stringResource(R.string.settings_badge_edit_tier_desc),
+            leadingIcon = SettingsLauncherIcons.Trophy,
+            onCheckedChange = { BadgeStateStore.setTierEditingEnabled(context, it) },
+        )
+    )
 }
 
 @Composable

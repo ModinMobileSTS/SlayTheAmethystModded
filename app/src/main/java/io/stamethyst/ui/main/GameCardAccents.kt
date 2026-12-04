@@ -22,6 +22,8 @@ internal object GameCardAccents {
     private val VirtualLanDark = Color(0xFF98CBB8)
     private val AchievementsLight = Color(0xFF8E681D)
     private val AchievementsDark = Color(0xFFE1C387)
+    private val BadgesLight = Color(0xFF6B4FA8)
+    private val BadgesDark = Color(0xFFCBB2FF)
     private val RendererLight = Color(0xFF36618E)
     private val RendererDark = Color(0xFFA6C9EC)
 
@@ -34,6 +36,11 @@ internal object GameCardAccents {
         @Composable
         @ReadOnlyComposable
         get() = if (isDarkScheme()) AchievementsDark else AchievementsLight
+
+    val badges: Color
+        @Composable
+        @ReadOnlyComposable
+        get() = if (isDarkScheme()) BadgesDark else BadgesLight
 
     val renderer: Color
         @Composable

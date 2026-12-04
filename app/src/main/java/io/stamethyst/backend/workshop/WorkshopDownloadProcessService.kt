@@ -1,5 +1,7 @@
 package io.stamethyst.backend.workshop
 
+import io.stamethyst.ui.badge.BadgeStateStore
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -711,6 +713,9 @@ class WorkshopDownloadProcessService : Service() {
                             runCatching { WorkshopPayloadReceipt.remember(applicationContext, details, event.files, event.originalDirectories) }
                                 .onFailure { Log.w("WorkshopDownload", "Could not retain Workshop layout receipt", it) }
                             val jarArtifacts = findDownloadedJars(outputDir)
+                            BadgeStateStore.recordDownloads(
+                                applicationContext, setOf(details.summary.publishedFileId.toString()),
+                            )
                             var installedContentPackage: File? = null
                             val message: String
                             val record = if (jarArtifacts.isNotEmpty()) {

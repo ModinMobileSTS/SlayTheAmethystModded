@@ -47,6 +47,7 @@ import io.stamethyst.config.RenderSurfaceBackend
 import io.stamethyst.config.RichPresenceDisplayPreferences
 import io.stamethyst.config.SpecialKeyInputMode
 import io.stamethyst.config.TouchMouseInteractionMode
+import io.stamethyst.ui.badge.BadgeStateStore
 import io.stamethyst.ui.preferences.LauncherPreferences
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -414,6 +415,7 @@ internal object SettingsRepository {
     }
 
     fun resetLauncherSettingsToDefaults(context: Context) {
+        BadgeStateStore.setTierEditingEnabled(context, false)
         LauncherPreferences.saveModPageLayout(context, LauncherPreferences.DEFAULT_MOD_PAGE_LAYOUT)
         LauncherPreferences.saveLauncherBlurDisabled(
             context,

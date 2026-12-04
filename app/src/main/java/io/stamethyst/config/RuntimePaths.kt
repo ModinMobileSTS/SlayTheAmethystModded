@@ -284,8 +284,11 @@ object RuntimePaths {
         File(agentModPatchSourcesRoot(context, modId), patchId)
 
     @JvmStatic
+    fun agentConversationsRoot(context: Context): File = File(agentWorkspaceRoot(context), ".conversations")
+
+    @JvmStatic
     fun agentModConversationsRoot(context: Context, modId: String): File =
-        File(File(agentWorkspaceRoot(context), ".conversations"), modId)
+        File(agentConversationsRoot(context), modId)
 
     @JvmStatic
     fun agentModsRoot(context: Context): File = File(stsRoot(context), "agent_mods")

@@ -119,6 +119,8 @@ import io.stamethyst.ui.main.GameJarBackgroundMiniBar
 import io.stamethyst.ui.main.GameJarDownloadTaskSheet
 import io.stamethyst.ui.main.GameJarImportPickerSheet
 import io.stamethyst.ui.main.LaunchRequestAction
+import io.stamethyst.ui.badge.BadgeShowcaseScreen
+import io.stamethyst.ui.badge.BadgeWallScreen
 import io.stamethyst.ui.compatibility.LauncherCompatibilityScreen
 import io.stamethyst.ui.feedback.LauncherFeedbackScreen
 import io.stamethyst.ui.feedback.LauncherFeedbackConversationScreen
@@ -768,6 +770,7 @@ fun LauncherContent(
                             onOpenWorkshop = { selectDockRoute(Route.Workshop) },
                             onOpenFeedbackUpdates = { openFeedbackUpdates() },
                             onOpenFeedbackSubscriptions = { navigator.push(Route.FeedbackSubscriptions) },
+                            onOpenBadges = { navigator.push(Route.Badges) },
                             onOpenCommunityPatches = { navigator.push(Route.CommunityPatches) },
                             onOpenSteamLogin = { navigator.push(Route.SteamCloudLogin) },
                             onOpenDownloadCenter = { navigator.push(Route.WorkshopDownloadCenter) },
@@ -945,10 +948,29 @@ fun LauncherContent(
                                     feedbackActiveIssueCount = feedbackInboxState.subscriptions.count { !it.isClosed },
                                     onOpenFeedbackUpdates = { openFeedbackUpdates() },
                                     onOpenFeedbackSubscriptions = { navigator.push(Route.FeedbackSubscriptions) },
+                                    onOpenBadges = { navigator.push(Route.Badges) },
                                     onUpdateNoticeClick = settingsViewModel::showUpdatePrompt,
                                     onEasyTierCompatibilityUpdateClick = ::checkForEasyTierCompatibilityUpdate,
                                 )
                             }
+                        }
+
+                        entry<Route.Badges> {
+                            BadgeWallScreen(
+                                onBack = { navigator.goBack() },
+                                onOpenBadge = { badge ->
+                                    navigator.push(Route.BadgeDetail(badge.id))
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+
+                        entry<Route.BadgeDetail> { route ->
+                            BadgeShowcaseScreen(
+                                badgeId = route.badgeId,
+                                onBack = { navigator.goBack() },
+                                modifier = Modifier.fillMaxSize(),
+                            )
                         }
 
                         entry<Route.CrashRecovery> {
@@ -1729,6 +1751,7 @@ private fun LauncherDockPager(
     onOpenWorkshop: () -> Unit,
     onOpenFeedbackUpdates: () -> Unit,
     onOpenFeedbackSubscriptions: () -> Unit,
+    onOpenBadges: () -> Unit,
     onOpenCommunityPatches: () -> Unit,
     onOpenSteamLogin: () -> Unit,
     onOpenDownloadCenter: () -> Unit,
@@ -1805,6 +1828,7 @@ private fun LauncherDockPager(
                         feedbackActiveIssueCount = feedbackActiveIssueCount,
                         onOpenFeedbackUpdates = onOpenFeedbackUpdates,
                         onOpenFeedbackSubscriptions = onOpenFeedbackSubscriptions,
+                        onOpenBadges = onOpenBadges,
                         onUpdateNoticeClick = settingsViewModel::showUpdatePrompt,
                         onEasyTierCompatibilityUpdateClick = onCheckEasyTierCompatibilityUpdate,
                         gameJarDownloadSnapshot = gameJarDownloadSnapshot,
@@ -2087,6 +2111,8 @@ private fun Route?.launcherDockRoute(): Route? {
           Route.SettingsWorkshopAutoImportDefaults,
          Route.SettingsFeedback,
          Route.SettingsAbout -> Route.Settings
+        Route.Badges,
+        is Route.BadgeDetail,
         Route.CrashRecovery,
         Route.CommunityPatches,
         is Route.CommunityModPatches,

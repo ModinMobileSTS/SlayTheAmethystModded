@@ -32,6 +32,7 @@ import io.stamethyst.R
 import io.stamethyst.StsGameActivity
 import io.stamethyst.LauncherActivity
 import io.stamethyst.backend.crash.LatestLogCrashDetector
+import io.stamethyst.ui.badge.BadgeStateStore
 import io.stamethyst.backend.crash.ProcessExitInfoCapture
 import io.stamethyst.backend.crash.ProcessExitSummary
 import io.stamethyst.backend.crash.SignalCrashDumpReader
@@ -3675,6 +3676,7 @@ class MainScreenViewModel : ViewModel() {
                 suppressFutureProcessExitCrashFallback(host, launchStartedAtMs)
                 clearLaunchInFlightState()
                 showCrashRecovery(
+                    host = host,
                     code = action.payload.code,
                     isSignal = action.payload.isSignal,
                     detail = action.payload.detail,
@@ -3691,6 +3693,7 @@ class MainScreenViewModel : ViewModel() {
                 val detail = buildProcessExitCrashDetail(host, action.summary)
                 val code = action.summary.status.takeIf { it != 0 } ?: -1
                 showCrashRecovery(
+                    host = host,
                     code = code,
                     isSignal = action.summary.isSignal,
                     detail = detail,
@@ -5381,12 +5384,14 @@ class MainScreenViewModel : ViewModel() {
     }
 
     private fun showCrashRecovery(
+        host: Activity,
         code: Int,
         isSignal: Boolean,
         detail: String?,
         fallbackMessage: String
     ) {
         val report = CrashRecoveryReportFormatter.format(detail, fallbackMessage)
+        BadgeStateStore.recordCrash(host)
         uiState = uiState.copy(
             crashRecovery = CrashRecoveryState(
                 code = code,
