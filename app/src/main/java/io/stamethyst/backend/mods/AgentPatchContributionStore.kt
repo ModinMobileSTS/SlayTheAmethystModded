@@ -9,15 +9,23 @@ object AgentPatchContributionStore {
     private val changes = MutableStateFlow(0L)
     val revision = changes.asStateFlow()
 
-    private fun key(parentId: String, patchModId: String) = "${parentId.length}:$parentId:$patchModId"
+    fun contributionKey(parentId: String, patchModId: String): String =
+        "${parentId.length}:$parentId:$patchModId"
+
+    fun allContributionKeys(context: Context): Set<String> =
+        context.applicationContext
+            .getSharedPreferences("ai_patch_contributions", Context.MODE_PRIVATE)
+            .all.keys.toSet()
 
     fun uploadedVersion(context: Context, parentId: String, patchModId: String): String? =
-        context.getSharedPreferences("ai_patch_contributions", Context.MODE_PRIVATE)
-            .getString(key(parentId, patchModId), null)
+        context.applicationContext
+            .getSharedPreferences("ai_patch_contributions", Context.MODE_PRIVATE)
+            .getString(contributionKey(parentId, patchModId), null)
 
     fun recordUpload(context: Context, parentId: String, patchModId: String, version: String) {
-        context.getSharedPreferences("ai_patch_contributions", Context.MODE_PRIVATE).edit()
-            .putString(key(parentId, patchModId), version).apply()
+        context.applicationContext
+            .getSharedPreferences("ai_patch_contributions", Context.MODE_PRIVATE).edit()
+            .putString(contributionKey(parentId, patchModId), version).apply()
         changes.value += 1
     }
 }

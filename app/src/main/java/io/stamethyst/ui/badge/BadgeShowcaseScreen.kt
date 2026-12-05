@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -24,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
@@ -96,6 +96,26 @@ internal fun stagePaletteFor(theme: BadgeRingTheme): StagePalette = when (theme)
         coneTop = Color(0x36FFAEB8),
         accent = Color(0xFFD9465F),
         accentSoft = Color(0xFFFFB5C0),
+    )
+
+    BadgeRingTheme.EMERALD -> StagePalette(
+        topGlow = Color(0x6B1ED98A),
+        centerGlow = Color(0xFF0A2B20),
+        midDark = Color(0xFF051510),
+        deepEdge = Color(0xFF030B08),
+        coneTop = Color(0x3696FFD0),
+        accent = Color(0xFF1CC87E),
+        accentSoft = Color(0xFFA2F5CE),
+    )
+
+    BadgeRingTheme.AMBER -> StagePalette(
+        topGlow = Color(0x70F5A623),
+        centerGlow = Color(0xFF2B1C08),
+        midDark = Color(0xFF140D04),
+        deepEdge = Color(0xFF0A0602),
+        coneTop = Color(0x38FFE09E),
+        accent = Color(0xFFE8A230),
+        accentSoft = Color(0xFFFFDF9B),
     )
 }
 
@@ -219,7 +239,7 @@ internal fun BadgeShowcaseScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.height(24.dp))
@@ -290,101 +310,112 @@ internal fun BadgeShowcaseScreen(
 
             Spacer(Modifier.height(24.dp))
 
-            // Unified glass card organizing acquisition method & tier progression
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = Color.White.copy(alpha = 0.055f),
-                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.11f)),
+            // Softly fading hairline separating the hero medallion from open exhibition notes
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .widthIn(max = 440.dp),
+                    .widthIn(max = 360.dp)
+                    .height(1.dp)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                Color.Transparent,
+                                Color.White.copy(alpha = 0.16f),
+                                Color.Transparent,
+                            ),
+                        ),
+                    ),
+            )
+
+            Spacer(Modifier.height(20.dp))
+
+            // Open, card-free acquisition method & tier progression directly over the dark stage
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 380.dp)
+                    .padding(horizontal = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = stringResource(R.string.badge_how_to_earn),
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Medium,
-                                color = palette.accentSoft.copy(alpha = 0.86f),
-                                letterSpacing = 0.6.sp,
-                            )
-                            if (isMultiTier) {
-                                Text(
-                                    text = badge.compactProgressLabel(count),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFFF3F0FC),
-                                )
-                            }
-                        }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            text = stringResource(badge.methodResId),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFEAE6F6),
-                            lineHeight = 20.sp,
+                            text = stringResource(R.string.badge_how_to_earn),
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.accentSoft.copy(alpha = 0.86f),
+                            letterSpacing = 0.6.sp,
                         )
+                        if (isMultiTier) {
+                            Text(
+                                text = badge.compactProgressLabel(count),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFF3F0FC),
+                            )
+                        }
+                    }
+                    Text(
+                        text = stringResource(badge.methodResId),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFEAE6F6).copy(alpha = 0.90f),
+                        lineHeight = 20.sp,
+                    )
+                }
+
+                if (isMultiTier) {
+                    // Open hairline progression track
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.5.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(Color.White.copy(alpha = 0.10f)),
+                    ) {
+                        if (progressFraction > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(progressFraction)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            colors = listOf(palette.accent, palette.accentSoft),
+                                        ),
+                                    ),
+                            )
+                        }
                     }
 
-                    if (isMultiTier) {
-                        HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-
-                        // Segmented progression track aligned with the tier grid below
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.White.copy(alpha = 0.08f)),
-                        ) {
-                            if (progressFraction > 0f) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(progressFraction)
-                                        .fillMaxHeight()
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(
-                                            Brush.horizontalGradient(
-                                                colors = listOf(palette.accent, palette.accentSoft),
-                                            ),
-                                        ),
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            badge.milestones.forEachIndexed { index, goal ->
-                                val stepTier = BadgeTier.fromIndex(index)
-                                val reached = tier != null && index <= tier.index
-                                val current = tier != null && index == tier.index
-                                TierMilestoneTile(
-                                    roman = stepTier.romanNumeral,
-                                    threshold = badge.milestoneLabel(goal),
-                                    reached = reached,
-                                    current = current,
-                                    accent = palette.accent,
-                                    accentSoft = palette.accentSoft,
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        badge.milestones.forEachIndexed { index, goal ->
+                            val stepTier = BadgeTier.fromIndex(index)
+                            val reached = tier != null && index <= tier.index
+                            val current = tier != null && index == tier.index
+                            TierMilestoneStep(
+                                roman = stepTier.romanNumeral,
+                                threshold = badge.milestoneLabel(goal),
+                                reached = reached,
+                                current = current,
+                                accent = palette.accent,
+                                accentSoft = palette.accentSoft,
+                                modifier = Modifier.weight(1f),
+                            )
                         }
                     }
                 }
             }
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(32.dp))
         }
 
         // Top-left floating back button
@@ -450,7 +481,7 @@ private fun StatusPill(
 }
 
 @Composable
-private fun TierMilestoneTile(
+private fun TierMilestoneStep(
     roman: String,
     threshold: String,
     reached: Boolean,
@@ -459,15 +490,10 @@ private fun TierMilestoneTile(
     accentSoft: Color,
     modifier: Modifier = Modifier,
 ) {
-    val containerColor = when {
-        current -> accent.copy(alpha = 0.24f)
-        reached -> Color.White.copy(alpha = 0.08f)
-        else -> Color.White.copy(alpha = 0.025f)
-    }
-    val borderColor = when {
-        current -> accentSoft.copy(alpha = 0.72f)
-        reached -> accentSoft.copy(alpha = 0.22f)
-        else -> Color.White.copy(alpha = 0.06f)
+    val pipColor = when {
+        current -> accentSoft
+        reached -> accent
+        else -> Color.White.copy(alpha = 0.22f)
     }
     val romanColor = when {
         current -> Color.White
@@ -476,37 +502,50 @@ private fun TierMilestoneTile(
     }
     val thresholdColor = when {
         current -> Color(0xFFF4F1FF)
-        reached -> Color(0xFFDAD5EC).copy(alpha = 0.86f)
-        else -> Color.White.copy(alpha = 0.34f)
+        reached -> Color(0xFFDAD5EC).copy(alpha = 0.82f)
+        else -> Color.White.copy(alpha = 0.32f)
     }
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
-        modifier = modifier,
+    Column(
+        modifier = modifier.padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Text(
-                text = roman,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (current) FontWeight.Bold else if (reached) FontWeight.SemiBold else FontWeight.Medium,
-                color = romanColor,
-                maxLines = 1,
-            )
-            Text(
-                text = threshold,
-                style = MaterialTheme.typography.labelSmall,
-                color = thresholdColor,
-                maxLines = 1,
-            )
+        Canvas(modifier = Modifier.size(6.dp)) {
+            val cx = size.width * 0.5f
+            val cy = size.height * 0.5f
+            val r = size.minDimension * 0.5f
+            val diamond = Path().apply {
+                moveTo(cx, cy - r)
+                lineTo(cx + r, cy)
+                lineTo(cx, cy + r)
+                lineTo(cx - r, cy)
+                close()
+            }
+            drawPath(path = diamond, color = pipColor)
         }
+        Text(
+            text = roman,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = if (current) FontWeight.Bold else if (reached) FontWeight.SemiBold else FontWeight.Medium,
+            color = romanColor,
+            maxLines = 1,
+        )
+        Text(
+            text = threshold,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontFeatureSettings = "tnum",
+            ),
+            color = thresholdColor,
+            maxLines = 1,
+        )
+        Box(
+            modifier = Modifier
+                .width(16.dp)
+                .height(2.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (current) accentSoft else Color.Transparent),
+        )
     }
 }
 

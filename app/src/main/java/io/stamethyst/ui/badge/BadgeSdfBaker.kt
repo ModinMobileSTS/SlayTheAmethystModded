@@ -31,7 +31,13 @@ internal class RgbaTextureData(
 internal object BadgeSdfBaker {
 
     private const val INF = 1e12f
+    private const val BACK_SDF_SIZE = 1024
+    private const val BACK_SDF_REF_SIZE = 768f
+    private const val BACK_SDF_RANGE = 16.0f
+    private const val MAX_BACK_SDF_CACHE = 16
+    internal const val DEFAULT_BACK_BRAND = "SLAY THE AMETHYST"
     private val romanPlateCache = ConcurrentHashMap<String, RgbaTextureData>()
+    private val backInscriptionCache = ConcurrentHashMap<String, RgbaTextureData>()
 
     internal fun edt1d(
         f: FloatArray,
@@ -173,30 +179,142 @@ internal object BadgeSdfBaker {
         return RgbaTextureData(width, height, out)
     }
 
-    fun drawBackInscription(acquiredDate: String): Bitmap {
-        val size = 512
+    fun getOrBakeBackInscriptionSdf(
+        acquiredDate: String,
+        brandText: String = DEFAULT_BACK_BRAND,
+    ): RgbaTextureData {
+        val normalizedDate = acquiredDate.trim()
+        val normalizedBrand = brandText.trim().ifEmpty { DEFAULT_BACK_BRAND }
+        val key = "$normalizedDate|$normalizedBrand"
+        backInscriptionCache[key]?.let { return it }
+        if (backInscriptionCache.size >= MAX_BACK_SDF_CACHE) {
+            backInscriptionCache.clear()
+        }
+        return backInscriptionCache.computeIfAbsent(key) {
+            bakeBackInscriptionSdf(normalizedDate, normalizedBrand)
+        }
+    }
+
+    private fun bakeBackInscriptionSdf(
+        acquiredDate: String,
+        brandText: String,
+    ): RgbaTextureData {
+        val size = BACK_SDF_SIZE
+        val sc = size.toFloat() / BACK_SDF_REF_SIZE
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
-        canvas.drawColor(Color.BLACK)
+        canvas.drawColor(Color.TRANSPARENT)
+
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             textAlign = Paint.Align.CENTER
+            style = Paint.Style.FILL_AND_STROKE
+            strokeJoin = Paint.Join.ROUND
         }
-        fun line(text: String, centreY: Float) {
-            val width = paint.measureText(text)
-            if (width > 300f) paint.textSize *= 300f / width
-            val baseline = centreY - (paint.ascent() + paint.descent()) * .5f
-            canvas.drawText(text, size * .5f, baseline, paint)
+
+        val cx = size * 0.5f
+        val cy = size * 0.5f
+        val maxLineWidth = 408f * sc
+
+        fun drawCenteredLine(
+            text: String,
+            centreY: Float,
+            typeface: Typeface,
+            baseTextSize: Float,
+            letterSpacing: Float,
+            strokeWidth: Float,
+        ) {
+            paint.typeface = typeface
+            paint.textSize = baseTextSize
+            paint.letterSpacing = letterSpacing
+            paint.strokeWidth = strokeWidth
+            val measured = paint.measureText(text)
+            if (measured > maxLineWidth && measured > 0f) {
+                val scale = maxLineWidth / measured
+                paint.textSize = baseTextSize * scale
+                paint.strokeWidth = strokeWidth * scale
+            }
+            val fm = paint.fontMetrics
+            val baseline = centreY - (fm.ascent + fm.descent) * 0.5f
+            canvas.drawText(text, cx, baseline, paint)
         }
+
         val dated = acquiredDate.isNotBlank()
         if (dated) {
-            paint.typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
-            paint.textSize = 46f
-            line(acquiredDate, 235f)
+            drawCenteredLine(
+                text = acquiredDate,
+                centreY = cy - 42f * sc,
+                typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD),
+                baseTextSize = 62f * sc,
+                letterSpacing = 0.05f,
+                strokeWidth = 2.6f * sc,
+            )
+            // Subtle watchmaker hallmark divider rule between acquisition date and app name
+            val rulePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+            }
+            val ruleHalfW = 76f * sc
+            val ruleHalfH = 2.4f * sc
+            val ruleY = cy + 12f * sc
+            canvas.drawRoundRect(
+                cx - ruleHalfW,
+                ruleY - ruleHalfH,
+                cx + ruleHalfW,
+                ruleY + ruleHalfH,
+                ruleHalfH,
+                ruleHalfH,
+                rulePaint,
+            )
+            drawCenteredLine(
+                text = brandText,
+                centreY = cy + 60f * sc,
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD),
+                baseTextSize = 31f * sc,
+                letterSpacing = 0.08f,
+                strokeWidth = 2.2f * sc,
+            )
+        } else {
+            drawCenteredLine(
+                text = brandText,
+                centreY = cy,
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD),
+                baseTextSize = 36f * sc,
+                letterSpacing = 0.08f,
+                strokeWidth = 2.4f * sc,
+            )
         }
-        paint.typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        paint.textSize = 27f
-        line("slaytheamethyst", if (dated) 287f else size * .5f)
-        return bitmap
+
+        val argb = IntArray(size * size)
+        bitmap.getPixels(argb, 0, size, 0, 0, size, size)
+        bitmap.recycle()
+
+        val inside = BooleanArray(size * size) { i -> ((argb[i] ushr 24) and 0xFF) >= 128 }
+        val sdf = buildSignedDistanceField(inside, size, size)
+        val invScale = 1.0f / sc
+
+        val out = ByteArray(size * size * 4)
+        fun sAt(x: Int, y: Int): Float =
+            sdf[y.coerceIn(0, size - 1) * size + x.coerceIn(0, size - 1)] * invScale
+
+        val dxSh = (3f * sc).roundToInt()
+        val dySh = (4f * sc).roundToInt()
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                val sd = sdf[y * size + x] * invScale
+                val gx = sAt(x - 1, y) - sAt(x + 1, y)
+                val gy = sAt(x, y - 1) - sAt(x, y + 1)
+                val gl = hypot(gx.toDouble(), gy.toDouble()).toFloat().let { if (it > 0f) it else 1f }
+                // Soft cast shadow shifted down-left matching the upper-right studio key light.
+                val sdSh = sAt(x + dxSh, y - dySh)
+                val textShadow = 1.0f - 0.36f * ((sdSh + 2.8f) / 5.8f).coerceIn(0f, 1f)
+                val o = (y * size + x) * 4
+                out[o] = (((gx / gl) * 0.5f + 0.5f) * 255f).roundToInt().coerceIn(0, 255).toByte()
+                out[o + 1] = (((gy / gl) * 0.5f + 0.5f) * 255f).roundToInt().coerceIn(0, 255).toByte()
+                out[o + 2] = ((0.5f + sd / BACK_SDF_RANGE).coerceIn(0f, 1f) * 255f).roundToInt().toByte()
+                out[o + 3] = (textShadow * 255f).roundToInt().coerceIn(0, 255).toByte()
+            }
+        }
+        return RgbaTextureData(size, size, out)
     }
 }

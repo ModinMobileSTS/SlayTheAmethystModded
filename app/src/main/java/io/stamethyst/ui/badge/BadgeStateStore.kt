@@ -1,6 +1,7 @@
 package io.stamethyst.ui.badge
 
 import android.content.Context
+import io.stamethyst.backend.mods.AgentPatchContributionStore
 import io.stamethyst.backend.workshop.WorkshopDownloadTaskStatus
 import io.stamethyst.backend.workshop.WorkshopDownloadTaskStore
 import io.stamethyst.backend.workshop.WorkshopMetadataStore
@@ -128,6 +129,9 @@ internal fun deserializePendingEarnedUnlocks(
     }
 }
 
+internal fun isDevBuildVersion(versionName: String): Boolean =
+    versionName.contains("dev", ignoreCase = true)
+
 internal data class BadgeUserState(
     val editorTokens: Long = 0,
     val editorDate: String = "",
@@ -137,6 +141,9 @@ internal data class BadgeUserState(
     val workshopIds: Set<String> = emptySet(),
     val downloadDate: String = "",
     val crashDate: String = "",
+    val patchContributionIds: Set<String> = emptySet(),
+    val patchUploadDate: String = "",
+    val devBuildDate: String = "",
     val tierEditingEnabled: Boolean = false,
     val tierOverrides: Map<String, Int> = emptyMap(),
 ) {
@@ -144,6 +151,7 @@ internal data class BadgeUserState(
         BadgeCatalog.RuneCompiler -> editorTokens
         BadgeCatalog.StarGate -> launchCount.toLong()
         BadgeCatalog.ModArchive -> workshopIds.size.toLong()
+        BadgeCatalog.PatchWeaver -> patchContributionIds.size.toLong()
         else -> if (date(badge).isEmpty()) 0L else 1L
     }
 
@@ -152,6 +160,8 @@ internal data class BadgeUserState(
         BadgeCatalog.ModArchive -> downloadDate
         BadgeCatalog.LastEmber -> crashDate
         BadgeCatalog.RuneCompiler -> editorDate
+        BadgeCatalog.PatchWeaver -> patchUploadDate
+        BadgeCatalog.DawnPioneer -> devBuildDate
         else -> ""
     }
 
@@ -177,6 +187,17 @@ internal data class BadgeUserState(
     }
 
     fun withCrash(date: String) = copy(crashDate = crashDate.ifEmpty { date })
+
+    fun withPatchUploads(ids: Set<String>, date: String): BadgeUserState {
+        if (ids.isEmpty()) return this
+        return copy(
+            patchContributionIds = patchContributionIds + ids,
+            patchUploadDate = minOf(patchUploadDate.ifEmpty { date }, date),
+        )
+    }
+
+    fun withDevBuild(versionName: String, date: String): BadgeUserState =
+        if (!isDevBuildVersion(versionName)) this else copy(devBuildDate = devBuildDate.ifEmpty { date })
 }
 
 /** Only the launcher process owns these preferences; :game reports READY via a private receiver. */
@@ -211,6 +232,9 @@ internal object BadgeStateStore {
                 workshopIds = store.getStringSet("workshop_ids", null).orEmpty().toSet(),
                 downloadDate = store.getString("download_date", null).orEmpty(),
                 crashDate = store.getString("crash_date", null).orEmpty(),
+                patchContributionIds = store.getStringSet("patch_contribution_ids", null).orEmpty().toSet(),
+                patchUploadDate = store.getString("patch_upload_date", null).orEmpty(),
+                devBuildDate = store.getString("dev_build_date", null).orEmpty(),
                 tierEditingEnabled = store.getBoolean(TIER_EDITING_ENABLED, false),
                 tierOverrides = BadgeCatalog.all.mapNotNull { badge ->
                     val level = store.getInt(tierOverrideKey(badge), -1)
@@ -367,6 +391,85 @@ internal object BadgeStateStore {
                 context,
                 detectEarnedUnlock(
                     badge = BadgeCatalog.LastEmber,
+                    previousState = previous,
+                    nextState = next,
+                    eventId = nextUnlockEventId.getAndIncrement(),
+                ),
+            )
+        }
+    }
+
+    @Synchronized
+    fun recordPatchUpload(
+        context: Context,
+        contributionId: String,
+        time: Long = System.currentTimeMillis(),
+        notify: Boolean = true,
+    ) {
+        if (contributionId.isBlank()) return
+        recordPatchUploads(context, setOf(contributionId), time = time, notify = notify)
+    }
+
+    @Synchronized
+    fun recordPatchUploads(
+        context: Context,
+        ids: Set<String>,
+        time: Long = System.currentTimeMillis(),
+        notify: Boolean = true,
+    ) {
+        val cleanIds = ids.filterTo(mutableSetOf()) { it.isNotBlank() }
+        if (cleanIds.isEmpty()) return
+        val previous = ensureLoaded(context)
+        val next = previous.withPatchUploads(cleanIds, date(time))
+        if (next == previous) return
+        prefs(context).edit()
+            .putStringSet("patch_contribution_ids", next.patchContributionIds)
+            .putString("patch_upload_date", next.patchUploadDate)
+            .apply()
+        current.value = next
+        if (notify) {
+            enqueueUnlockLocked(
+                context,
+                detectEarnedUnlock(
+                    badge = BadgeCatalog.PatchWeaver,
+                    previousState = previous,
+                    nextState = next,
+                    eventId = nextUnlockEventId.getAndIncrement(),
+                ),
+            )
+        }
+    }
+
+    /** Imports local patch upload receipts accumulated before the Patch Weaver badge existed. */
+    fun importPatchContributionHistory(context: Context) {
+        val store = prefs(context)
+        if (store.getBoolean("patch_history_imported", false)) return
+        val existingKeys = AgentPatchContributionStore.allContributionKeys(context)
+        if (existingKeys.isNotEmpty()) {
+            recordPatchUploads(context = context, ids = existingKeys, notify = false)
+        }
+        store.edit().putBoolean("patch_history_imported", true).apply()
+    }
+
+    /** Awards the commemorative Dawn Pioneer badge once when running a dev test build. */
+    @Synchronized
+    fun recordAppVersion(
+        context: Context,
+        versionName: String,
+        time: Long = System.currentTimeMillis(),
+        notify: Boolean = true,
+    ) {
+        if (!isDevBuildVersion(versionName)) return
+        val previous = ensureLoaded(context)
+        val next = previous.withDevBuild(versionName, date(time))
+        if (next == previous) return
+        prefs(context).edit().putString("dev_build_date", next.devBuildDate).apply()
+        current.value = next
+        if (notify) {
+            enqueueUnlockLocked(
+                context,
+                detectEarnedUnlock(
+                    badge = BadgeCatalog.DawnPioneer,
                     previousState = previous,
                     nextState = next,
                     eventId = nextUnlockEventId.getAndIncrement(),

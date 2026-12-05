@@ -407,15 +407,17 @@ private class BadgeGlRenderThread(
     private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
 
     private var coinProg = 0
+    private var shellProg = 0
     private var coinBufs: MeshGlBuffers? = null
+    private var shellBufs: MeshGlBuffers? = null
 
     private var texMatcap = 0
     private var texFront = 0
     private var texStarry = 0
-    private var texInscription = 0
+    private var texBackSdf = 0
     private val romanTextures = IntArray(BadgeTier.entries.size)
 
-    // Uniform locations
+    // Coin uniform locations
     private var cProj = -1
     private var cModel = -1
     private var cNormalMat = -1
@@ -423,19 +425,34 @@ private class BadgeGlRenderThread(
     private var cFront = -1
     private var cHasFront = -1
     private var cStarry = -1
-    private var cInscription = -1
+    private var cBackSdf = -1
     private var cRomanTex = -1
     private var cAlloy = -1
     private var cRingTheme = -1
     private var cSpecBoost = -1
     private var cFlash = -1
 
-    // Attribute locations
+    // Coin attribute locations
     private var cAPos = -1
     private var cANor = -1
     private var cATan = -1
     private var cAUv = -1
     private var cAMeta = -1
+
+    // Back 3D lettering shell uniform & attribute locations
+    private var sProj = -1
+    private var sModel = -1
+    private var sNormalMat = -1
+    private var sMatcap = -1
+    private var sBackSdf = -1
+    private var sAlloy = -1
+    private var sSpecBoost = -1
+    private var sFlash = -1
+    private var sAPos = -1
+    private var sANor = -1
+    private var sATan = -1
+    private var sAUv = -1
+    private var sAMeta = -1
 
     private val projMatrix = FloatArray(16)
     private val modelMatrix = FloatArray(16)
@@ -581,13 +598,13 @@ private class BadgeGlRenderThread(
         GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texStarry)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texInscription)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texBackSdf)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, romanTextures[s.tierIndex])
         GLES20.glActiveTexture(GLES20.GL_TEXTURE4)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texFront)
 
-        // Draw the opaque coin, front sculpture and tier plate before the translucent lights.
+        // Draw opaque coin + front sculpture + reverse 3D metallic lettering before translucent halos.
         coinBufs?.let { bufs ->
             GLES20.glUseProgram(coinProg)
             bindMeshAttributes(bufs, cAPos, cANor, cATan, cAUv, cAMeta)
@@ -598,15 +615,33 @@ private class BadgeGlRenderThread(
             GLES20.glUniform1i(cFront, 4)
             GLES20.glUniform1i(cHasFront, if (texFront != 0) 1 else 0)
             GLES20.glUniform1i(cStarry, 1)
-            GLES20.glUniform1i(cInscription, 2)
+            GLES20.glUniform1i(cBackSdf, 2)
             GLES20.glUniform1i(cRomanTex, 3)
             GLES20.glUniform1i(cAlloy, s.alloyIndex)
             GLES20.glUniform1i(cRingTheme, s.ringThemeIndex)
             GLES20.glUniform1f(cSpecBoost, s.specBoost)
             GLES20.glUniform1f(cFlash, s.flash)
             GLES20.glDrawElements(GLES20.GL_TRIANGLES, bufs.opaqueIndexCount, GLES20.GL_UNSIGNED_SHORT, 0)
+
+            // Pass 2: 24-shell 3D raised metallic SDF lettering on the reverse face.
+            shellBufs?.let { sBufs ->
+                GLES20.glUseProgram(shellProg)
+                bindMeshAttributes(sBufs, sAPos, sANor, sATan, sAUv, sAMeta)
+                GLES20.glUniformMatrix4fv(sProj, 1, false, projMatrix, 0)
+                GLES20.glUniformMatrix4fv(sModel, 1, false, modelMatrix, 0)
+                GLES20.glUniformMatrix3fv(sNormalMat, 1, false, normalMatrix, 0)
+                GLES20.glUniform1i(sMatcap, 0)
+                GLES20.glUniform1i(sBackSdf, 2)
+                GLES20.glUniform1i(sAlloy, s.alloyIndex)
+                GLES20.glUniform1f(sSpecBoost, s.specBoost)
+                GLES20.glUniform1f(sFlash, s.flash)
+                GLES20.glDrawElements(GLES20.GL_TRIANGLES, sBufs.indexCount, GLES20.GL_UNSIGNED_SHORT, 0)
+            }
+
             val haloIndices = bufs.indexCount - bufs.opaqueIndexCount
             if (haloIndices > 0) {
+                GLES20.glUseProgram(coinProg)
+                bindMeshAttributes(bufs, cAPos, cANor, cATan, cAUv, cAMeta)
                 GLES20.glEnable(GLES20.GL_BLEND)
                 GLES20.glBlendFuncSeparate(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_COLOR,
                     GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
@@ -620,6 +655,7 @@ private class BadgeGlRenderThread(
 
     private fun initGlScene() {
         coinProg = createProgram(BadgeShaders.COIN_VERT, BadgeShaders.COIN_FRAG)
+        shellProg = createProgram(BadgeShaders.SHELL_VERT, BadgeShaders.SHELL_FRAG)
 
         cAPos = GLES20.glGetAttribLocation(coinProg, "aPos")
         cANor = GLES20.glGetAttribLocation(coinProg, "aNor")
@@ -639,16 +675,32 @@ private class BadgeGlRenderThread(
             BadgeCatalog.ModArchive -> 2
             BadgeCatalog.LastEmber -> 3
             BadgeCatalog.RuneCompiler -> 4
+            BadgeCatalog.PatchWeaver -> 5
+            BadgeCatalog.DawnPioneer -> 6
             else -> 0
         }
         GLES20.glUniform1i(GLES20.glGetUniformLocation(coinProg, "uFrontDie"), frontDie)
         cStarry = GLES20.glGetUniformLocation(coinProg, "uStarryTex")
-        cInscription = GLES20.glGetUniformLocation(coinProg, "uInscription")
+        cBackSdf = GLES20.glGetUniformLocation(coinProg, "uBackSdf")
         cRomanTex = GLES20.glGetUniformLocation(coinProg, "uRomanTex")
         cAlloy = GLES20.glGetUniformLocation(coinProg, "uAlloy")
         cRingTheme = GLES20.glGetUniformLocation(coinProg, "uRingTheme")
         cSpecBoost = GLES20.glGetUniformLocation(coinProg, "uSpecBoost")
         cFlash = GLES20.glGetUniformLocation(coinProg, "uFlash")
+
+        sAPos = GLES20.glGetAttribLocation(shellProg, "aPos")
+        sANor = GLES20.glGetAttribLocation(shellProg, "aNor")
+        sATan = GLES20.glGetAttribLocation(shellProg, "aTan")
+        sAUv = GLES20.glGetAttribLocation(shellProg, "aUv")
+        sAMeta = GLES20.glGetAttribLocation(shellProg, "aMeta")
+        sProj = GLES20.glGetUniformLocation(shellProg, "uProj")
+        sModel = GLES20.glGetUniformLocation(shellProg, "uModel")
+        sNormalMat = GLES20.glGetUniformLocation(shellProg, "uNormalMat")
+        sMatcap = GLES20.glGetUniformLocation(shellProg, "uMatcap")
+        sBackSdf = GLES20.glGetUniformLocation(shellProg, "uBackSdf")
+        sAlloy = GLES20.glGetUniformLocation(shellProg, "uAlloy")
+        sSpecBoost = GLES20.glGetUniformLocation(shellProg, "uSpecBoost")
+        sFlash = GLES20.glGetUniformLocation(shellProg, "uFlash")
 
         val tier = BadgeTier.entries.getOrNull(controller.tierIndex)
         GLES20.glUniform1i(GLES20.glGetUniformLocation(coinProg, "uDormant"), if (tier == null) 1 else 0)
@@ -657,6 +709,8 @@ private class BadgeGlRenderThread(
             BadgeCatalog.ModArchive -> BadgeMeshBuilder.buildModArchiveMesh(tier)
             BadgeCatalog.LastEmber -> BadgeMeshBuilder.buildLastEmberMesh()
             BadgeCatalog.RuneCompiler -> BadgeMeshBuilder.buildRuneCompilerMesh(tier)
+            BadgeCatalog.PatchWeaver -> BadgeMeshBuilder.buildPatchWeaverMesh(tier)
+            BadgeCatalog.DawnPioneer -> BadgeMeshBuilder.buildDawnPioneerMesh()
             else -> {
                 val bitmap = decodeAsset(badge.previewAsset(tier))
                 try {
@@ -667,16 +721,12 @@ private class BadgeGlRenderThread(
                 }
             }
         })
+        shellBufs = uploadMesh(BadgeMeshBuilder.buildBackTextShellMesh())
         texMatcap = uploadAssetTexture(ASSET_MATCAP, GLES20.GL_CLAMP_TO_EDGE)
         texStarry = uploadAssetTexture(ASSET_STARRY, GLES20.GL_REPEAT)
-        val inscription = BadgeSdfBaker.drawBackInscription(acquiredDate)
-        try {
-            texInscription = uploadBitmap(inscription, GLES20.GL_CLAMP_TO_EDGE)
-        } finally {
-            inscription.recycle()
-        }
+        texBackSdf = uploadRgbaTexture(BadgeSdfBaker.getOrBakeBackInscriptionSdf(acquiredDate))
         BadgeTier.entries.forEach { tier ->
-            val mark = if (badge == BadgeCatalog.LastEmber && tier == BadgeTier.TIER_1) "✦" else tier.romanNumeral
+            val mark = if (badge.milestones.size == 1 && tier == BadgeTier.TIER_1) "✦" else tier.romanNumeral
             romanTextures[tier.index] = uploadRgbaTexture(
                 BadgeSdfBaker.getOrBakeRomanPlateSdf(mark),
             )
@@ -688,25 +738,36 @@ private class BadgeGlRenderThread(
         GLES20.glCullFace(GLES20.GL_BACK)
         GLES20.glClearColor(0f, 0f, 0f, 0f)
         GLES20.glViewport(0, 0, viewportWidth, viewportHeight)
+        val initError = GLES20.glGetError()
+        if (initError != GLES20.GL_NO_ERROR) {
+            Log.w(TAG, "GL error after badge scene init: 0x${initError.toString(16)}")
+        }
     }
 
     private fun releaseGlScene() {
         coinBufs?.delete()
         coinBufs = null
+        shellBufs?.delete()
+        shellBufs = null
 
-        val texIds = intArrayOf(texMatcap, texStarry, texInscription, texFront) + romanTextures
+        val texIds = intArrayOf(texMatcap, texStarry, texBackSdf, texFront) + romanTextures
         val validTex = texIds.filter { it != 0 }.toIntArray()
         if (validTex.isNotEmpty()) {
             GLES20.glDeleteTextures(validTex.size, validTex, 0)
         }
         texMatcap = 0
         texStarry = 0
-        texInscription = 0
+        texBackSdf = 0
+        texFront = 0
         romanTextures.fill(0)
 
         if (coinProg != 0) {
             GLES20.glDeleteProgram(coinProg)
             coinProg = 0
+        }
+        if (shellProg != 0) {
+            GLES20.glDeleteProgram(shellProg)
+            shellProg = 0
         }
     }
 

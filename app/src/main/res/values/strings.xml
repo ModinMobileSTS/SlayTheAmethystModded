@@ -602,6 +602,8 @@ Do you still want to continue?</string>
     <string name="badge_gate_name">Stargate Walker</string>
     <string name="badge_archive_name">Mod Curio Chest</string>
     <string name="badge_ember_name">The Last Ember</string>
+    <string name="badge_patch_weaver_name">Patch Weaver</string>
+    <string name="badge_dawn_pioneer_name">Dawn Pioneer</string>
     <string name="badge_how_to_earn">How to earn</string>
     <string name="badge_compiler_method">Spend tokens in the mod editor</string>
     <string name="badge_compiler_progress">%1$,d / %2$s tokens</string>
@@ -609,6 +611,8 @@ Do you still want to continue?</string>
     <string name="badge_gate_method">Launch the game to the main menu</string>
     <string name="badge_archive_method">Download unique Workshop mods</string>
     <string name="badge_ember_method">Return to launcher after a game crash</string>
+    <string name="badge_patch_weaver_method">Upload unique mod patches to the community repository</string>
+    <string name="badge_dawn_pioneer_method">Run a dev test build — thank you for testing</string>
     <string name="badge_ranked_title">%1$s · Tier %2$s</string>
     <string name="badge_tier_label">Tier %1$s</string>
     <string name="badge_edit_tier">Adjust badge tier</string>

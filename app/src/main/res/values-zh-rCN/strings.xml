@@ -578,6 +578,8 @@
     <string name="badge_gate_name">星门行者</string>
     <string name="badge_archive_name">万象藏匣</string>
     <string name="badge_ember_name">余烬未熄</string>
+    <string name="badge_patch_weaver_name">补天织匠</string>
+    <string name="badge_dawn_pioneer_name">破晓先驱</string>
     <string name="badge_how_to_earn">获取方法</string>
     <string name="badge_compiler_method">模组编辑器累计消耗 Token</string>
     <string name="badge_compiler_progress">累计 %1$,d / %2$s token</string>
@@ -585,6 +587,8 @@
     <string name="badge_gate_method">启动游戏并进入主菜单</string>
     <string name="badge_archive_method">从创意工坊下载不同的模组</string>
     <string name="badge_ember_method">首次游戏崩溃后返回启动器</string>
+    <string name="badge_patch_weaver_method">向社区补丁仓库上传不同的模组补丁</string>
+    <string name="badge_dawn_pioneer_method">体验含 dev 标识的测试版本，感谢参与测试</string>
     <string name="badge_ranked_title">%1$s · %2$s 阶</string>
     <string name="badge_tier_label">%1$s 阶</string>
     <string name="badge_edit_tier">调整徽章等级</string>

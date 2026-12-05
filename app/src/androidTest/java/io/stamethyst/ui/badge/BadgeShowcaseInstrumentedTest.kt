@@ -1,6 +1,5 @@
 package io.stamethyst.ui.badge
 
-import android.graphics.Bitmap
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -10,9 +9,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.platform.app.InstrumentationRegistry
 import io.stamethyst.R
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -20,32 +19,36 @@ class BadgeShowcaseInstrumentedTest {
     @get:Rule val compose = createComposeRule()
 
     @Test
-    fun reverseInscriptionAddsTheActualAwardDateAboveTheWordmark() {
-        val locked = BadgeSdfBaker.drawBackInscription("")
-        val first = BadgeSdfBaker.drawBackInscription("2024-03-17")
-        val later = BadgeSdfBaker.drawBackInscription("2026-12-04")
-        try {
-            fun pixels(bitmap: Bitmap) = IntArray(bitmap.width * bitmap.height).also {
-                bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-            }
-            fun lineCount(bitmap: Bitmap): Int {
-                val ink = pixels(bitmap)
-                val rows = (0 until bitmap.height).map { y ->
-                    (0 until bitmap.width).any { x -> (ink[y * bitmap.width + x] and 0xff) > 127 }
+    fun reverseInscriptionSdfBakesAwardDateAndBrandWithCastShadow() {
+        val locked = BadgeSdfBaker.getOrBakeBackInscriptionSdf("")
+        val first = BadgeSdfBaker.getOrBakeBackInscriptionSdf("2024-03-17")
+        val later = BadgeSdfBaker.getOrBakeBackInscriptionSdf("2026-12-04")
+
+        fun insideBands(tex: RgbaTextureData): Int {
+            val rows = (0 until tex.height).map { y ->
+                (0 until tex.width).any { x ->
+                    val b = tex.pixels[(y * tex.width + x) * 4 + 2].toInt() and 0xFF
+                    b > 128
                 }
-                return rows.zipWithNext().count { (prev, next) -> !prev && next }
             }
-            assertEquals(1, lineCount(locked))
-            assertEquals(2, lineCount(first))
-            assertFalse(first.sameAs(later))
-            val start = first.width * first.height / 2
-            val end = first.width * first.height
-            assertArrayEquals(pixels(first).copyOfRange(start, end), pixels(later).copyOfRange(start, end))
-        } finally {
-            locked.recycle()
-            first.recycle()
-            later.recycle()
+            return rows.zipWithNext().count { (prev, next) -> !prev && next }
         }
+
+        fun hasShadow(tex: RgbaTextureData): Boolean {
+            for (i in 0 until tex.width * tex.height) {
+                val a = tex.pixels[i * 4 + 3].toInt() and 0xFF
+                if (a < 230) return true
+            }
+            return false
+        }
+
+        assertEquals(1024, locked.width)
+        assertEquals(1024, locked.height)
+        assertEquals(1, insideBands(locked))
+        assertEquals(3, insideBands(first)) // date + hallmark divider rule + app name
+        assertTrue(hasShadow(locked))
+        assertTrue(hasShadow(first))
+        assertFalse(first.pixels.contentEquals(later.pixels))
     }
 
     @Test
@@ -64,6 +67,8 @@ class BadgeShowcaseInstrumentedTest {
             BadgeCatalog.StarGate to R.string.badge_gate_method,
             BadgeCatalog.ModArchive to R.string.badge_archive_method,
             BadgeCatalog.LastEmber to R.string.badge_ember_method,
+            BadgeCatalog.PatchWeaver to R.string.badge_patch_weaver_method,
+            BadgeCatalog.DawnPioneer to R.string.badge_dawn_pioneer_method,
         )
         for ((badge, method) in methods) {
             compose.runOnIdle { selected.value = badge }

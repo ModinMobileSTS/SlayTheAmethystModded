@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import io.stamethyst.BuildConfig
 import io.stamethyst.R
 import io.stamethyst.config.RuntimePaths
 import io.stamethyst.ui.aimod.EditorTokenLedger
@@ -46,11 +47,13 @@ internal fun BadgeStateSyncEffect() {
     LaunchedEffect(context) {
         withContext(Dispatchers.IO) {
             BadgeStateStore.ensureLoaded(context)
+            BadgeStateStore.recordAppVersion(context, BuildConfig.VERSION_NAME)
             try {
                 BadgeStateStore.importDownloadHistory(context)
             } catch (e: IOException) {
                 Log.w("BadgeHistory", "Workshop history unavailable", e)
             }
+            BadgeStateStore.importPatchContributionHistory(context)
         }
     }
     LaunchedEffect(context) {

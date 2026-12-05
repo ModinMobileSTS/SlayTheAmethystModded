@@ -17,6 +17,7 @@ class BadgeProgressTest {
             BadgeCatalog.StarGate to listOf(1, 10, 50, 100),
             BadgeCatalog.ModArchive to listOf(1, 5, 20, 50),
             BadgeCatalog.RuneCompiler to listOf(1, 1_000_000, 100_000_000, 1_000_000_000),
+            BadgeCatalog.PatchWeaver to listOf(1, 3, 10, 25),
         )) {
             assertNull(badge.earnedTier(0))
             for ((i, threshold) in thresholds.withIndex()) {
@@ -74,7 +75,7 @@ class BadgeProgressTest {
     fun emberIsVisibleBeforeTheFirstCrashAndKeepsItsAwardDate() {
         val ember = BadgeCatalog.LastEmber
         assertEquals(0, initial.collectedCount)
-        assertEquals(4, initial.visibleBadges.size)
+        assertEquals(BadgeCatalog.all.size, initial.visibleBadges.size)
         assertTrue(ember in initial.visibleBadges)
         assertEquals("", initial.date(ember))
         assertEquals("badges/last_ember_locked.webp", ember.previewAsset(ember.earnedTier(initial.count(ember))))
@@ -214,5 +215,82 @@ class BadgeProgressTest {
         assertEquals(BadgeTier.TIER_2, restored[0].tier)
         assertEquals(BadgeCatalog.ModArchive.id, restored[1].badgeId)
         assertEquals(BadgeTier.TIER_1, restored[1].tier)
+    }
+
+    @Test
+    fun patchUploadsDeduplicateByContributionKeyAndEmitUnlockEvents() {
+        val patch = BadgeCatalog.PatchWeaver
+        assertEquals(0L, initial.count(patch))
+        assertNull(initial.tier(patch))
+        assertEquals("badges/patch_weaver_locked.webp", patch.previewAsset(initial.tier(patch)))
+
+        val first = initial.withPatchUploads(setOf("8:downfall:downfall_mobile_fix"), today)
+        assertEquals(1L, first.count(patch))
+        assertEquals(today, first.date(patch))
+        assertEquals(BadgeTier.TIER_1, first.tier(patch))
+        val unlock = detectEarnedUnlock(patch, initial, first, eventId = 10L)
+        assertNotNull(unlock)
+        assertEquals(BadgeTier.TIER_1, unlock!!.tier)
+        assertFalse(unlock.isUpgrade)
+
+        // Re-uploading a newer version of the same patch must not increment count
+        val duplicate = first.withPatchUploads(setOf("8:downfall:downfall_mobile_fix"), "2026-12-06")
+        assertEquals(1L, duplicate.count(patch))
+        assertEquals(today, duplicate.date(patch))
+        assertNull(detectEarnedUnlock(patch, first, duplicate, eventId = 11L))
+
+        // Reaching 3 unique patches upgrades to Tier II and preserves earliest upload date
+        val tier2 = duplicate.withPatchUploads(
+            setOf("6:replay:replay_fix", "7:hermit:hermit_ui_fix"),
+            "2026-11-20",
+        )
+        assertEquals(3L, tier2.count(patch))
+        assertEquals("2026-11-20", tier2.date(patch))
+        assertEquals(BadgeTier.TIER_2, tier2.tier(patch))
+        val upgrade = detectEarnedUnlock(patch, duplicate, tier2, eventId = 12L)
+        assertNotNull(upgrade)
+        assertEquals(BadgeTier.TIER_2, upgrade!!.tier)
+        assertEquals(BadgeTier.TIER_1, upgrade.previousTier)
+        assertTrue(upgrade.isUpgrade)
+    }
+
+    @Test
+    fun devBuildDetectionAwardsDawnPioneerOnceAndRetainsAcrossStableUpgrades() {
+        assertTrue(isDevBuildVersion("1.6.9-dev2"))
+        assertTrue(isDevBuildVersion("1.7.0-DEV.1"))
+        assertTrue(isDevBuildVersion("1.6.9-dev"))
+        assertTrue(isDevBuildVersion("dev-local"))
+        assertFalse(isDevBuildVersion("1.6.9"))
+        assertFalse(isDevBuildVersion("1.6.9-rc1"))
+        assertFalse(isDevBuildVersion(""))
+
+        val pioneer = BadgeCatalog.DawnPioneer
+        // Stable version does not unlock the beta tester badge
+        val stableState = initial.withDevBuild("1.6.9", today)
+        assertNull(stableState.tier(pioneer))
+        assertEquals(0L, stableState.count(pioneer))
+        assertEquals("", stableState.date(pioneer))
+        assertNull(detectEarnedUnlock(pioneer, initial, stableState, eventId = 20L))
+
+        // Dev build unlocks it once and emits a commemorative unlock event
+        val devState = stableState.withDevBuild("1.6.9-dev2", today)
+        assertEquals(BadgeTier.TIER_1, devState.tier(pioneer))
+        assertEquals(1L, devState.count(pioneer))
+        assertEquals(today, devState.date(pioneer))
+        assertEquals("badges/dawn_pioneer_1.webp", pioneer.previewAsset(devState.tier(pioneer)))
+        val unlock = detectEarnedUnlock(pioneer, stableState, devState, eventId = 21L)
+        assertNotNull(unlock)
+        assertEquals(BadgeTier.TIER_1, unlock!!.tier)
+        assertNull(unlock.previousTier)
+        assertFalse(unlock.isUpgrade)
+
+        // Subsequent dev build or upgrade to stable retains earliest date without re-notifying
+        val laterDev = devState.withDevBuild("1.7.0-dev1", "2026-12-20")
+        assertEquals(today, laterDev.date(pioneer))
+        assertNull(detectEarnedUnlock(pioneer, devState, laterDev, eventId = 22L))
+
+        val upgradedStable = laterDev.withDevBuild("1.7.0", "2027-01-01")
+        assertEquals(BadgeTier.TIER_1, upgradedStable.tier(pioneer))
+        assertEquals(today, upgradedStable.date(pioneer))
     }
 }

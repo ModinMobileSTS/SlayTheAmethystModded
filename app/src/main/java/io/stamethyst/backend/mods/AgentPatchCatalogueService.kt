@@ -417,6 +417,10 @@ object AgentPatchCatalogueService {
                 indexing = body.optString("indexing"),
             )
             AgentPatchContributionStore.recordUpload(context, parentModId, patch.patchModId, patch.version)
+            io.stamethyst.ui.badge.BadgeStateStore.recordPatchUpload(
+                context = context,
+                contributionId = AgentPatchContributionStore.contributionKey(parentModId, patch.patchModId),
+            )
             onProgress(AgentPatchUploadProgress(AgentPatchUploadStage.DONE, 1f))
             result
         } finally {

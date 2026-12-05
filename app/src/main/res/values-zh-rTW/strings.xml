@@ -601,6 +601,8 @@
     <string name="badge_gate_name">星門行者</string>
     <string name="badge_archive_name">萬象藏匣</string>
     <string name="badge_ember_name">餘燼未熄</string>
+    <string name="badge_patch_weaver_name">補天織匠</string>
+    <string name="badge_dawn_pioneer_name">破曉先驅</string>
     <string name="badge_how_to_earn">取得方式</string>
     <string name="badge_compiler_method">模組編輯器累計消耗 Token</string>
     <string name="badge_compiler_progress">累計 %1$,d / %2$s token</string>
@@ -608,6 +610,8 @@
     <string name="badge_gate_method">啟動遊戲並進入主選單</string>
     <string name="badge_archive_method">從工作坊下載不同的模組</string>
     <string name="badge_ember_method">首次遊戲崩潰後返回啟動器</string>
+    <string name="badge_patch_weaver_method">向社群補丁倉庫上傳不同的模組補丁</string>
+    <string name="badge_dawn_pioneer_method">體驗含 dev 標記的測試版本，感謝參與測試</string>
     <string name="badge_ranked_title">%1$s · %2$s 階</string>
     <string name="badge_tier_label">%1$s 階</string>
     <string name="badge_edit_tier">調整徽章等級</string>

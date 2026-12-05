@@ -32,7 +32,9 @@ enum class BadgeAlloy(val shaderIndex: Int) {
 enum class BadgeRingTheme(val shaderIndex: Int) {
     AMETHYST(0),
     SAPPHIRE(1),
-    CRIMSON(2);
+    CRIMSON(2),
+    EMERALD(3),
+    AMBER(4);
 
     companion object {
         fun fromIndex(index: Int): BadgeRingTheme =
@@ -79,8 +81,18 @@ object BadgeCatalog {
         methodResId = R.string.badge_ember_method,
         alloy = BadgeAlloy.ROSE_GOLD, ringTheme = BadgeRingTheme.CRIMSON,
     )
+    val PatchWeaver = BadgeDefinition(
+        id = "patch_weaver", nameResId = R.string.badge_patch_weaver_name,
+        methodResId = R.string.badge_patch_weaver_method, milestones = listOf(1, 3, 10, 25),
+        alloy = BadgeAlloy.CHAMPAGNE_GOLD, ringTheme = BadgeRingTheme.EMERALD,
+    )
+    val DawnPioneer = BadgeDefinition(
+        id = "dawn_pioneer", nameResId = R.string.badge_dawn_pioneer_name,
+        methodResId = R.string.badge_dawn_pioneer_method,
+        alloy = BadgeAlloy.OBSIDIAN_TITANIUM, ringTheme = BadgeRingTheme.AMBER,
+    )
 
-    val all = listOf(RuneCompiler, StarGate, ModArchive, LastEmber)
+    val all = listOf(RuneCompiler, StarGate, ModArchive, LastEmber, PatchWeaver, DawnPioneer)
 
     fun findById(id: String?): BadgeDefinition =
         all.firstOrNull { it.id == id } ?: RuneCompiler
