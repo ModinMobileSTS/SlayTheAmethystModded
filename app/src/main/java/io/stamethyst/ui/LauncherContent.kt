@@ -103,8 +103,10 @@ import io.stamethyst.model.ModItemUi
 import io.stamethyst.backend.workshop.WorkshopItemSummary
 import io.stamethyst.backend.workshop.WorkshopUpdateCheckCoordinator
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
+import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.scene.Scene
 import androidx.navigation3.ui.NavDisplay
 import io.stamethyst.navigation.LocalNavigator
 import io.stamethyst.navigation.Route
@@ -318,7 +320,6 @@ fun LauncherContent(
     val dockPageRoute = pendingDockRoute ?: dockPagerState.currentLauncherDockRoute()
     val showDockPager = rootRoute.launcherDockIndex() != null || currentRoute.launcherDockIndex() != null
     val showOverlayNav = currentRoute.launcherDockIndex() == null || navigator.stackSize > 1
-    var forwardPageTransition by remember { mutableStateOf(true) }
     var modsBatchSelectionMode by remember { mutableStateOf(false) }
     val showAnimatedLauncherDock = showDockPager && !showOverlayNav && !modsBatchSelectionMode &&
         !(dockPageRoute == Route.Workshop && workshopViewModel.aiSearchSelected)
@@ -348,11 +349,6 @@ fun LauncherContent(
 
     fun selectDockRoute(route: Route) {
         val page = route.launcherDockIndex() ?: return
-        forwardPageTransition = isForwardDockTransition(
-            from = pendingDockRoute ?: currentRoute.launcherDockRoute()
-                ?: dockPagerState.currentLauncherDockRoute(),
-            to = route,
-        )
         dockNavigationJob?.cancel()
         dockNavigationJob = null
         dockNavigationRequestId += 1
@@ -447,7 +443,6 @@ fun LauncherContent(
     }
 
     fun openWorkshopDetail(appId: UInt, publishedFileId: ULong) {
-        forwardPageTransition = true
         navigator.push(
             Route.WorkshopDetail(
                 publishedFileId = publishedFileId.toString(),
@@ -821,18 +816,21 @@ fun LauncherContent(
                             },
                             backStack = navigator.backStack,
                             transitionSpec = {
-                                if (currentRoute == Route.FeedbackSubscriptions) {
-                                    leftPageTransition()
-                                } else {
-                                    horizontalPageTransition(forward = forwardPageTransition)
-                                }
+                                horizontalPageTransition(
+                                    forward = isForwardLauncherTransition(
+                                        fromRoute = initialState.topLauncherRoute(),
+                                        toRoute = targetState.topLauncherRoute(),
+                                        fromRootRoute = initialState.rootLauncherRoute(),
+                                        fromStackDepth = initialState.launcherStackDepth(),
+                                        toStackDepth = targetState.launcherStackDepth(),
+                                    )
+                                )
                             },
                             popTransitionSpec = {
-                                if (currentRoute == Route.FeedbackSubscriptions) {
-                                    leftPageTransition()
-                                } else {
-                                    horizontalPageTransition(forward = false)
-                                }
+                                horizontalPageTransition(forward = false)
+                            },
+                            predictivePopTransitionSpec = {
+                                horizontalPageTransition(forward = false)
                             },
                             entryProvider = launcherBannerEntryProvider(
                                 dockPagerVisible = showDockPager,
@@ -1380,6 +1378,7 @@ fun LauncherContent(
                 BadgeUnlockOverlayHost(
                     currentRoute = currentRoute,
                     suppressed = shouldShowBlockingBusyWindow,
+                    hazeState = launcherBannerHazeState,
                     onInspectBadge = { badgeId ->
                         val activeDetail = currentRoute as? Route.BadgeDetail
                         if (activeDetail?.badgeId != badgeId) {
@@ -2047,26 +2046,39 @@ private fun horizontalPageTransition(forward: Boolean): ContentTransform {
     )
 }
 
-private fun leftPageTransition(): ContentTransform {
-    return slideInHorizontally(
-        animationSpec = tween(durationMillis = PAGE_TRANSITION_DURATION_MS),
-        initialOffsetX = { fullWidth -> -fullWidth }
-    ).togetherWith(
-        slideOutHorizontally(
-            animationSpec = tween(durationMillis = PAGE_TRANSITION_DURATION_MS),
-            targetOffsetX = { fullWidth -> -fullWidth }
-        )
-    )
+private fun Scene<NavKey>.topLauncherRoute(): Route? {
+    return entries.lastOrNull()?.metadata?.get(LAUNCHER_NAV_ENTRY_ROUTE_METADATA_KEY) as? Route
 }
 
-private fun isForwardDockTransition(from: Route?, to: Route?): Boolean {
-    val fromIndex = from.launcherDockIndex()
-    val toIndex = to.launcherDockIndex()
-    return if (fromIndex != null && toIndex != null && fromIndex != toIndex) {
-        toIndex > fromIndex
-    } else {
-        true
+private fun Scene<NavKey>.rootLauncherRoute(): Route? {
+    val rootEntry = previousEntries.firstOrNull() ?: entries.firstOrNull()
+    return rootEntry?.metadata?.get(LAUNCHER_NAV_ENTRY_ROUTE_METADATA_KEY) as? Route
+}
+
+private fun Scene<NavKey>.launcherStackDepth(): Int {
+    return previousEntries.size + entries.size
+}
+
+internal fun isForwardLauncherTransition(
+    fromRoute: Route?,
+    toRoute: Route?,
+    fromRootRoute: Route? = null,
+    fromStackDepth: Int = 1,
+    toStackDepth: Int = 1,
+): Boolean {
+    val fromIndex = fromRoute.launcherDockIndex()
+    val toIndex = toRoute.launcherDockIndex()
+    if (fromIndex != null && toIndex != null && fromIndex != toIndex) {
+        return toIndex > fromIndex
     }
+    if (fromIndex == null &&
+        toIndex != null &&
+        fromRootRoute.launcherDockIndex() != null &&
+        fromStackDepth > toStackDepth
+    ) {
+        return false
+    }
+    return true
 }
 
 private fun Route?.launcherDockIndex(): Int? {

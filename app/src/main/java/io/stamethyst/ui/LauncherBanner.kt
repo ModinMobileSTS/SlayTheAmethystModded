@@ -158,6 +158,8 @@ internal val LocalLauncherBannerState = compositionLocalOf<LauncherBannerState?>
 internal val LocalLauncherBannerPage = compositionLocalOf<LauncherBannerPageState?> { null }
 internal val LocalLauncherBannerCollapseFraction = compositionLocalOf { 0f }
 
+internal const val LAUNCHER_NAV_ENTRY_ROUTE_METADATA_KEY = "launcher_nav_entry_route"
+
 /** Build the route provider once; decorating a visible entry must not rebuild every route. */
 internal fun launcherBannerEntryProvider(
     dockPagerVisible: Boolean,
@@ -165,7 +167,11 @@ internal fun launcherBannerEntryProvider(
     provider: (NavKey) -> NavEntry<NavKey>,
 ): (NavKey) -> NavEntry<NavKey> = { key ->
     val entry = provider(key)
-    NavEntry<NavKey>(navEntry = entry) { route: NavKey ->
+    NavEntry<NavKey>(
+        key = key,
+        contentKey = entry.contentKey,
+        metadata = entry.metadata + (LAUNCHER_NAV_ENTRY_ROUTE_METADATA_KEY to key),
+    ) { route: NavKey ->
         if (dockPagerVisible && route in dockKeys) {
             entry.Content()
         } else {
