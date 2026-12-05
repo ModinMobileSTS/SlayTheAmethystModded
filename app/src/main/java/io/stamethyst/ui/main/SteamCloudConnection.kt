@@ -1,8 +1,10 @@
 package io.stamethyst.ui.main
 
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -21,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -29,19 +32,31 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import io.stamethyst.R
 import io.stamethyst.backend.steamcloud.SteamCloudSyncPhase
 import io.stamethyst.ui.main.MainScreenViewModel.SteamCloudIndicatorState as Status
 import io.stamethyst.ui.main.MainScreenViewModel.SteamCloudIndicatorUi as CloudState
+import kotlin.math.roundToInt
 
 internal const val CLOUD_SIZE_DURATION = 420
 internal val CloudSizeEasing = androidx.compose.animation.core.CubicBezierEasing(.22f, 1f, .36f, 1f)
 
-/** A relationship diagram, not an overall progress indicator. No animation when idle. */
+/** Relationship diagram whose connection line acts as the real sync progress bar when active. */
 @Composable
 internal fun SteamCloudConnection(state: CloudState, tint: Color, compact: Boolean, modifier: Modifier = Modifier) {
     val displayState = steamCloudCardDisplayState(state)
+    val progressFraction = if (state.operationInFlight) steamCloudProgressFraction(state) else null
+    val percent = progressFraction?.let { (it * 100f).roundToInt().coerceIn(0, 100) }
+    val animatedProgress by animateFloatAsState(
+        targetValue = progressFraction ?: 0f,
+        animationSpec = tween(260, easing = LinearOutSlowInEasing),
+        label = "cloudConnectionProgress",
+    )
+
     @Composable fun line(modifier: Modifier) {
         val packet = if (state.operationInFlight) {
             val transition = rememberInfiniteTransition(label = "cloudTransfer")
@@ -49,18 +64,64 @@ internal fun SteamCloudConnection(state: CloudState, tint: Color, compact: Boole
                 infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart), label = "cloudPacket")
         } else null
         val outline = MaterialTheme.colorScheme.outlineVariant
-        Canvas(modifier.height(20.dp)) {
+        val progressModifier = if (state.operationInFlight) {
+            modifier.height(20.dp).testTag("steam-cloud-progress-bar").semantics {
+                progressBarRangeInfo = if (progressFraction != null) {
+                    ProgressBarRangeInfo(progressFraction.coerceIn(0f, 1f), 0f..1f)
+                } else {
+                    ProgressBarRangeInfo.Indeterminate
+                }
+            }
+        } else {
+            modifier.height(20.dp)
+        }
+        Canvas(progressModifier) {
             val y = size.height / 2
-            drawLine(outline, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
-            drawCircle(tint, 1.5.dp.toPx(), Offset(0f, y))
-            drawCircle(tint, 1.5.dp.toPx(), Offset(size.width, y))
-            if (packet != null) {
-                // Read animation state only in drawing; endpoint text never recomposes per frame.
+            if (!state.operationInFlight) {
+                drawLine(outline, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                drawCircle(tint, 1.5.dp.toPx(), Offset(0f, y))
+                drawCircle(tint, 1.5.dp.toPx(), Offset(size.width, y))
+                return@Canvas
+            }
+            val trackStroke = (if (compact) 3.5.dp else 4.dp).toPx()
+            val inset = trackStroke / 2f
+            val startX = inset.coerceAtMost(size.width / 2f)
+            val endX = (size.width - inset).coerceAtLeast(startX)
+            val span = (endX - startX).coerceAtLeast(0f)
+            drawLine(outline.copy(alpha = 0.55f), Offset(startX, y), Offset(endX, y), trackStroke, StrokeCap.Round)
+            if (progressFraction != null) {
+                val fill = animatedProgress.coerceIn(0f, 1f)
+                val fillEndX = startX + span * fill
+                if (fill > 0f) {
+                    drawLine(tint, Offset(startX, y), Offset(fillEndX, y), trackStroke, StrokeCap.Round)
+                }
+                if (packet != null && fill < 1f && span > 0f) {
+                    // Subtle active transfer pulse along the track without blocking readability of the filled bar.
+                    val position = packet.value
+                    val pulseX = startX + (if (state.phase == SteamCloudSyncPhase.DOWNLOADING) 1f - position else position) * span
+                    val alpha = (minOf(position, 1f - position) * 6f).coerceIn(0f, 1f) * 0.45f
+                    val halfWidth = 6.dp.toPx()
+                    drawLine(
+                        tint.copy(alpha = alpha),
+                        Offset((pulseX - halfWidth).coerceAtLeast(startX), y),
+                        Offset((pulseX + halfWidth).coerceAtMost(endX), y),
+                        trackStroke,
+                        StrokeCap.Round,
+                    )
+                }
+            } else if (packet != null && span > 0f) {
+                // Indeterminate active indicator before plan/transfer progress is known.
                 val position = packet.value
-                val x = (if (state.phase == SteamCloudSyncPhase.DOWNLOADING) 1f - position else position) * size.width
+                val x = startX + (if (state.phase == SteamCloudSyncPhase.DOWNLOADING) 1f - position else position) * span
                 val alpha = (minOf(position, 1f - position) * 6f).coerceIn(0f, 1f)
-                drawLine(tint.copy(alpha = alpha), Offset((x - 6.dp.toPx()).coerceAtLeast(0f), y),
-                    Offset((x + 6.dp.toPx()).coerceAtMost(size.width), y), 3.dp.toPx(), StrokeCap.Round)
+                val halfWidth = 10.dp.toPx()
+                drawLine(
+                    tint.copy(alpha = alpha),
+                    Offset((x - halfWidth).coerceAtLeast(startX), y),
+                    Offset((x + halfWidth).coerceAtMost(endX), y),
+                    trackStroke,
+                    StrokeCap.Round,
+                )
             }
         }
     }
@@ -82,14 +143,20 @@ internal fun SteamCloudConnection(state: CloudState, tint: Color, compact: Boole
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             endpoint(true)
             if (compact) line(Modifier.weight(1f)) else Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(when {
-                    state.operationInFlight -> cloudTitle(state)
+                val topLabel = when {
+                    state.operationInFlight -> if (percent != null) "${cloudTitle(state)} · $percent%" else cloudTitle(state)
                     displayState == Status.UP_TO_DATE -> stringResource(R.string.cloud_card_agreement)
                     state.state == Status.RECOVERY_REQUIRED -> stringResource(R.string.cloud_card_resolution_required)
                     displayState == Status.CONFLICT -> stringResource(R.string.cloud_card_both_changed)
                     displayState == Status.CONNECTION_FAILED -> stringResource(R.string.cloud_card_connection_interrupted)
                     else -> stringResource(R.string.cloud_card_provider)
-                }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text(
+                    text = topLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = if (percent != null) Modifier.testTag("steam-cloud-progress-percent") else Modifier,
+                )
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     line(Modifier.fillMaxWidth())
                     if (!state.operationInFlight) Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -99,6 +166,13 @@ internal fun SteamCloudConnection(state: CloudState, tint: Color, compact: Boole
                             else -> R.drawable.ic_cloud_queue
                         }), null, Modifier.size(20.dp), tint)
                     }
+                }
+                if (state.operationInFlight && steamCloudStageFraction(state) != null) {
+                    Text(
+                        text = stringResource(R.string.cloud_card_file_count, state.completedFiles, state.totalFiles),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
             endpoint(false)

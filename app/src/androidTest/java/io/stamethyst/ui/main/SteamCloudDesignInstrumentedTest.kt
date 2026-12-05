@@ -11,11 +11,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertRangeInfoEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -82,6 +84,7 @@ class SteamCloudDesignInstrumentedTest {
         } }
         compose.onNodeWithTag("steam-cloud-connection").assertIsDisplayed()
         compose.onNodeWithTag("steam-cloud-progress-bar").assertIsDisplayed()
+            .assertRangeInfoEquals(ProgressBarRangeInfo(0.42f, 0f..1f))
         compose.onNodeWithTag("steam-cloud-progress-percent").assertIsDisplayed()
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.ProgressBarRangeInfo)).assertCountEquals(1)
         Status.entries.forEach { status ->
@@ -89,6 +92,7 @@ class SteamCloudDesignInstrumentedTest {
             compose.waitForIdle()
             if (state.value.operationInFlight) {
                 compose.onNodeWithTag("steam-cloud-progress-bar").assertIsDisplayed()
+                    .assertRangeInfoEquals(ProgressBarRangeInfo.Indeterminate)
             } else {
                 compose.onNodeWithTag("steam-cloud-progress-bar").assertDoesNotExist()
             }

@@ -4,14 +4,12 @@ import android.text.format.DateUtils
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,7 +35,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import io.stamethyst.ui.LauncherPanelDialog
@@ -53,7 +50,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -72,7 +68,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -115,12 +110,10 @@ internal fun SteamCloudStatusCard(state: CloudState, onClick: () -> Unit, modifi
                     tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             AnimatedVisibility(state.operationInFlight, enter = fadeIn(tween(300)), exit = fadeOut(tween(180))) {
-                val workingTint = cloudTint(workingState)
                 Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    SteamCloudConnection(workingState, workingTint, compact = true)
-                    SteamCloudProgressBar(workingState, workingTint, compact = true)
+                    SteamCloudConnection(workingState, cloudTint(workingState), compact = true)
                 }
             }
         }
@@ -146,6 +139,14 @@ private fun CloudStatusLine(state: CloudState) {
                 modifier = Modifier.clearAndSetSemantics {
                     contentDescription = stageDescription
                 })
+        }
+        steamCloudProgressFraction(state)?.let { fraction ->
+            Text(
+                text = "${(fraction * 100f).roundToInt().coerceIn(0, 100)}%",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("steam-cloud-progress-percent"),
+            )
         }
         if (state.state == Status.UP_TO_DATE) state.lastCheckedAtMs?.let { timestamp ->
             val relative = remember(timestamp) {
@@ -305,7 +306,6 @@ internal fun SteamCloudStatusDetails(
     var showDetails by rememberSaveable { mutableStateOf(false) }
     val scroll = rememberScrollState()
     val tint = cloudTint(state)
-    val workingState = rememberCloudExitState(state)
     val conflicts = state.plan?.conflicts.orEmpty()
     val chevronAngle by animateFloatAsState(if (showDetails) 180f else 0f, tween(250), label = "cloudDetailsChevron")
     BoxWithConstraints(modifier.fillMaxWidth()) {
@@ -322,9 +322,6 @@ internal fun SteamCloudStatusDetails(
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 SteamCloudConnection(state, tint, compact = false)
-                AnimatedVisibility(state.operationInFlight, enter = fadeIn(tween(300)), exit = fadeOut(tween(180))) {
-                    SteamCloudProgressBar(workingState, cloudTint(workingState), compact = false)
-                }
                 if (steamCloudCardDisplayState(state) == Status.CONFLICT) Row(
                     Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(painterResource(R.drawable.ic_cloud_alert), null, Modifier.size(17.dp), tint)
@@ -567,111 +564,6 @@ private fun cloudTint(state: CloudState): Color = when (steamCloudCardDisplaySta
 @Composable
 private fun cloudSurface(): Color = if (MaterialTheme.colorScheme.surface.luminance() < .5f)
     MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerLowest
-
-@Composable
-private fun SteamCloudProgressBar(
-    state: CloudState,
-    tint: Color,
-    compact: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val fraction = steamCloudProgressFraction(state)
-    val percent = fraction?.let { (it * 100f).roundToInt().coerceIn(0, 100) }
-    val animatedFraction by animateFloatAsState(
-        targetValue = fraction ?: 0f,
-        animationSpec = tween(260, easing = LinearOutSlowInEasing),
-        label = "steamCloudProgressFraction",
-    )
-    val barHeight = if (compact) 4.dp else 6.dp
-    val trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-    if (compact) {
-        Row(
-            modifier = modifier.fillMaxWidth().testTag("steam-cloud-progress-container"),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (fraction != null) {
-                LinearProgressIndicator(
-                    progress = { animatedFraction },
-                    modifier = Modifier.weight(1f).height(barHeight).clip(RoundedCornerShape(999.dp))
-                        .testTag("steam-cloud-progress-bar"),
-                    color = tint,
-                    trackColor = trackColor,
-                )
-                Text(
-                    text = "${percent ?: 0}%",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("steam-cloud-progress-percent"),
-                )
-            } else {
-                LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth().height(barHeight).clip(RoundedCornerShape(999.dp))
-                        .testTag("steam-cloud-progress-bar"),
-                    color = tint,
-                    trackColor = trackColor,
-                )
-            }
-        }
-    } else {
-        Column(
-            modifier = modifier.fillMaxWidth().testTag("steam-cloud-progress-container"),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val stageText = if (steamCloudStageFraction(state) != null) {
-                    stringResource(R.string.cloud_card_file_count, state.completedFiles, state.totalFiles)
-                } else {
-                    cloudTitle(state)
-                }
-                Text(
-                    text = stageText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                Text(
-                    text = if (percent != null) "$percent%" else stringResource(R.string.cloud_card_please_wait),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = if (percent != null) tint else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 8.dp).testTag("steam-cloud-progress-percent"),
-                )
-            }
-            if (fraction != null) {
-                LinearProgressIndicator(
-                    progress = { animatedFraction },
-                    modifier = Modifier.fillMaxWidth().height(barHeight).clip(RoundedCornerShape(999.dp))
-                        .testTag("steam-cloud-progress-bar"),
-                    color = tint,
-                    trackColor = trackColor,
-                )
-            } else {
-                LinearProgressIndicator(
-                    modifier = Modifier.fillMaxWidth().height(barHeight).clip(RoundedCornerShape(999.dp))
-                        .testTag("steam-cloud-progress-bar"),
-                    color = tint,
-                    trackColor = trackColor,
-                )
-            }
-            if (state.progressCurrentPath.isNotBlank()) {
-                Text(
-                    text = state.progressCurrentPath,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun CloudBackgroundActionLabel(loading: Boolean) {
