@@ -18,7 +18,7 @@
 | [`launcher-ui/`](#launcher-ui) | 启动器界面、设置搜索、模组管理与快速导入存储 |
 | [`minigame/`](#minigame) | Godot 小游戏集成、旧版 SlingBreak 存档迁移与历史原型 |
 | [`research/`](#research) | 前期技术调研与可行性评估 |
-| `release/note/` | 各版本 GitHub Release 更新日志 |
+| [`release/module.md`](./release/module.md) / `release/note/` | 更新日志模块规范与各版本 GitHub Release 更新日志 |
 | `prototypes/` / `assets/` | 界面交互 HTML 原型与文档静态资源 |
 
 ---
