@@ -25,8 +25,8 @@ internal class SteamCmIpcServerEngine(
     private val onInvalidateHost: () -> Unit,
 ) : Closeable {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val inFlight = ConcurrentHashMap<Pair<Long, Long>, Job>()
-    private val subscribers = ConcurrentHashMap<Long, SteamCmIpcEventSink>()
+    private val inFlight = ConcurrentHashMap<Pair<String, Long>, Job>()
+    private val subscribers = ConcurrentHashMap<String, SteamCmIpcEventSink>()
     private val hostObserverLock = Any()
 
     private var observedHost: SharedSteamCmSession? = null
@@ -52,7 +52,7 @@ internal class SteamCmIpcServerEngine(
         }
     }
 
-    fun subscribe(clientId: Long, sink: SteamCmIpcEventSink) {
+    fun subscribe(clientId: String, sink: SteamCmIpcEventSink) {
         subscribers[clientId] = sink
         val currentSession = runCatching {
             val host = hostSessionProvider()
@@ -65,12 +65,27 @@ internal class SteamCmIpcServerEngine(
         }
     }
 
-    fun unsubscribe(clientId: Long) {
-        subscribers.remove(clientId)
+    fun unsubscribe(clientId: String, expectedSink: SteamCmIpcEventSink? = null) {
+        if (expectedSink != null) {
+            subscribers.remove(clientId, expectedSink)
+        } else {
+            subscribers.remove(clientId)
+        }
     }
 
-    fun cancelRequest(clientKey: Long, requestId: Long) {
-        inFlight.remove(clientKey to requestId)
+    fun onClientDisconnected(clientId: String, expectedSink: SteamCmIpcEventSink? = null) {
+        unsubscribe(clientId, expectedSink)
+        val iterator = inFlight.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (entry.key.first == clientId && inFlight.remove(entry.key, entry.value)) {
+                entry.value.cancel(CancellationException("Remote Steam CM client disconnected"))
+            }
+        }
+    }
+
+    fun cancelRequest(clientId: String, requestId: Long) {
+        inFlight.remove(clientId to requestId)
             ?.cancel(CancellationException("Cancelled by remote Steam CM client"))
     }
 
@@ -94,13 +109,13 @@ internal class SteamCmIpcServerEngine(
     }
 
     fun dispatchRequest(
-        clientKey: Long,
+        clientId: String,
         requestId: Long,
         opCode: Int,
         payload: ByteArray,
         reply: SteamCmIpcReplySink,
     ) {
-        val key = clientKey to requestId
+        val key = clientId to requestId
         lateinit var job: Job
         job = scope.launch(start = CoroutineStart.LAZY) {
             try {

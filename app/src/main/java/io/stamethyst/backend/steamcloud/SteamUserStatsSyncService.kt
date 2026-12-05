@@ -121,7 +121,7 @@ internal object SteamUserStatsSyncService {
     private val serverCacheLock = Any()
     private var cachedCmServers: List<CmServer> = emptyList()
     private var cachedCmServersAtMs: Long = 0L
-    private var inFlightCmServerFetch: CompletableDeferred<List<CmServer>>? = null
+    private var inFlightCmServerFetch: CompletableDeferred<List<CmServer>?>? = null
     private val cmRefreshInFlight = AtomicBoolean(false)
     private val prewarmInFlight = AtomicBoolean(false)
     private val lastPrewarmAttemptMs = AtomicLong(0L)
@@ -1089,40 +1089,60 @@ internal object SteamUserStatsSyncService {
             return freshDisk.servers
         }
 
-        var leaderDeferred: CompletableDeferred<List<CmServer>>? = null
-        val waiterDeferred = synchronized(serverCacheLock) {
-            val existing = inFlightCmServerFetch
-            if (existing != null) {
-                existing
-            } else {
-                CompletableDeferred<List<CmServer>>().also {
-                    inFlightCmServerFetch = it
-                    leaderDeferred = it
+        var fetched: List<CmServer> = emptyList()
+        for (attempt in 0 until 2) {
+            var leaderDeferred: CompletableDeferred<List<CmServer>?>? = null
+            val waiterDeferred = synchronized(serverCacheLock) {
+                val existing = inFlightCmServerFetch
+                if (existing != null) {
+                    existing
+                } else {
+                    CompletableDeferred<List<CmServer>?>().also {
+                        inFlightCmServerFetch = it
+                        leaderDeferred = it
+                    }
                 }
             }
-        }
-        val fetched = if (leaderDeferred != null) {
-            var liveResult: List<CmServer> = emptyList()
-            try {
-                liveResult = runCatching { fetchLive() }.getOrDefault(emptyList())
-                if (liveResult.isNotEmpty()) {
+            if (leaderDeferred != null) {
+                var liveResult: List<CmServer>? = null
+                try {
+                    liveResult = try {
+                        fetchLive()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                    if (liveResult.isNotEmpty()) {
+                        synchronized(serverCacheLock) {
+                            cachedCmServers = liveResult
+                            cachedCmServersAtMs = nowMs
+                        }
+                        SteamUserStatsIpcStore.writeCmServersCache(appContext, liveResult, savedAtMs = nowMs)
+                    }
+                    fetched = liveResult
+                    break
+                } finally {
                     synchronized(serverCacheLock) {
-                        cachedCmServers = liveResult
-                        cachedCmServersAtMs = nowMs
+                        if (inFlightCmServerFetch === leaderDeferred) {
+                            inFlightCmServerFetch = null
+                        }
                     }
-                    SteamUserStatsIpcStore.writeCmServersCache(appContext, liveResult, savedAtMs = nowMs)
+                    leaderDeferred!!.complete(liveResult)
                 }
-                liveResult
-            } finally {
-                synchronized(serverCacheLock) {
-                    if (inFlightCmServerFetch === leaderDeferred) {
-                        inFlightCmServerFetch = null
-                    }
+            } else {
+                val waited = try {
+                    waiterDeferred.await()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    emptyList()
                 }
-                leaderDeferred!!.complete(liveResult)
+                if (waited != null) {
+                    fetched = waited
+                    break
+                }
             }
-        } else {
-            runCatching { waiterDeferred.await() }.getOrDefault(emptyList())
         }
         if (fetched.isNotEmpty()) {
             return fetched

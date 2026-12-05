@@ -7,6 +7,7 @@ import android.os.IBinder
 import android.os.Parcel
 import android.util.Log
 import io.stamethyst.backend.workshop.SharedSteamCmSessions
+import java.io.Closeable
 import top.apricityx.workshop.steam.protocol.SharedSteamCmSession
 
 /**
@@ -29,42 +30,47 @@ class SteamCmSessionService : Service() {
                 return super.onTransact(code, data, reply, flags)
             }
             data.enforceInterface(SteamCmIpcOps.DESCRIPTOR)
-            val callingPid = getCallingPid().toLong()
             when (code) {
                 SteamCmIpcOps.OP_CANCEL_REQUEST -> {
+                    val clientId = data.readString().orEmpty()
                     val requestId = data.readLong()
-                    engine.cancelRequest(callingPid, requestId)
+                    if (clientId.isNotEmpty()) {
+                        engine.cancelRequest(clientId, requestId)
+                    }
                 }
 
                 SteamCmIpcOps.OP_RESET_STALE_TRANSPORT,
                 SteamCmIpcOps.OP_INVALIDATE -> {
-                    val payload = data.readBlob() ?: ByteArray(0)
+                    val payload = SteamCmParcelPayload.read(data)
                     engine.handleOneWay(code, payload)
                 }
 
                 SteamCmIpcOps.OP_SUBSCRIBE_EVENTS -> {
-                    val clientId = data.readLong()
+                    val clientId = data.readString().orEmpty()
                     val callbackBinder = data.readStrongBinder()
-                    if (callbackBinder != null) {
+                    if (clientId.isNotEmpty() && callbackBinder != null) {
                         val sink = BinderEventSink(callbackBinder)
                         runCatching {
-                            callbackBinder.linkToDeath({ engine.unsubscribe(clientId) }, 0)
+                            callbackBinder.linkToDeath({ engine.onClientDisconnected(clientId, sink) }, 0)
                         }
                         engine.subscribe(clientId, sink)
                     }
                 }
 
                 SteamCmIpcOps.OP_UNSUBSCRIBE_EVENTS -> {
-                    val clientId = data.readLong()
-                    engine.unsubscribe(clientId)
+                    val clientId = data.readString().orEmpty()
+                    if (clientId.isNotEmpty()) {
+                        engine.unsubscribe(clientId)
+                    }
                 }
 
                 else -> {
+                    val clientId = data.readString().orEmpty()
                     val requestId = data.readLong()
-                    val payload = data.readBlob() ?: ByteArray(0)
+                    val payload = SteamCmParcelPayload.read(data)
                     val replyBinder = data.readStrongBinder()
-                    if (replyBinder != null) {
-                        engine.dispatchRequest(callingPid, requestId, code, payload, BinderReplySink(replyBinder))
+                    if (clientId.isNotEmpty() && replyBinder != null) {
+                        engine.dispatchRequest(clientId, requestId, code, payload, BinderReplySink(replyBinder))
                     }
                 }
             }
@@ -106,15 +112,17 @@ class SteamCmSessionService : Service() {
 
         private fun send(code: Int, requestId: Long, bytes: ByteArray) {
             val parcel = Parcel.obtain()
+            var payloadResource: Closeable? = null
             try {
                 parcel.writeInterfaceToken(SteamCmIpcOps.CALLBACK_DESCRIPTOR)
                 parcel.writeLong(requestId)
-                parcel.writeBlob(bytes)
+                payloadResource = SteamCmParcelPayload.write(parcel, bytes)
                 target.transact(code, parcel, null, IBinder.FLAG_ONEWAY)
             } catch (_: Throwable) {
                 // Caller process died or cancelled; ignore.
             } finally {
                 parcel.recycle()
+                runCatching { payloadResource?.close() }
             }
         }
     }
@@ -129,14 +137,16 @@ class SteamCmSessionService : Service() {
         private fun sendEvent(code: Int, bytes: ByteArray): Boolean {
             if (!target.isBinderAlive) return false
             val parcel = Parcel.obtain()
+            var payloadResource: Closeable? = null
             return try {
                 parcel.writeInterfaceToken(SteamCmIpcOps.CALLBACK_DESCRIPTOR)
-                parcel.writeBlob(bytes)
+                payloadResource = SteamCmParcelPayload.write(parcel, bytes)
                 target.transact(code, parcel, null, IBinder.FLAG_ONEWAY)
             } catch (_: Throwable) {
                 false
             } finally {
                 parcel.recycle()
+                runCatching { payloadResource?.close() }
             }
         }
     }

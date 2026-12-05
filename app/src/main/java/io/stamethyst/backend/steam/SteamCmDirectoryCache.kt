@@ -4,6 +4,7 @@ import android.content.Context
 import io.stamethyst.backend.steamcloud.SteamUserStatsIpcStore
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import okhttp3.Call
@@ -33,7 +34,7 @@ internal class SteamCmDirectoryCacheEngine(
     private val backgroundRefreshInFlight = AtomicBoolean(false)
     private var cachedServers: List<CmServer> = emptyList()
     private var cachedAtMs: Long = 0L
-    private var inFlightFetch: CompletableDeferred<List<CmServer>>? = null
+    private var inFlightFetch: CompletableDeferred<List<CmServer>?>? = null
 
     suspend fun loadServers(
         fetchLive: suspend () -> List<CmServer>,
@@ -60,37 +61,57 @@ internal class SteamCmDirectoryCacheEngine(
             return freshDisk.servers
         }
 
-        var leader: CompletableDeferred<List<CmServer>>? = null
-        val waiter = synchronized(lock) {
-            inFlightFetch ?: CompletableDeferred<List<CmServer>>().also { created ->
-                inFlightFetch = created
-                leader = created
+        var fetched: List<CmServer> = emptyList()
+        for (attempt in 0 until 2) {
+            var leader: CompletableDeferred<List<CmServer>?>? = null
+            val waiter = synchronized(lock) {
+                inFlightFetch ?: CompletableDeferred<List<CmServer>?>().also { created ->
+                    inFlightFetch = created
+                    leader = created
+                }
             }
-        }
 
-        val fetched = if (leader != null) {
-            var liveResult: List<CmServer> = emptyList()
-            try {
-                liveResult = runCatching { fetchLive() }.getOrDefault(emptyList())
-                if (liveResult.isNotEmpty()) {
-                    val savedAt = clockMs()
+            if (leader != null) {
+                var liveResult: List<CmServer>? = null
+                try {
+                    liveResult = try {
+                        fetchLive()
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Throwable) {
+                        emptyList()
+                    }
+                    if (liveResult.isNotEmpty()) {
+                        val savedAt = clockMs()
+                        synchronized(lock) {
+                            cachedServers = liveResult
+                            cachedAtMs = savedAt
+                        }
+                        runCatching { writeDisk(liveResult, savedAt) }
+                    }
+                    fetched = liveResult
+                    break
+                } finally {
                     synchronized(lock) {
-                        cachedServers = liveResult
-                        cachedAtMs = savedAt
+                        if (inFlightFetch === leader) {
+                            inFlightFetch = null
+                        }
                     }
-                    runCatching { writeDisk(liveResult, savedAt) }
+                    leader!!.complete(liveResult)
                 }
-                liveResult
-            } finally {
-                synchronized(lock) {
-                    if (inFlightFetch === leader) {
-                        inFlightFetch = null
-                    }
+            } else {
+                val waited = try {
+                    waiter.await()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Throwable) {
+                    emptyList()
                 }
-                leader.complete(liveResult)
+                if (waited != null) {
+                    fetched = waited
+                    break
+                }
             }
-        } else {
-            runCatching { waiter.await() }.getOrDefault(emptyList())
         }
 
         if (fetched.isNotEmpty()) {

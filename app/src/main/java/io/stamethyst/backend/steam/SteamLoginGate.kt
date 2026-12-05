@@ -5,6 +5,7 @@ import io.stamethyst.backend.steamcloud.SteamCloudAtomicFileStore
 import io.stamethyst.backend.steamcloud.SteamCloudAuthStore
 import java.io.File
 import java.io.RandomAccessFile
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -224,11 +225,14 @@ internal class SteamLoginGateEngine(
         }
     }
 
-    @Synchronized
     private fun <T> locked(block: () -> T): T {
         stateDir.mkdirs()
-        return RandomAccessFile(lockFile, "rw").use { file ->
-            file.channel.lock().use { block() }
+        val key = runCatching { lockFile.canonicalPath }.getOrDefault(lockFile.absolutePath)
+        val jvmLock = processFileLocks.computeIfAbsent(key) { Any() }
+        return synchronized(jvmLock) {
+            RandomAccessFile(lockFile, "rw").use { file ->
+                file.channel.lock().use { block() }
+            }
         }
     }
 
@@ -257,6 +261,7 @@ internal class SteamLoginGateEngine(
 
     companion object {
         const val FILE_NAME = "steam-login-gate.json"
+        private val processFileLocks = ConcurrentHashMap<String, Any>()
     }
 }
 

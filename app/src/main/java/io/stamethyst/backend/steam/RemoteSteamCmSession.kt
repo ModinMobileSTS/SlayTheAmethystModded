@@ -13,6 +13,7 @@ import com.google.protobuf.MessageLite
 import com.google.protobuf.Parser
 import java.io.Closeable
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -252,7 +253,9 @@ internal class SteamCmBinderClient(
     private val stateLock = Any()
     private val pendingReplies = ConcurrentHashMap<Long, CompletableDeferred<ByteArray>>()
     private val nextRequestId = AtomicLong(1L)
-    private val clientId = clientIdSequence.getAndIncrement()
+    // Globally unique across processes so FLAG_ONEWAY requests, cancellations, and event
+    // subscriptions from launcher and `:game` never collide in SteamCmSessionService.
+    private val clientId = "${android.os.Process.myPid()}-${clientIdSequence.getAndIncrement()}-${UUID.randomUUID()}"
 
     @Volatile
     private var closed = false
@@ -285,27 +288,27 @@ internal class SteamCmBinderClient(
             when (code) {
                 SteamCmIpcOps.CB_REPLY_OK -> {
                     val requestId = data.readLong()
-                    val payload = data.readBlob() ?: ByteArray(0)
+                    val payload = SteamCmParcelPayload.read(data)
                     pendingReplies.remove(requestId)?.complete(payload)
                 }
 
                 SteamCmIpcOps.CB_REPLY_ERROR -> {
                     val requestId = data.readLong()
-                    val errorBytes = data.readBlob() ?: ByteArray(0)
+                    val errorBytes = SteamCmParcelPayload.read(data)
                     val decoded = runCatching { SteamCmIpcCodec.decodeError(errorBytes) }
                         .getOrElse { IOException("Steam CM IPC error", it) }
                     pendingReplies.remove(requestId)?.completeExceptionally(decoded)
                 }
 
                 SteamCmIpcOps.EVT_SESSION_CHANGED -> {
-                    val bytes = data.readBlob() ?: ByteArray(0)
+                    val bytes = SteamCmParcelPayload.read(data)
                     runCatching { SteamCmIpcCodec.decodeSessionContext(bytes) }.onSuccess { session ->
                         eventListener?.onSessionChanged(session)
                     }
                 }
 
                 SteamCmIpcOps.EVT_INCOMING_PACKET -> {
-                    val bytes = data.readBlob() ?: ByteArray(0)
+                    val bytes = SteamCmParcelPayload.read(data)
                     runCatching { SteamCmIpcCodec.decodeIncomingPacket(bytes) }.onSuccess { event ->
                         eventListener?.onIncomingPacket(event.session, event.packet)
                     }
@@ -361,16 +364,19 @@ internal class SteamCmBinderClient(
         pendingReplies[requestId] = deferred
         try {
             val parcel = Parcel.obtain()
+            var payloadResource: Closeable? = null
             try {
                 parcel.writeInterfaceToken(SteamCmIpcOps.DESCRIPTOR)
+                parcel.writeString(clientId)
                 parcel.writeLong(requestId)
-                parcel.writeBlob(payload)
+                payloadResource = SteamCmParcelPayload.write(parcel, payload)
                 parcel.writeStrongBinder(callbackBinder)
                 if (!service.transact(opCode, parcel, null, IBinder.FLAG_ONEWAY)) {
                     throw IOException("Steam CM IPC transaction rejected (op=$opCode)")
                 }
             } finally {
                 parcel.recycle()
+                runCatching { payloadResource?.close() }
             }
             return deferred.await()
         } catch (error: CancellationException) {
@@ -391,14 +397,16 @@ internal class SteamCmBinderClient(
         val service = boundService ?: return
         if (!service.isBinderAlive) return
         val parcel = Parcel.obtain()
+        var payloadResource: Closeable? = null
         try {
             parcel.writeInterfaceToken(SteamCmIpcOps.DESCRIPTOR)
-            parcel.writeBlob(payload)
+            payloadResource = SteamCmParcelPayload.write(parcel, payload)
             service.transact(opCode, parcel, null, IBinder.FLAG_ONEWAY)
         } catch (_: Throwable) {
             // Best-effort control message.
         } finally {
             parcel.recycle()
+            runCatching { payloadResource?.close() }
         }
     }
 
@@ -466,7 +474,7 @@ internal class SteamCmBinderClient(
         val parcel = Parcel.obtain()
         try {
             parcel.writeInterfaceToken(SteamCmIpcOps.DESCRIPTOR)
-            parcel.writeLong(clientId)
+            parcel.writeString(clientId)
             parcel.writeStrongBinder(callbackBinder)
             service.transact(SteamCmIpcOps.OP_SUBSCRIBE_EVENTS, parcel, null, IBinder.FLAG_ONEWAY)
         } catch (error: Throwable) {
@@ -481,7 +489,7 @@ internal class SteamCmBinderClient(
         val parcel = Parcel.obtain()
         try {
             parcel.writeInterfaceToken(SteamCmIpcOps.DESCRIPTOR)
-            parcel.writeLong(clientId)
+            parcel.writeString(clientId)
             service.transact(SteamCmIpcOps.OP_UNSUBSCRIBE_EVENTS, parcel, null, IBinder.FLAG_ONEWAY)
         } catch (_: Throwable) {
         } finally {
@@ -494,6 +502,7 @@ internal class SteamCmBinderClient(
         val parcel = Parcel.obtain()
         try {
             parcel.writeInterfaceToken(SteamCmIpcOps.DESCRIPTOR)
+            parcel.writeString(clientId)
             parcel.writeLong(requestId)
             service.transact(SteamCmIpcOps.OP_CANCEL_REQUEST, parcel, null, IBinder.FLAG_ONEWAY)
         } catch (_: Throwable) {

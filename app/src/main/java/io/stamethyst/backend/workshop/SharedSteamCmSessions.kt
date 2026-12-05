@@ -45,6 +45,7 @@ internal object SharedSteamCmSessions {
     private var instance: SharedSteamCmSession? = null
     private var epoch: String? = null
     private var networkCacheGeneration: String? = null
+    private var credentialRevision: Long = UNSET_CREDENTIAL_REVISION
     private var observer: FileObserver? = null
 
     @JvmStatic
@@ -57,13 +58,18 @@ internal object SharedSteamCmSessions {
         ensureEpochWatcher(appContext)
         val currentEpoch = SteamCmAccountEpoch.read(appContext)
         val currentNetworkGen = readNetworkCacheGeneration(appContext)
-        if (epoch != currentEpoch || networkCacheGeneration != currentNetworkGen) {
+        val currentCredentialRevision = readCurrentCredentialRevision(appContext)
+        if (epoch != currentEpoch ||
+            networkCacheGeneration != currentNetworkGen ||
+            credentialRevision != currentCredentialRevision
+        ) {
             invalidateLocalHostSession()
         }
         instance ?: createHostShared(appContext, currentEpoch).also {
             instance = it
             epoch = currentEpoch
             networkCacheGeneration = currentNetworkGen
+            credentialRevision = currentCredentialRevision
             SteamCmSessionService.attachHostSessionIfRunning(it)
         }
     }
@@ -73,7 +79,11 @@ internal object SharedSteamCmSessions {
         ensureEpochWatcher(appContext)
         val currentEpoch = SteamCmAccountEpoch.read(appContext)
         val currentNetworkGen = readNetworkCacheGeneration(appContext)
-        if (epoch != currentEpoch || networkCacheGeneration != currentNetworkGen) {
+        val currentCredentialRevision = readCurrentCredentialRevision(appContext)
+        if (epoch != currentEpoch ||
+            networkCacheGeneration != currentNetworkGen ||
+            credentialRevision != currentCredentialRevision
+        ) {
             invalidateProcessSession()
             SteamCmDirectoryCache.clearMemoryCache()
             SteamCmSelectionPolicy.clearMemoryCache()
@@ -82,8 +92,13 @@ internal object SharedSteamCmSessions {
             instance = it
             epoch = currentEpoch
             networkCacheGeneration = currentNetworkGen
+            credentialRevision = currentCredentialRevision
         }
     }
+
+    private fun readCurrentCredentialRevision(appContext: Context): Long =
+        runCatching { SteamCloudAuthStore.readCmAuthMaterial(appContext)?.credentialRevision }
+            .getOrNull() ?: UNSET_CREDENTIAL_REVISION
 
     private fun ensureEpochWatcher(appContext: Context) {
         if (observer != null) return

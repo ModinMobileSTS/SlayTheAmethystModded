@@ -643,7 +643,7 @@ object GameJarDownloadCoordinator {
                 "failure ${error.javaClass.name}: ${error.message} file=${downloadedJarForDiag?.absolutePath.orEmpty()} generation=$taskGeneration"
             )
             StsJarImportLogStore.append(importLog, error.stackTraceToString())
-            if (isCancelled(taskGeneration) || error is CancellationException) {
+            if (isCancelled(taskGeneration)) {
                 runCatching { SteamStsJarDownloadService.clearQuickStartSteamCache(appContext) }
                 return
             }

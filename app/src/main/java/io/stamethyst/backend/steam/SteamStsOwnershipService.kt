@@ -197,15 +197,15 @@ internal object SteamStsOwnershipService {
                         cmAccountEpoch = epoch,
                     )
                 }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: InterruptedException) {
-                throw error
             } catch (error: SteamSessionRevokedException) {
                 SteamStsOwnershipCheckResult(
                     status = SteamStsOwnershipStatus.UNKNOWN,
                     failureDetail = error.message,
                 )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: InterruptedException) {
+                throw error
             } catch (error: Throwable) {
                 Log.w(TAG, "Ownership check failed before depot key query", error)
                 SteamStsOwnershipCheckResult(

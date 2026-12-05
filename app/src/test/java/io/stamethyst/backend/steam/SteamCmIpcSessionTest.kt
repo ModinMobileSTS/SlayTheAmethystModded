@@ -22,6 +22,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -102,8 +103,8 @@ class SteamCmIpcSessionTest {
             onInvalidateHost = { hostShared.invalidate() },
         )
         try {
-            val mainClient = RemoteSteamCmSession(LoopbackIpcClientTransport(100L, server))
-            val gameClient = RemoteSteamCmSession(LoopbackIpcClientTransport(200L, server))
+            val mainClient = RemoteSteamCmSession(LoopbackIpcClientTransport("main-client", server))
+            val gameClient = RemoteSteamCmSession(LoopbackIpcClientTransport("game-client", server))
             try {
                 // Both processes connect concurrently -> strictly ONE real logon on the host!
                 val sessions = listOf(
@@ -201,7 +202,7 @@ class SteamCmIpcSessionTest {
         val hostShared = SharedSteamCmSession({ hostTransport }, { account })
         val server = SteamCmIpcServerEngine({ hostShared }, { hostShared.invalidate() })
         try {
-            val client = RemoteSteamCmSession(LoopbackIpcClientTransport(300L, server))
+            val client = RemoteSteamCmSession(LoopbackIpcClientTransport("cancel-client", server))
             try {
                 client.connectWithRefreshToken(servers, account)
 
@@ -242,7 +243,7 @@ class SteamCmIpcSessionTest {
         try {
             lateinit var remote: RemoteSteamCmSession
             val clientShared = SharedSteamCmSession(
-                sessionFactory = { RemoteSteamCmSession(LoopbackIpcClientTransport(400L, server)).also { remote = it } },
+                sessionFactory = { RemoteSteamCmSession(LoopbackIpcClientTransport("invalidate-client", server)).also { remote = it } },
                 accountProvider = { account },
                 onInvalidate = { remote.invalidateRemoteHost() },
             )
@@ -258,8 +259,95 @@ class SteamCmIpcSessionTest {
         }
     }
 
+    @Test
+    fun concurrentClientsWithSameRequestNumberDoNotCancelOrUnsubscribeEachOther() = runBlocking {
+        val mainStarted = CompletableDeferred<Unit>()
+        val gameStarted = CompletableDeferred<Unit>()
+        val mainCancelled = CompletableDeferred<Unit>()
+        val allowGameComplete = CompletableDeferred<Unit>()
+        val gameCancelled = AtomicInteger(0)
+        val hostTransport = FakeHostCmSession(
+            onCallService = { method ->
+                when (method) {
+                    "Main.Slow#1" -> {
+                        mainStarted.complete(Unit)
+                        try {
+                            awaitCancellation()
+                        } finally {
+                            mainCancelled.complete(Unit)
+                        }
+                    }
+
+                    "Game.Slow#1" -> {
+                        gameStarted.complete(Unit)
+                        try {
+                            allowGameComplete.await()
+                            ByteArray(0)
+                        } catch (cancelled: CancellationException) {
+                            gameCancelled.incrementAndGet()
+                            throw cancelled
+                        }
+                    }
+
+                    else -> ByteArray(0)
+                }
+            },
+        )
+        val hostShared = SharedSteamCmSession({ hostTransport }, { account })
+        val server = SteamCmIpcServerEngine({ hostShared }, { hostShared.invalidate() })
+        try {
+            val mainClient = RemoteSteamCmSession(LoopbackIpcClientTransport("proc-main-1", server))
+            val gameClient = RemoteSteamCmSession(LoopbackIpcClientTransport("proc-game-1", server))
+            try {
+                // Both clients connect first (requestId=1), then issue requestId=2 concurrently.
+                mainClient.connectWithRefreshToken(servers, account)
+                gameClient.connectWithRefreshToken(servers, account)
+
+                val mainCall = async(Dispatchers.IO) {
+                    mainClient.callServiceMethod("Main.Slow#1", CMsgClientHeartBeat.getDefaultInstance(), CMsgClientHeartBeat.parser())
+                }
+                val gameCall = async(Dispatchers.IO) {
+                    gameClient.callServiceMethod("Game.Slow#1", CMsgClientHeartBeat.getDefaultInstance(), CMsgClientHeartBeat.parser())
+                }
+                withTimeout(2_000) {
+                    mainStarted.await()
+                    gameStarted.await()
+                }
+
+                // Cancelling mainClient's request #1 must not affect gameClient's request #1.
+                mainCall.cancelAndJoin()
+                withTimeout(2_000) { mainCancelled.await() }
+                assertFalse(gameCall.isCancelled)
+                assertEquals(0, gameCancelled.get())
+
+                allowGameComplete.complete(Unit)
+                assertNotNull(withTimeout(2_000) { gameCall.await() })
+
+                // Closing mainClient must not drop gameClient's push packet subscription.
+                val gameReceived = CompletableDeferred<Int>()
+                gameClient.addIncomingPacketListener { _, packet -> gameReceived.complete(packet.emsg) }
+                mainClient.close()
+
+                hostTransport.emitIncoming(
+                    SteamPacket(
+                        emsg = SteamPacketCodec.emsgClientFriendsList,
+                        header = CMsgProtoBufHeader.newBuilder().setSteamid(account.steamId).build(),
+                        body = byteArrayOf(9),
+                    ),
+                )
+                assertEquals(SteamPacketCodec.emsgClientFriendsList, withTimeout(2_000) { gameReceived.await() })
+            } finally {
+                mainClient.close()
+                gameClient.close()
+            }
+        } finally {
+            server.close()
+            hostShared.invalidate()
+        }
+    }
+
     private class LoopbackIpcClientTransport(
-        private val clientId: Long,
+        private val clientId: String,
         private val server: SteamCmIpcServerEngine,
     ) : SteamCmIpcClientTransport {
         private val nextRequestId = AtomicLong(1L)

@@ -166,6 +166,30 @@ class SteamLoginGateTest {
         assertEquals(0L, engine.remainingRateLimitMillis())
     }
 
+    @Test
+    fun concurrentSameJvmEngineInstancesDoNotThrowOverlappingFileLockException() {
+        val auth = SteamCloudAuthStore.SavedAuthMaterial("userA", "token-v1", "", account.steamId.toString(), 1L)
+        val errors = java.util.concurrent.CopyOnWriteArrayList<Throwable>()
+        val threads = (1..6).map { idx ->
+            Thread {
+                try {
+                    repeat(20) {
+                        val engine = newEngine(auth = { auth })
+                        if (idx % 2 == 0) {
+                            engine.recordFailure(account, SteamAuthenticationException(STEAM_RESULT_RATE_LIMIT_EXCEEDED, "throttled"))
+                        } else {
+                            engine.clearForNewLogin()
+                        }
+                    }
+                } catch (error: Throwable) {
+                    errors += error
+                }
+            }.also { it.start() }
+        }
+        threads.forEach { it.join() }
+        assertTrue("Unexpected concurrency errors: $errors", errors.isEmpty())
+    }
+
     private fun newEngine(
         now: () -> Long = { 1_000_000L },
         epoch: () -> String = { "epoch-1" },

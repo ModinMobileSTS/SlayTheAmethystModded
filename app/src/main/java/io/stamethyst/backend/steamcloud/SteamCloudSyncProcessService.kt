@@ -196,6 +196,7 @@ class SteamCloudSyncProcessService : Service() {
     }
 
     private val cancelled = AtomicBoolean(false)
+    private val pendingForegroundCommands = java.util.concurrent.atomic.AtomicInteger(0)
     // Serialize Android commands with the terminal decision and its durable snapshot. These
     // may fsync/read controls, so don't hold the service main looper or a lock across them.
     private val commands = Executors.newSingleThreadExecutor()
@@ -247,9 +248,21 @@ class SteamCloudSyncProcessService : Service() {
                 return START_NOT_STICKY
             }
         }
+        val isForegroundSyncAction = intent.action in FOREGROUND_SYNC_ACTIONS
+        if (isForegroundSyncAction) {
+            pendingForegroundCommands.incrementAndGet()
+        }
         try {
-            commands.execute { if (!destroyed) handleCommand(intent, startId) }
+            commands.execute {
+                if (isForegroundSyncAction) {
+                    pendingForegroundCommands.decrementAndGet()
+                }
+                if (!destroyed) handleCommand(intent, startId)
+            }
         } catch (error: RejectedExecutionException) {
+            if (isForegroundSyncAction) {
+                pendingForegroundCommands.decrementAndGet()
+            }
             if (!destroyed) throw error
         }
         return START_NOT_STICKY
@@ -480,7 +493,9 @@ class SteamCloudSyncProcessService : Service() {
                         batch = null
                         currentNotificationMessage = null
                         executionLock.release()
-                        ForegroundServiceSupport.stopForegroundRemoveCompat(this)
+                        if (pendingForegroundCommands.get() <= 0) {
+                            ForegroundServiceSupport.stopForegroundRemoveCompat(this)
+                        }
                         stopSelf(lastStartId)
                     }
                 }
