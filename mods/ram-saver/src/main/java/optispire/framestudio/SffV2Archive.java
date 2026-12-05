@@ -174,6 +174,7 @@ public final class SffV2Archive implements Closeable {
             }
             long requiredEnd = computeRequiredEnd(headerProbe);
             SliceSource sliceSource = openStreamSliceSource(
+                    file,
                     in,
                     headerProbe,
                     requiredEnd,
@@ -224,6 +225,7 @@ public final class SffV2Archive implements Closeable {
     }
 
     private static SliceSource openStreamSliceSource(
+            FileHandle file,
             InputStream remainderStream,
             byte[] headerProbe,
             long requiredEnd,
@@ -232,6 +234,7 @@ public final class SffV2Archive implements Closeable {
             boolean allowDiskCache,
             ClassLoader resourceLoader
     ) throws IOException {
+        boolean remainderConsumed = false;
         if (allowDiskCache) {
             File cacheDir = resolveCacheDirectory(cacheRootDir);
             if (cacheDir != null) {
@@ -242,6 +245,7 @@ public final class SffV2Archive implements Closeable {
                         cacheFile.setLastModified(System.currentTimeMillis());
                         return new FileSliceSource(cacheFile);
                     }
+                    remainderConsumed = true;
                     File materialized = writeCacheFileAtomically(cacheDir, cacheFile, headerProbe, remainderStream);
                     pruneStaleCacheFiles(cacheDir, materialized);
                     return new FileSliceSource(materialized);
@@ -257,11 +261,24 @@ public final class SffV2Archive implements Closeable {
                         ? (int) Math.min(requiredEnd, 128L * 1024L * 1024L)
                         : Math.max(headerProbe.length, 65536)
         );
-        out.write(headerProbe);
         byte[] buffer = new byte[STREAM_BUFFER_BYTES];
-        int read;
-        while ((read = remainderStream.read(buffer)) != -1) {
-            out.write(buffer, 0, read);
+        if (remainderConsumed) {
+            // writeCacheFileAtomically already consumed part or all of remainderStream; reopen cleanly.
+            InputStream reopened = file.read();
+            try {
+                int read;
+                while ((read = reopened.read(buffer)) != -1) {
+                    out.write(buffer, 0, read);
+                }
+            } finally {
+                closeQuietly(reopened);
+            }
+        } else {
+            out.write(headerProbe);
+            int read;
+            while ((read = remainderStream.read(buffer)) != -1) {
+                out.write(buffer, 0, read);
+            }
         }
         return new ByteArraySliceSource(out.toByteArray());
     }

@@ -206,6 +206,37 @@ public class SffV2ArchiveTest {
         }
     }
 
+    @Test
+    public void diskCacheFailureReopensStreamInsteadOfReturningTruncatedFallback() throws Exception {
+        byte[] largePayload = new byte[128 * 1024];
+        byte[] prefix = fakePngWithPrefix(32, 32);
+        System.arraycopy(prefix, 0, largePayload, 0, prefix.length);
+        for (int i = prefix.length; i < largePayload.length; i++) {
+            largePayload[i] = (byte) ((i * 17) & 0xFF);
+        }
+        SffV2Builder builder = new SffV2Builder();
+        builder.addSprite(7, 1, 32, 32, 0, 0, 0, SffV2Archive.FORMAT_PNG32, 32, largePayload, 0, 0);
+        byte[] sff2 = builder.build();
+
+        // Read-only cache dir forces writeCacheFileAtomically to fail after header probe / write attempt.
+        File readOnlyCache = tmp.newFolder("ro-cache");
+        assertTrue(readOnlyCache.setWritable(false));
+        try {
+            FileHandle handle = internalHandle("mod/vfx.sff2", sff2, null);
+            SffV2Archive archive = SffV2Archive.open(handle, readOnlyCache, true, getClass().getClassLoader());
+            try {
+                assertNotNull(archive);
+                assertFalse(archive.isDiskBacked());
+                assertEquals(1, archive.frames().size());
+                assertArrayEquals(largePayload, archive.readEncodedFrameBytes(archive.frames().get(0)));
+            } finally {
+                archive.close();
+            }
+        } finally {
+            readOnlyCache.setWritable(true);
+        }
+    }
+
     static byte[] fakePngWithPrefix(int width, int height) {
         ByteBuffer buf = ByteBuffer.allocate(4 + 33).order(ByteOrder.BIG_ENDIAN);
         buf.putInt(width * height * 4); // 4-byte SFF v2 length prefix
