@@ -60,6 +60,85 @@ class PerformanceOverlaySettingsTest {
         assertTrue(LauncherConfig.isGamePerformanceOverlayEnabled(host))
     }
 
+    @Test fun customPositionPersistsAndBoundsOutOfRangeCoordinates() {
+        val prefs = MemoryPreferences()
+        val host = context(prefs)
+        val saved = PerformanceOverlaySettings(
+            position = PerformanceOverlayPosition.CUSTOM,
+            customXPercent = 37,
+            customYPercent = 18,
+        )
+        LauncherConfig.savePerformanceOverlaySettings(host, saved)
+        assertEquals(saved, LauncherConfig.readPerformanceOverlaySettings(host))
+
+        prefs.edit()
+            .putString("performance_overlay_position", "custom")
+            .putInt("performance_overlay_custom_x", -40)
+            .putInt("performance_overlay_custom_y", 250)
+            .apply()
+        val clamped = LauncherConfig.readPerformanceOverlaySettings(host)
+        assertEquals(PerformanceOverlayPosition.CUSTOM, clamped.position)
+        assertEquals(0, clamped.customXPercent)
+        assertEquals(100, clamped.customYPercent)
+    }
+
+    @Test fun offsetResolutionAndDragCaptureMapAvailableTravelCleanly() {
+        val corners = listOf(
+            PerformanceOverlayPosition.TOP_LEFT to PerformanceOverlayOffset(0, 0),
+            PerformanceOverlayPosition.TOP_RIGHT to PerformanceOverlayOffset(700, 0),
+            PerformanceOverlayPosition.BOTTOM_LEFT to PerformanceOverlayOffset(0, 450),
+            PerformanceOverlayPosition.BOTTOM_RIGHT to PerformanceOverlayOffset(700, 450),
+        )
+        corners.forEach { (position, expected) ->
+            assertEquals(
+                expected,
+                resolvePerformanceOverlayOffset(
+                    settings = PerformanceOverlaySettings(position = position),
+                    containerWidth = 1000,
+                    containerHeight = 500,
+                    overlayWidth = 300,
+                    overlayHeight = 50,
+                )
+            )
+        }
+
+        val customCenter = PerformanceOverlaySettings(
+            position = PerformanceOverlayPosition.CUSTOM,
+            customXPercent = 50,
+            customYPercent = 20,
+        )
+        assertEquals(
+            PerformanceOverlayOffset(350, 90),
+            resolvePerformanceOverlayOffset(customCenter, 1000, 500, 300, 50),
+        )
+        assertEquals(
+            PerformanceOverlayOffset(0, 0),
+            resolvePerformanceOverlayOffset(customCenter, 200, 40, 300, 50),
+        )
+
+        assertEquals(
+            50 to 20,
+            capturePerformanceOverlayPercent(350f, 90f, 1000, 500, 300, 50),
+        )
+        assertEquals(
+            0 to 100,
+            capturePerformanceOverlayPercent(-25f, 999f, 1000, 500, 300, 50),
+        )
+        assertEquals(
+            42 to 60,
+            capturePerformanceOverlayPercent(
+                x = 0f,
+                y = 270f,
+                containerWidth = 250,
+                containerHeight = 500,
+                overlayWidth = 300,
+                overlayHeight = 50,
+                fallbackXPercent = 42,
+                fallbackYPercent = 10,
+            ),
+        )
+    }
+
     private fun context(preferences: SharedPreferences) = object : ContextWrapper(Application()) {
         override fun getSharedPreferences(name: String, mode: Int): SharedPreferences = preferences
     }

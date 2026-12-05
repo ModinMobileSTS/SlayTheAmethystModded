@@ -12,6 +12,8 @@ import io.stamethyst.config.RuntimePaths
 import io.stamethyst.config.LauncherConfig
 import io.stamethyst.config.PerformanceMetric
 import io.stamethyst.config.PerformanceOverlayPosition
+import io.stamethyst.config.PerformanceOverlaySettings
+import io.stamethyst.config.resolvePerformanceOverlayOffset
 import io.stamethyst.performance.PerformanceDeviceMetrics
 import io.stamethyst.performance.PerformanceFpsHistory
 import io.stamethyst.performance.PerformanceOverlaySnapshot
@@ -76,6 +78,8 @@ internal class GamePerformanceOverlayController(
 
     private var overlayEnabled = false
     private var overlaySettings = LauncherConfig.readPerformanceOverlaySettings(activity)
+    private var layoutListenersAttached = false
+    private var attachedParentView: View? = null
     private val fpsHistory = PerformanceFpsHistory()
     @Volatile private var latestDeviceSnapshot = PerformanceOverlaySnapshot()
     @Volatile private var latestHudSnapshot = PerformanceOverlaySnapshot()
@@ -87,6 +91,10 @@ internal class GamePerformanceOverlayController(
     private var memorySamplerThread: Thread? = null
 
     private val gcEventTimestampsMs = ArrayDeque<Long>()
+
+    private val layoutChangeListener = View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        applyPositionOffset()
+    }
 
     private val updateRunnable = object : Runnable {
         override fun run() {
@@ -100,12 +108,14 @@ internal class GamePerformanceOverlayController(
     }
 
     fun init() {
+        attachLayoutListeners()
         overlayView.visibility = View.GONE
         applySettings()
     }
 
     fun onResume() {
         running = true
+        attachLayoutListeners()
         applySettings()
         if (visible) {
             primeSamplingState()
@@ -124,6 +134,7 @@ internal class GamePerformanceOverlayController(
     fun onDestroy() {
         running = false
         visible = false
+        detachLayoutListeners()
         overlayView.visibility = View.GONE
         stopUpdates()
         stopMemorySampler()
@@ -140,6 +151,7 @@ internal class GamePerformanceOverlayController(
             stopMemorySampler()
             return
         }
+        applyPositionOffset()
         if (running) {
             primeSamplingState()
             startMemorySampler()
@@ -152,13 +164,40 @@ internal class GamePerformanceOverlayController(
         fpsHistory.reset()
     }
 
+    private fun attachLayoutListeners() {
+        if (!layoutListenersAttached) {
+            overlayView.addOnLayoutChangeListener(layoutChangeListener)
+            layoutListenersAttached = true
+        }
+        val currentParent = overlayView.parent as? View
+        if (attachedParentView !== currentParent) {
+            attachedParentView?.removeOnLayoutChangeListener(layoutChangeListener)
+            currentParent?.addOnLayoutChangeListener(layoutChangeListener)
+            attachedParentView = currentParent
+        }
+    }
+
+    private fun detachLayoutListeners() {
+        if (layoutListenersAttached) {
+            overlayView.removeOnLayoutChangeListener(layoutChangeListener)
+            layoutListenersAttached = false
+        }
+        attachedParentView?.removeOnLayoutChangeListener(layoutChangeListener)
+        attachedParentView = null
+    }
+
+    private fun applyPositionOffset() {
+        applyPerformanceOverlayPositionOffset(overlayView, overlaySettings)
+    }
+
     private fun applySettings() {
         overlayEnabled = LauncherConfig.isGamePerformanceOverlayEnabled(activity)
         overlaySettings = LauncherConfig.readPerformanceOverlaySettings(activity)
         val params = overlayView.layoutParams as? FrameLayout.LayoutParams
         if (params != null) {
             params.gravity = when (overlaySettings.position) {
-                PerformanceOverlayPosition.TOP_LEFT -> Gravity.TOP or Gravity.LEFT
+                PerformanceOverlayPosition.TOP_LEFT,
+                PerformanceOverlayPosition.CUSTOM -> Gravity.TOP or Gravity.LEFT
                 PerformanceOverlayPosition.TOP_RIGHT -> Gravity.TOP or Gravity.RIGHT
                 PerformanceOverlayPosition.BOTTOM_LEFT -> Gravity.BOTTOM or Gravity.LEFT
                 PerformanceOverlayPosition.BOTTOM_RIGHT -> Gravity.BOTTOM or Gravity.RIGHT
@@ -167,6 +206,7 @@ internal class GamePerformanceOverlayController(
             overlayView.layoutParams = params
         }
         overlayView.configure(overlaySettings, latestHudSnapshot)
+        applyPositionOffset()
         overlayView.visibility = if (visible && overlayEnabled) View.VISIBLE else View.GONE
     }
 
@@ -192,7 +232,10 @@ internal class GamePerformanceOverlayController(
             gcPerMinute = latestGcEventsPerMinute.takeIf { latestGcAvailable },
             renderer = rendererSummary,
         )
-        if (overlayEnabled) overlayView.configure(overlaySettings, latestHudSnapshot)
+        if (overlayEnabled) {
+            overlayView.configure(overlaySettings, latestHudSnapshot)
+            applyPositionOffset()
+        }
     }
 
     private fun startMemorySampler() {
@@ -530,4 +573,34 @@ internal class GamePerformanceOverlayController(
         } catch (_: Throwable) {}
     }
 
+}
+
+internal fun applyPerformanceOverlayPositionOffset(
+    overlayView: View,
+    settings: PerformanceOverlaySettings,
+) {
+    if (settings.position != PerformanceOverlayPosition.CUSTOM) {
+        if (overlayView.translationX != 0f) overlayView.translationX = 0f
+        if (overlayView.translationY != 0f) overlayView.translationY = 0f
+        return
+    }
+    val parent = overlayView.parent as? View ?: return
+    val parentWidth = (parent.width - parent.paddingLeft - parent.paddingRight).coerceAtLeast(0)
+    val parentHeight = (parent.height - parent.paddingTop - parent.paddingBottom).coerceAtLeast(0)
+    val overlayWidth = overlayView.width
+    val overlayHeight = overlayView.height
+    if (parentWidth <= 0 || parentHeight <= 0 || overlayWidth <= 0 || overlayHeight <= 0) {
+        return
+    }
+    val offset = resolvePerformanceOverlayOffset(
+        settings = settings,
+        containerWidth = parentWidth,
+        containerHeight = parentHeight,
+        overlayWidth = overlayWidth,
+        overlayHeight = overlayHeight,
+    )
+    val targetX = offset.x.toFloat()
+    val targetY = offset.y.toFloat()
+    if (overlayView.translationX != targetX) overlayView.translationX = targetX
+    if (overlayView.translationY != targetY) overlayView.translationY = targetY
 }

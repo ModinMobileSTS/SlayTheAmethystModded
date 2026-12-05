@@ -16,6 +16,11 @@
     <string name="performance_overlay_top_right">右上角</string>
     <string name="performance_overlay_bottom_left">左下角</string>
     <string name="performance_overlay_bottom_right">右下角</string>
+    <string name="performance_overlay_custom_position">自定义</string>
+    <string name="performance_overlay_position_custom_value">自定义（%1$d%%, %2$d%%）</string>
+    <string name="performance_overlay_custom_x">水平位置</string>
+    <string name="performance_overlay_custom_y">垂直位置</string>
+    <string name="performance_overlay_preview_drag_hint">在预览区域拖动可自由调整位置。</string>
     <string name="performance_overlay_text_size">文字大小</string>
     <string name="performance_overlay_opacity">背景不透明度</string>
     <string name="performance_overlay_saturation">色彩饱和度</string>

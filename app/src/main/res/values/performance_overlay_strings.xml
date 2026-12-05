@@ -16,6 +16,11 @@
     <string name="performance_overlay_top_right">Top right</string>
     <string name="performance_overlay_bottom_left">Bottom left</string>
     <string name="performance_overlay_bottom_right">Bottom right</string>
+    <string name="performance_overlay_custom_position">Custom</string>
+    <string name="performance_overlay_position_custom_value">Custom (%1$d%%, %2$d%%)</string>
+    <string name="performance_overlay_custom_x">Horizontal position</string>
+    <string name="performance_overlay_custom_y">Vertical position</string>
+    <string name="performance_overlay_preview_drag_hint">Drag inside the preview to set a custom position.</string>
     <string name="performance_overlay_text_size">Text size</string>
     <string name="performance_overlay_opacity">Background opacity</string>
     <string name="performance_overlay_saturation">Color saturation</string>

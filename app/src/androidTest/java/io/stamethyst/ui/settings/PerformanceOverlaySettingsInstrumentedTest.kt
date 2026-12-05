@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -13,6 +14,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.stamethyst.R
@@ -109,5 +112,37 @@ class PerformanceOverlaySettingsInstrumentedTest {
             expectedHeight?.let { assertEquals(it, hud.height, 1f) } ?: run { expectedHeight = hud.height }
         }
         compose.runOnIdle { assertEquals(PerformanceOverlayPosition.BOTTOM_LEFT, state.performanceOverlaySettings.position) }
+    }
+
+    @Test fun draggingInPreviewSwitchesToCustomPositionAndShowsAxisSliders() {
+        var state by mutableStateOf(SettingsScreenViewModel.UiState(showGamePerformanceOverlay = true))
+        compose.setContent {
+            MaterialTheme {
+                SettingsPerformanceOverlayScreenContent(
+                    state,
+                    onSettingsChanged = { state = state.copy(performanceOverlaySettings = it) },
+                )
+            }
+        }
+        val screen = compose.onNodeWithTag("performance_overlay_preview_screen").fetchSemanticsNode().boundsInRoot
+        val before = compose.onNodeWithTag("performance_overlay_preview_hud").fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("performance_overlay_preview_screen").performTouchInput {
+            swipe(
+                start = Offset(before.center.x - screen.left, before.center.y - screen.top),
+                end = Offset(width * 0.5f, height * 0.25f),
+            )
+        }
+        compose.runOnIdle {
+            assertEquals(PerformanceOverlayPosition.CUSTOM, state.performanceOverlaySettings.position)
+            assertTrue(state.performanceOverlaySettings.customXPercent in 1..99)
+            assertTrue(state.performanceOverlaySettings.customYPercent in 0..75)
+        }
+        val after = compose.onNodeWithTag("performance_overlay_preview_hud").fetchSemanticsNode().boundsInRoot
+        assertTrue(after.left > before.left + 5f)
+        assertTrue(after.top < before.top - 5f)
+        compose.onNodeWithTag("performance_overlay_slider_${R.string.performance_overlay_custom_x}")
+            .performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("performance_overlay_slider_${R.string.performance_overlay_custom_y}")
+            .performScrollTo().assertIsDisplayed()
     }
 }

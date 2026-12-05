@@ -9,7 +9,9 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.stamethyst.applyPerformanceOverlayPositionOffset
 import io.stamethyst.config.PerformanceMetric
+import io.stamethyst.config.PerformanceOverlayPosition
 import io.stamethyst.config.PerformanceOverlayPreset
 import io.stamethyst.config.PerformanceOverlaySettings
 import org.junit.Assert.*
@@ -70,6 +72,58 @@ class PerformanceOverlayViewInstrumentedTest {
             }
             assertEquals(1, clicks)
             bitmap.recycle()
+        }
+    }
+
+    @Test fun customPositionTranslatesWithinBoundsAndKeepsTouchThrough() {
+        instrumentation.runOnMainSync {
+            val context = instrumentation.targetContext
+            val host = FrameLayout(context)
+            var clicks = 0
+            val game = object : View(context) {
+                override fun onTouchEvent(event: MotionEvent): Boolean {
+                    if (event.actionMasked == MotionEvent.ACTION_UP) clicks++
+                    return true
+                }
+            }
+            host.addView(game, FrameLayout.LayoutParams(-1, -1))
+            val hud = PerformanceOverlayView(context)
+            val customSettings = PerformanceOverlaySettings(
+                position = PerformanceOverlayPosition.CUSTOM,
+                customXPercent = 50,
+                customYPercent = 25,
+            )
+            hud.configure(customSettings, PerformanceOverlaySnapshot(fps = 90f))
+            host.addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.LEFT))
+            host.measure(
+                View.MeasureSpec.makeMeasureSpec(320, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(180, View.MeasureSpec.EXACTLY),
+            )
+            host.layout(0, 0, 320, 180)
+            applyPerformanceOverlayPositionOffset(hud, customSettings)
+
+            val expectedX = ((320 - hud.width) * 0.5f)
+            val expectedY = ((180 - hud.height) * 0.25f)
+            assertEquals(expectedX, hud.translationX, 1f)
+            assertEquals(expectedY, hud.translationY, 1f)
+            assertTrue(hud.x + hud.width <= 320f + 0.5f)
+            assertTrue(hud.y + hud.height <= 180f + 0.5f)
+
+            val touchX = hud.x + hud.width / 2f
+            val touchY = hud.y + hud.height / 2f
+            listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEachIndexed { index, action ->
+                val event = MotionEvent.obtain(2000, 2000L + index * 50, action, touchX, touchY, 0)
+                host.dispatchTouchEvent(event)
+                event.recycle()
+            }
+            assertEquals(1, clicks)
+
+            applyPerformanceOverlayPositionOffset(
+                hud,
+                customSettings.copy(position = PerformanceOverlayPosition.BOTTOM_LEFT),
+            )
+            assertEquals(0f, hud.translationX, 0.01f)
+            assertEquals(0f, hud.translationY, 0.01f)
         }
     }
 }

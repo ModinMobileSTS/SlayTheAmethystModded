@@ -424,4 +424,20 @@ internal object SettingsLauncherIcons {
         "M7.5 10.5v3", "M6 12h3",
         "M15.5 11h.01", "M17.5 13h.01",
     )
+
+    val MoveHorizontal = strokeIcon(
+        "SettingsMoveHorizontal",
+        1.8f,
+        "M18 8l4 4-4 4",
+        "M6 8l-4 4 4 4",
+        "M2 12h20",
+    )
+
+    val MoveVertical = strokeIcon(
+        "SettingsMoveVertical",
+        1.8f,
+        "M8 6l4-4 4 4",
+        "M8 18l4 4 4-4",
+        "M12 2v20",
+    )
 }

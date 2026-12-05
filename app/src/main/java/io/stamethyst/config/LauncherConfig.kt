@@ -124,6 +124,8 @@ object LauncherConfig {
     private const val PREF_KEY_PERFORMANCE_OVERLAY_SIZE = "performance_overlay_size"
     private const val PREF_KEY_PERFORMANCE_OVERLAY_OPACITY = "performance_overlay_opacity"
     private const val PREF_KEY_PERFORMANCE_OVERLAY_SATURATION = "performance_overlay_saturation"
+    private const val PREF_KEY_PERFORMANCE_OVERLAY_CUSTOM_X = "performance_overlay_custom_x"
+    private const val PREF_KEY_PERFORMANCE_OVERLAY_CUSTOM_Y = "performance_overlay_custom_y"
     private const val PREF_KEY_SUSTAINED_PERFORMANCE_MODE_ENABLED =
         "sustained_performance_mode_enabled"
     private const val PREF_KEY_KEEP_SCREEN_ON_TIMEOUT_MINUTES = "keep_screen_on_timeout_minutes"
@@ -1644,6 +1646,14 @@ object LauncherConfig {
             textSizeSp = preferences.getInt(PREF_KEY_PERFORMANCE_OVERLAY_SIZE, 14),
             backgroundOpacity = preferences.getInt(PREF_KEY_PERFORMANCE_OVERLAY_OPACITY, 68),
             saturation = preferences.getInt(PREF_KEY_PERFORMANCE_OVERLAY_SATURATION, 100),
+            customXPercent = preferences.getInt(
+                PREF_KEY_PERFORMANCE_OVERLAY_CUSTOM_X,
+                PerformanceOverlaySettings.DEFAULT_CUSTOM_X_PERCENT
+            ),
+            customYPercent = preferences.getInt(
+                PREF_KEY_PERFORMANCE_OVERLAY_CUSTOM_Y,
+                PerformanceOverlaySettings.DEFAULT_CUSTOM_Y_PERCENT
+            ),
         ).normalized()
     }
 
@@ -1655,6 +1665,8 @@ object LauncherConfig {
             putInt(PREF_KEY_PERFORMANCE_OVERLAY_SIZE, value.textSizeSp)
             putInt(PREF_KEY_PERFORMANCE_OVERLAY_OPACITY, value.backgroundOpacity)
             putInt(PREF_KEY_PERFORMANCE_OVERLAY_SATURATION, value.saturation)
+            putInt(PREF_KEY_PERFORMANCE_OVERLAY_CUSTOM_X, value.customXPercent)
+            putInt(PREF_KEY_PERFORMANCE_OVERLAY_CUSTOM_Y, value.customYPercent)
         }
     }
 
