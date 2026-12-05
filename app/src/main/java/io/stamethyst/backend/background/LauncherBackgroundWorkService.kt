@@ -93,10 +93,13 @@ class LauncherBackgroundWorkService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (startId > 0) {
-            lastStartId = startId
+        val currentEntries = synchronized(lifecycleLock) {
+            if (startId > 0) {
+                lastStartId = startId
+            }
+            destroying = false
+            LauncherBackgroundWorkRegistry.shared.attachServiceHost(serviceHost)
         }
-        val currentEntries = LauncherBackgroundWorkRegistry.shared.attachServiceHost(serviceHost)
         val summary = LauncherBackgroundWorkRegistry.summarizeNotification(currentEntries)
         // Always satisfy Android's startForegroundService() contract synchronously before deciding
         // whether all leases already finished while the start intent was in flight.
@@ -107,7 +110,10 @@ class LauncherBackgroundWorkService : Service() {
         )
         if (foregroundResult.isFailure) {
             Log.w(TAG, "Unable to enter foreground for LauncherBackgroundWorkService", foregroundResult.exceptionOrNull())
-            LauncherBackgroundWorkRegistry.shared.detachServiceHost(serviceHost)
+            synchronized(lifecycleLock) {
+                LauncherBackgroundWorkRegistry.shared.detachServiceHost(serviceHost)
+                destroying = true
+            }
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -115,32 +121,44 @@ class LauncherBackgroundWorkService : Service() {
             stopIfIdle()
             return START_NOT_STICKY
         }
-        executionLock.ensureHeld()
-        recordPublishedSummary(summary, SystemClock.elapsedRealtime())
+        synchronized(lifecycleLock) {
+            if (!destroying) {
+                executionLock.ensureHeld()
+                recordPublishedSummary(summary, SystemClock.elapsedRealtime())
+            }
+        }
         return START_NOT_STICKY
     }
 
     private fun handleEntriesUpdated(entries: List<BackgroundWorkEntry>) {
-        if (destroying) return
-        if (entries.isEmpty()) {
-            stopIfIdle()
-            return
+        val summaryToPost: BackgroundWorkNotificationSummary? = synchronized(lifecycleLock) {
+            if (destroying) return
+            if (entries.isEmpty()) {
+                stopIfIdleLocked()
+                return
+            }
+            val now = SystemClock.elapsedRealtime()
+            executionLock.ensureHeld(now)
+            val summary = LauncherBackgroundWorkRegistry.summarizeNotification(entries)
+            val titleChanged = summary.title != lastSummaryTitle
+            val unchanged = !titleChanged &&
+                summary.content == lastSummaryContent &&
+                summary.progressPercent == lastSummaryProgress
+            if (unchanged) return
+            if (!titleChanged && now - lastNotificationUpdateMs < NOTIFICATION_UPDATE_MIN_INTERVAL_MS) {
+                return
+            }
+            recordPublishedSummary(summary, now)
+            summary
         }
-        val now = SystemClock.elapsedRealtime()
-        executionLock.ensureHeld(now)
-        val summary = LauncherBackgroundWorkRegistry.summarizeNotification(entries)
-        val titleChanged = summary.title != lastSummaryTitle
-        val unchanged = !titleChanged &&
-            summary.content == lastSummaryContent &&
-            summary.progressPercent == lastSummaryProgress
-        if (unchanged) return
-        if (!titleChanged && now - lastNotificationUpdateMs < NOTIFICATION_UPDATE_MIN_INTERVAL_MS) {
-            return
-        }
-        recordPublishedSummary(summary, now)
-        runCatching {
-            getSystemService(NotificationManager::class.java)
-                ?.notify(NOTIFICATION_ID, buildNotification(summary))
+        if (summaryToPost != null) {
+            runCatching {
+                synchronized(lifecycleLock) {
+                    if (destroying) return@runCatching
+                    getSystemService(NotificationManager::class.java)
+                        ?.notify(NOTIFICATION_ID, buildNotification(summaryToPost))
+                }
+            }
         }
     }
 
@@ -166,18 +184,24 @@ class LauncherBackgroundWorkService : Service() {
 
     private fun stopIfIdle() {
         synchronized(lifecycleLock) {
-            if (destroying || LauncherBackgroundWorkRegistry.shared.hasActiveWork()) return
-            executionLock.release()
-            ForegroundServiceSupport.stopForegroundRemoveCompat(this)
-            val stopId = lastStartId
-            val stopped = if (stopId > 0) stopSelfResult(stopId) else {
-                stopSelf()
-                true
-            }
-            if (stopped) {
-                destroying = true
-                LauncherBackgroundWorkRegistry.shared.detachServiceHost(serviceHost)
-            }
+            stopIfIdleLocked()
+        }
+    }
+
+    private fun stopIfIdleLocked() {
+        if (destroying) return
+        // Atomically verify there are no active leases and detach from the registry before
+        // tearing down locks/foreground so a concurrent acquire() sees host == null and starts
+        // a fresh foreground service instead of attaching to a stopping instance.
+        if (!LauncherBackgroundWorkRegistry.shared.detachServiceHostIfIdle(serviceHost)) return
+        destroying = true
+        executionLock.release()
+        ForegroundServiceSupport.stopForegroundRemoveCompat(this)
+        val stopId = lastStartId
+        if (stopId > 0) {
+            stopSelfResult(stopId)
+        } else {
+            stopSelf()
         }
     }
 

@@ -129,13 +129,11 @@ class WorkshopDownloadProcessService : Service() {
 
             // A running foreground service can continue its own queue without asking Android to
             // start another foreground service from a worker thread after the old worker exits.
-            runningService?.takeUnless { it.destroying }?.let { service ->
-                if (service.startClaimedTasks(claimedTasks)) {
-                    return
-                }
-            }
+            val remaining = runningService?.takeUnless { it.destroying }?.startClaimedTasks(claimedTasks)
+                ?: claimedTasks
+            if (remaining.isEmpty()) return
 
-            claimedTasks.forEach { task ->
+            remaining.forEach { task ->
                 val started = runCatching { start(context, task.details, null) }.getOrElse { error ->
                     taskStore.markStartFailure(task, error)
                     false
@@ -411,13 +409,13 @@ class WorkshopDownloadProcessService : Service() {
         startingTaskStore.appendLog(startingDetails.summary.publishedFileId, "服务已启动，准备解析下载内容")
         val activeDownloadKey = requireNotNull(requestedDownloadKey)
         requestedStops.remove(activeDownloadKey)
-        touchActiveDownloadMarker(startingDetails.summary.publishedFileId)
         val thread = Thread({ runDownload(startId, safeIntent, receiver) }, "STS-WorkshopDownload-$activeDownloadKey")
         synchronized(lifecycleLock) {
             if (destroying) {
                 startingTaskStore.requeueAfterDeferredStart(startingDetails.summary.publishedFileId)
                 return START_NOT_STICKY
             }
+            touchActiveDownloadMarker(startingDetails.summary.publishedFileId)
             workerThreads[activeDownloadKey] = thread
             activeDownloadKeySnapshot = workerThreads.keys.toSet()
             executionLock.ensureHeld()
@@ -1043,28 +1041,30 @@ class WorkshopDownloadProcessService : Service() {
         }
     }
 
-    private fun startClaimedTasks(tasks: List<WorkshopDownloadTaskRecord>): Boolean {
-        if (destroying) return false
+    private fun startClaimedTasks(tasks: List<WorkshopDownloadTaskRecord>): List<WorkshopDownloadTaskRecord> {
+        if (destroying) return tasks
+        val unstarted = mutableListOf<WorkshopDownloadTaskRecord>()
         tasks.forEach { task ->
             if (destroying) {
-                WorkshopDownloadTaskStore(applicationContext).requeueAfterDeferredStart(task.publishedFileId)
+                unstarted += task
                 return@forEach
             }
+            val downloadIntent = Intent(applicationContext, WorkshopDownloadProcessService::class.java).apply {
+                action = ACTION_DOWNLOAD
+                putExtra(EXTRA_APP_ID, task.details.summary.appId.toString())
+                putExtra(EXTRA_PUBLISHED_FILE_ID, task.details.summary.publishedFileId.toString())
+            }
+            val key = downloadIntent.downloadKeyOrNull()
             runCatching {
-                onStartCommand(
-                    Intent(applicationContext, WorkshopDownloadProcessService::class.java).apply {
-                        action = ACTION_DOWNLOAD
-                        putExtra(EXTRA_APP_ID, task.details.summary.appId.toString())
-                        putExtra(EXTRA_PUBLISHED_FILE_ID, task.details.summary.publishedFileId.toString())
-                    },
-                    0,
-                    0,
-                )
+                onStartCommand(downloadIntent, 0, 0)
             }.onFailure { error ->
                 WorkshopDownloadTaskStore(applicationContext).markStartFailure(task, error)
             }
+            if (destroying && (key == null || !workerThreads.containsKey(key))) {
+                unstarted += task
+            }
         }
-        return true
+        return unstarted
     }
 
     private fun stopIfIdle() {

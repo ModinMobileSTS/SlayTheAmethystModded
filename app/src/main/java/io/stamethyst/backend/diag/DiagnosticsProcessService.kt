@@ -80,6 +80,8 @@ class DiagnosticsProcessService : Service() {
         }
     }
 
+    private val workerLock = Any()
+
     @Volatile
     private var workerThread: Thread? = null
 
@@ -94,6 +96,7 @@ class DiagnosticsProcessService : Service() {
             }
             data.enforceInterface(BINDER_DESCRIPTOR)
             val requestIntent = Intent.CREATOR.createFromParcel(data)
+            requestIntent.setExtrasClassLoader(classLoader)
             dispatchRequest(requestIntent, startId = null)
             return true
         }
@@ -103,7 +106,7 @@ class DiagnosticsProcessService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val safeIntent = intent ?: run {
-            if (workerThread == null) stopSelfResult(startId)
+            if (synchronized(workerLock) { workerThread == null }) stopSelfResult(startId)
             return START_NOT_STICKY
         }
         dispatchRequest(safeIntent, startId = startId)
@@ -113,32 +116,37 @@ class DiagnosticsProcessService : Service() {
     private fun dispatchRequest(safeIntent: Intent, startId: Int?) {
         if (safeIntent.action == ACTION_ADB_STAGE_JVM_LOG) {
             // adb-triggered path: no ResultReceiver, signal via staging sentinel files
-            if (workerThread != null) return
-            val thread = Thread({ runAdbStage(startId) }, "STS-Diag-Adb")
-            workerThread = thread
+            val thread = synchronized(workerLock) {
+                if (workerThread != null) return
+                Thread({ runAdbStage(startId) }, "STS-Diag-Adb").also { workerThread = it }
+            }
             thread.start()
             return
         }
         val receiver = extractResultReceiver(safeIntent) ?: run {
-            if (startId != null && workerThread == null) stopSelfResult(startId)
+            if (startId != null && synchronized(workerLock) { workerThread == null }) {
+                stopSelfResult(startId)
+            }
             return
         }
-        if (workerThread != null) {
+        val thread = synchronized(workerLock) {
+            if (workerThread != null) null
+            else Thread({ runRequest(startId, safeIntent, receiver) }, "STS-Diag").also { workerThread = it }
+        }
+        if (thread == null) {
             receiver.send(
                 RESULT_FAILURE,
                 errorBundle(IllegalStateException("Diagnostics process is already busy"))
             )
             return
         }
-
-        val thread = Thread({ runRequest(startId, safeIntent, receiver) }, "STS-Diag")
-        workerThread = thread
         thread.start()
     }
 
     override fun onDestroy() {
-        val thread = workerThread
-        workerThread = null
+        val thread = synchronized(workerLock) {
+            workerThread.also { workerThread = null }
+        }
         thread?.interrupt()
         super.onDestroy()
         android.os.Process.killProcess(android.os.Process.myPid())
@@ -237,8 +245,10 @@ class DiagnosticsProcessService : Service() {
         } catch (throwable: Throwable) {
             receiver.send(RESULT_FAILURE, errorBundle(throwable))
         } finally {
-            if (Thread.currentThread() === workerThread) {
-                workerThread = null
+            synchronized(workerLock) {
+                if (Thread.currentThread() === workerThread) {
+                    workerThread = null
+                }
             }
             startId?.let(::stopSelfResult)
         }

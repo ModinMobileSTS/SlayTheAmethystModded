@@ -43,6 +43,7 @@ data class ResourcePackSlowDownloadMirrorSwitch(
 
 class ResourcePackDownloadMirrorSwitchController {
     private val switchRequests = AtomicLong(0L)
+    private val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
     private val currentCalls = CopyOnWriteArraySet<Call>()
     private val listeners =
         CopyOnWriteArraySet<(ResourcePackSlowDownloadMirrorSwitch?) -> Unit>()
@@ -62,6 +63,14 @@ class ResourcePackDownloadMirrorSwitchController {
     fun clearSlowDownloadPrompt() {
         publishSlowDownloadPrompt(null)
     }
+
+    fun cancel() {
+        cancelled.set(true)
+        publishSlowDownloadPrompt(null)
+        currentCalls.forEach { it.cancel() }
+    }
+
+    fun isCancelled(): Boolean = cancelled.get()
 
     fun requestSwitchToNextMirror(): Boolean {
         switchRequests.incrementAndGet()
@@ -87,6 +96,9 @@ class ResourcePackDownloadMirrorSwitchController {
 
     internal fun trackCall(call: Call) {
         currentCalls.add(call)
+        if (cancelled.get()) {
+            call.cancel()
+        }
     }
 
     internal fun clearCall(call: Call) {
@@ -693,6 +705,9 @@ object ExternalResourcePackService {
         val failures = ArrayList<ResourcePackDownloadFailure>()
         for ((index, candidate) in orderedCandidates.withIndex()) {
             throwIfInterrupted()
+            if (mirrorSwitchController?.isCancelled() == true) {
+                throw java.util.concurrent.CancellationException("Resource pack download cancelled")
+            }
             mirrorSwitchController?.publishSlowDownloadPrompt(null)
             reportProgress(
                 progressCallback,
@@ -735,6 +750,12 @@ object ExternalResourcePackService {
                 return
             } catch (error: Throwable) {
                 throwIfInterrupted()
+                if (error is java.util.concurrent.CancellationException) {
+                    throw error
+                }
+                if (mirrorSwitchController?.isCancelled() == true) {
+                    throw java.util.concurrent.CancellationException("Resource pack download cancelled")
+                }
                 if (error is ResourcePackMirrorSwitchRequestedException) {
                     continue
                 }
@@ -1291,6 +1312,9 @@ object ExternalResourcePackService {
         }
 
         fun throwIfSwitchRequested() {
+            if (controller.isCancelled()) {
+                throw java.util.concurrent.CancellationException("Resource pack download cancelled")
+            }
             if (isSwitchRequested()) {
                 throw ResourcePackMirrorSwitchRequestedException()
             }

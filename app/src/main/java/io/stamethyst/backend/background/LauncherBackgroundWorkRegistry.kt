@@ -32,8 +32,9 @@ internal data class BackgroundWorkNotificationSummary(
  */
 internal class BackgroundWorkLease internal constructor(
     val id: String,
-    private val onUpdate: (id: String, message: String?, progressPercent: Int?) -> Unit,
-    private val onClose: (id: String) -> Unit,
+    private val token: Long,
+    private val onUpdate: (token: Long, message: String?, progressPercent: Int?) -> Unit,
+    private val onClose: (token: Long) -> Unit,
 ) : Closeable {
     private val closed = AtomicBoolean(false)
 
@@ -42,13 +43,13 @@ internal class BackgroundWorkLease internal constructor(
 
     fun update(message: String? = null, progressPercent: Int? = null) {
         if (!closed.get()) {
-            onUpdate(id, message, progressPercent)
+            onUpdate(token, message, progressPercent)
         }
     }
 
     override fun close() {
         if (closed.compareAndSet(false, true)) {
-            onClose(id)
+            onClose(token)
         }
     }
 }
@@ -71,12 +72,15 @@ internal class LauncherBackgroundWorkRegistry private constructor(
     }
 
     private val lock = Any()
-    private val entries = LinkedHashMap<String, BackgroundWorkEntry>()
+    private val leases = LinkedHashMap<Long, BackgroundWorkEntry>()
+    private var nextLeaseToken = 1L
     private val mutableActiveEntries = MutableStateFlow<List<BackgroundWorkEntry>>(emptyList())
     val activeEntries: StateFlow<List<BackgroundWorkEntry>> = mutableActiveEntries.asStateFlow()
 
     @Volatile
     private var serviceHost: ServiceHost? = null
+
+    private var startRequested: Boolean = false
 
     @Volatile
     private var lastContext: Context? = null
@@ -90,31 +94,45 @@ internal class LauncherBackgroundWorkRegistry private constructor(
         id: String = UUID.randomUUID().toString(),
     ): BackgroundWorkLease {
         val appContext = context.applicationContext ?: context
+        val token: Long
         val snapshot: List<BackgroundWorkEntry>
         val host: ServiceHost?
         val shouldStartService: Boolean
         synchronized(lock) {
             lastContext = appContext
-            entries[id] = BackgroundWorkEntry(
+            token = nextLeaseToken++
+            leases[token] = BackgroundWorkEntry(
                 id = id,
                 title = title.ifBlank { DEFAULT_TITLE },
                 message = message,
                 progressPercent = progressPercent?.coerceIn(0, 100),
                 needsWifi = needsWifi,
             )
-            snapshot = entries.values.toList()
+            snapshot = snapshotEntriesLocked()
             mutableActiveEntries.value = snapshot
             host = serviceHost
-            shouldStartService = host == null
+            shouldStartService = host == null && !startRequested
+            if (shouldStartService) {
+                startRequested = true
+            }
         }
         if (host != null) {
             host.onEntriesUpdated(snapshot)
         } else if (shouldStartService) {
-            runCatching { startService(appContext) }
+            val started = runCatching { startService(appContext) }
                 .onFailure { Log.w(TAG, "Unable to start keep-alive service for $title", it) }
+                .getOrDefault(false)
+            if (!started) {
+                synchronized(lock) {
+                    if (serviceHost == null) {
+                        startRequested = false
+                    }
+                }
+            }
         }
         return BackgroundWorkLease(
             id = id,
+            token = token,
             onUpdate = ::updateEntry,
             onClose = ::releaseEntry,
         )
@@ -144,9 +162,9 @@ internal class LauncherBackgroundWorkRegistry private constructor(
         }
     }
 
-    fun hasActiveWork(): Boolean = synchronized(lock) { entries.isNotEmpty() }
+    fun hasActiveWork(): Boolean = synchronized(lock) { leases.isNotEmpty() }
 
-    fun snapshotEntries(): List<BackgroundWorkEntry> = synchronized(lock) { entries.values.toList() }
+    fun snapshotEntries(): List<BackgroundWorkEntry> = synchronized(lock) { snapshotEntriesLocked() }
 
     /**
      * Promotes pending active work to foreground when the launcher returns to foreground after an
@@ -156,18 +174,31 @@ internal class LauncherBackgroundWorkRegistry private constructor(
         val appContext = context.applicationContext ?: context
         val needsStart = synchronized(lock) {
             lastContext = appContext
-            entries.isNotEmpty() && serviceHost == null
+            val shouldStart = leases.isNotEmpty() && serviceHost == null && !startRequested
+            if (shouldStart) {
+                startRequested = true
+            }
+            shouldStart
         }
         if (needsStart) {
-            runCatching { startService(appContext) }
+            val started = runCatching { startService(appContext) }
                 .onFailure { Log.w(TAG, "Unable to promote deferred background work service", it) }
+                .getOrDefault(false)
+            if (!started) {
+                synchronized(lock) {
+                    if (serviceHost == null) {
+                        startRequested = false
+                    }
+                }
+            }
         }
     }
 
     internal fun attachServiceHost(host: ServiceHost): List<BackgroundWorkEntry> {
         return synchronized(lock) {
             serviceHost = host
-            entries.values.toList()
+            startRequested = false
+            snapshotEntriesLocked()
         }
     }
 
@@ -179,41 +210,57 @@ internal class LauncherBackgroundWorkRegistry private constructor(
         }
     }
 
-    private fun updateEntry(id: String, message: String?, progressPercent: Int?) {
+    internal fun detachServiceHostIfIdle(host: ServiceHost): Boolean {
+        return synchronized(lock) {
+            if (leases.isNotEmpty()) return false
+            if (serviceHost === host) {
+                serviceHost = null
+            }
+            true
+        }
+    }
+
+    private fun snapshotEntriesLocked(): List<BackgroundWorkEntry> {
+        if (leases.isEmpty()) return emptyList()
+        val byId = LinkedHashMap<String, BackgroundWorkEntry>()
+        for (entry in leases.values) {
+            byId[entry.id] = entry
+        }
+        return byId.values.toList()
+    }
+
+    private fun updateEntry(token: Long, message: String?, progressPercent: Int?) {
         val snapshot: List<BackgroundWorkEntry>
         val host: ServiceHost?
         synchronized(lock) {
-            val current = entries[id] ?: return
+            val current = leases[token] ?: return
             val updated = current.copy(
                 message = message ?: current.message,
                 progressPercent = progressPercent?.coerceIn(0, 100) ?: current.progressPercent,
             )
             if (updated == current) return
-            entries[id] = updated
-            snapshot = entries.values.toList()
+            leases[token] = updated
+            snapshot = snapshotEntriesLocked()
             mutableActiveEntries.value = snapshot
             host = serviceHost
         }
         host?.onEntriesUpdated(snapshot)
     }
 
-    private fun releaseEntry(id: String) {
+    private fun releaseEntry(token: Long) {
         val snapshot: List<BackgroundWorkEntry>
         val host: ServiceHost?
-        val appContext: Context?
         synchronized(lock) {
-            if (entries.remove(id) == null) return
-            snapshot = entries.values.toList()
+            if (leases.remove(token) == null) return
+            snapshot = snapshotEntriesLocked()
             mutableActiveEntries.value = snapshot
             host = serviceHost
-            appContext = lastContext
         }
         if (snapshot.isEmpty()) {
-            if (host != null) {
-                host.onAllEntriesReleased()
-            } else if (appContext != null) {
-                runCatching { stopService(appContext) }
-            }
+            // If host == null while a startForegroundService() is in flight, do NOT call
+            // stopService() here: Android 8-12 requires onStartCommand() to call startForeground()
+            // first, after which onStartCommand() immediately stops itself when entries are empty.
+            host?.onAllEntriesReleased()
         } else {
             host?.onEntriesUpdated(snapshot)
         }

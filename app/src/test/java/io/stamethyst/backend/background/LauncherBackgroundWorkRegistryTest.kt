@@ -95,13 +95,84 @@ class LauncherBackgroundWorkRegistryTest {
         registry.onAppForegrounded(context)
         assertEquals(2, starts)
 
-        // Work finishes before service attaches: sends stop fallback.
+        // Work finishes before service attaches: does not call stopService while unattached
+        // (avoids interrupting an in-flight startForegroundService on Android 8-12).
         lease.close()
-        assertEquals(1, stops)
+        assertEquals(0, stops)
+        assertFalse(registry.hasActiveWork())
 
         // Returning to foreground when idle does not start service.
         registry.onAppForegrounded(context)
         assertEquals(2, starts)
+    }
+
+    @Test
+    fun releasingLeaseWhileForegroundStartIsInFlightDefersStopToServiceAttach() {
+        var starts = 0
+        var stops = 0
+        val registry = LauncherBackgroundWorkRegistry.forTest(
+            startService = {
+                starts += 1
+                true
+            },
+            stopService = { stops += 1 },
+        )
+        val context = fakeContext()
+        val host = FakeServiceHost()
+
+        val lease = registry.acquire(context, id = "fast-task", title = "快速任务")
+        assertEquals(1, starts)
+
+        // Task completes before onStartCommand attaches the service host.
+        lease.close()
+        assertEquals(0, stops)
+
+        // When onStartCommand runs, attachServiceHost returns empty so service stops itself
+        // safely after calling startForeground().
+        val attached = registry.attachServiceHost(host)
+        assertTrue(attached.isEmpty())
+        assertTrue(registry.detachServiceHostIfIdle(host))
+
+        // Next lease after detach starts a new service cleanly.
+        val next = registry.acquire(context, id = "next-task", title = "后续任务")
+        assertEquals(2, starts)
+        next.close()
+    }
+
+    @Test
+    fun overlappingLeasesWithSameIdKeepServiceAliveUntilEveryLeaseCloses() {
+        var starts = 0
+        var stops = 0
+        val registry = LauncherBackgroundWorkRegistry.forTest(
+            startService = {
+                starts += 1
+                true
+            },
+            stopService = { stops += 1 },
+        )
+        val context = fakeContext()
+        val host = FakeServiceHost()
+
+        val first = registry.acquire(context, id = "io-task-1", title = "后台文件任务", message = "正在执行文件任务")
+        registry.attachServiceHost(host)
+        val second = registry.acquire(context, id = "io-task-1", title = "后台文件任务", message = "正在取消文件任务")
+
+        // Logical id is deduplicated in notifications while both leases remain tracked.
+        assertEquals(1, registry.snapshotEntries().size)
+        assertEquals("正在取消文件任务", registry.snapshotEntries().single().message)
+
+        // Closing the earlier lease must not drop the newer overlapping lease's keep-alive.
+        first.close()
+        assertTrue(registry.hasActiveWork())
+        assertEquals(0, host.allReleasedCount)
+        assertEquals(0, stops)
+        assertEquals(1, registry.snapshotEntries().size)
+        assertEquals("正在取消文件任务", registry.snapshotEntries().single().message)
+
+        // Closing the remaining lease releases keep-alive cleanly.
+        second.close()
+        assertFalse(registry.hasActiveWork())
+        assertEquals(1, host.allReleasedCount)
     }
 
     @Test

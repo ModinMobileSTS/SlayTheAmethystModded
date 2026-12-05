@@ -41,7 +41,6 @@ internal object ResourcePackDownloadCoordinator {
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val generationCounter = AtomicLong(0L)
-    private val mirrorSwitchController = ResourcePackDownloadMirrorSwitchController()
 
     private val _state = MutableStateFlow<ResourcePackPreparationState>(
         ResourcePackPreparationState.Preparing(percent = 0, message = ""),
@@ -52,12 +51,8 @@ internal object ResourcePackDownloadCoordinator {
     val slowDownloadSwitch: StateFlow<ResourcePackSlowDownloadMirrorSwitch?> = _slowDownloadSwitch.asStateFlow()
 
     private var activeJob: Job? = null
-
-    init {
-        mirrorSwitchController.addSlowDownloadListener { prompt ->
-            _slowDownloadSwitch.value = prompt
-        }
-    }
+    private var activeForceReinstall: Boolean = false
+    private var activeController: ResourcePackDownloadMirrorSwitchController? = null
 
     fun syncInitialState(context: Context, forceReinstall: Boolean): ResourcePackPreparationState {
         val appContext = context.applicationContext ?: context
@@ -82,7 +77,7 @@ internal object ResourcePackDownloadCoordinator {
         val appContext = context.applicationContext ?: context
         synchronized(lock) {
             if (activeJob?.isActive == true) {
-                if (!forceReinstall) return
+                if (!forceReinstall || activeForceReinstall) return
             }
             if (!forceReinstall && ResourcePackStore.isQuickStartReady(appContext)) {
                 _slowDownloadSwitch.value = null
@@ -101,13 +96,22 @@ internal object ResourcePackDownloadCoordinator {
     }
 
     fun requestSwitchToNextMirror() {
-        mirrorSwitchController.requestSwitchToNextMirror()
+        val controller = synchronized(lock) { activeController }
+        controller?.requestSwitchToNextMirror()
     }
 
     private fun startLocked(appContext: Context, forceReinstall: Boolean) {
+        activeController?.cancel()
         activeJob?.cancel()
         val generation = generationCounter.incrementAndGet()
-        mirrorSwitchController.clearSlowDownloadPrompt()
+        val controller = ResourcePackDownloadMirrorSwitchController()
+        controller.addSlowDownloadListener { prompt ->
+            if (generationCounter.get() == generation) {
+                _slowDownloadSwitch.value = prompt
+            }
+        }
+        activeController = controller
+        activeForceReinstall = forceReinstall
         _slowDownloadSwitch.value = null
         val initialMessage = appContext.progressText(R.string.startup_progress_checking_external_resources)
         _state.value = ResourcePackPreparationState.Preparing(
@@ -135,11 +139,11 @@ internal object ResourcePackDownloadCoordinator {
                         )
                         lease.update(message = message, progressPercent = clamped)
                     },
-                    mirrorSwitchController = mirrorSwitchController,
+                    mirrorSwitchController = controller,
                     forceReinstall = forceReinstall,
                 )
                 if (generationCounter.get() == generation) {
-                    mirrorSwitchController.clearSlowDownloadPrompt()
+                    controller.clearSlowDownloadPrompt()
                     _slowDownloadSwitch.value = null
                     _state.value = ResourcePackPreparationState.Ready
                 }
@@ -147,7 +151,7 @@ internal object ResourcePackDownloadCoordinator {
                 throw cancelled
             } catch (error: Throwable) {
                 if (generationCounter.get() == generation) {
-                    mirrorSwitchController.clearSlowDownloadPrompt()
+                    controller.clearSlowDownloadPrompt()
                     _slowDownloadSwitch.value = null
                     _state.value = ResourcePackPreparationState.Failed(
                         summary = GithubMirrorFallback.summarize(error)
@@ -155,6 +159,12 @@ internal object ResourcePackDownloadCoordinator {
                     )
                 }
             } finally {
+                synchronized(lock) {
+                    if (activeController === controller) {
+                        activeController = null
+                        activeForceReinstall = false
+                    }
+                }
                 lease.close()
             }
         }

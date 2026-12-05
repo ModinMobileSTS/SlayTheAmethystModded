@@ -812,14 +812,14 @@ class AiAgentExecutionService : Service() {
     }
 
     private fun stopWhenIdle(startId: Int) {
-        synchronized(workerLock) {
+        val effectiveStartId = synchronized(workerLock) {
             if (workerThread != null || followUpScheduled) return
+            // Every idle exit funnels through here, so the lease cannot outlive the run even on paths
+            // that do not call finishWorker (cancel of a job this service never started).
+            releaseWakeLock()
+            ForegroundServiceSupport.stopForegroundRemoveCompat(this)
+            maxOf(startId, lastStartId)
         }
-        // Every idle exit funnels through here, so the lease cannot outlive the run even on paths
-        // that do not call finishWorker (cancel of a job this service never started).
-        releaseWakeLock()
-        ForegroundServiceSupport.stopForegroundRemoveCompat(this)
-        val effectiveStartId = if (startId > 0) startId else lastStartId
         if (effectiveStartId > 0) stopSelfResult(effectiveStartId) else stopSelf()
     }
 
