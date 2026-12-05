@@ -563,12 +563,12 @@
     <string name="main_game_card_visibility_steam_cloud">云存档状态</string>
     <string name="main_game_card_visibility_easytier">虚拟局域网</string>
     <string name="main_game_card_visibility_achievements">成就</string>
-    <string name="main_game_card_visibility_badges">徽章</string>
+    <string name="main_game_card_visibility_badges">勋章</string>
     <string name="main_game_card_visibility_renderer">图形渲染</string>
     <string name="main_game_card_visibility_refresh_rate_detector">屏幕刷新率检测</string>
-    <string name="main_badges_title">徽章</string>
+    <string name="main_badges_title">勋章</string>
     <string name="main_badges_count_summary">已收录 %1$d 枚 · %2$s</string>
-    <string name="main_badges_subtitle">点击打开勋章墙，鉴赏 3D 纪念勋章</string>
+    <string name="main_badges_subtitle">查看对启动器的探索程度</string>
     <string name="badge_wall_title">勋章墙</string>
     <string name="badge_wall_collected_count">已点亮 %1$d / %2$d 枚勋章</string>
     <string name="badge_wall_subtitle">点击任意勋章进入 3D 详情页</string>

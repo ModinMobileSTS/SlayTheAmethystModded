@@ -39,7 +39,7 @@ class BadgeUnlockOverlayInstrumentedTest {
         compose.onNodeWithTag(BADGE_UNLOCK_OVERLAY_TAG).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.badge_upgrade_eyebrow)).assertIsDisplayed()
         compose.onNodeWithText(context.getString(R.string.badge_gate_name)).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.badge_tier_3_short)).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.badge_tier_3_short)).assertDoesNotExist()
 
         compose.onNodeWithTag(BADGE_UNLOCK_OVERLAY_TAG).performClick()
         compose.mainClock.advanceTimeBy(400L)
@@ -71,7 +71,7 @@ class BadgeUnlockOverlayInstrumentedTest {
             compose.onNodeWithTag(BADGE_UNLOCK_OVERLAY_TAG).assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.badge_unlock_eyebrow)).assertIsDisplayed()
             compose.onNodeWithText(context.getString(R.string.badge_archive_name)).assertIsDisplayed()
-            compose.onNodeWithText(context.getString(R.string.badge_tier_2_short)).assertIsDisplayed()
+            compose.onNodeWithText(context.getString(R.string.badge_tier_2_short)).assertDoesNotExist()
             compose.onNodeWithText(context.getString(R.string.badge_unlock_showcase_updated)).assertIsDisplayed()
         } finally {
             BadgeStateStore.setTierEditingEnabled(context, true)

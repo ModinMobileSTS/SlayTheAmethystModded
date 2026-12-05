@@ -16,8 +16,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -47,11 +47,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -59,8 +57,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
@@ -68,18 +67,22 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.currentStateAsState
+import dev.chrisbanes.haze.HazeState
 import io.stamethyst.R
 import io.stamethyst.navigation.Route
+import io.stamethyst.ui.FrostedGlassChrome
+import io.stamethyst.ui.LocalLauncherBlurDisabled
+import io.stamethyst.ui.haptics.LauncherHaptics
 import io.stamethyst.ui.main.RendererIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -92,172 +95,40 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 internal const val BADGE_UNLOCK_OVERLAY_TAG = "badge_unlock_overlay"
-internal const val BADGE_UNLOCK_DISPLAY_DURATION_MS = 4500
-private const val BADGE_UNLOCK_EXIT_DURATION_MS = 280
+internal const val BADGE_UNLOCK_DISPLAY_DURATION_MS = 3800
+private const val BADGE_UNLOCK_EXIT_DURATION_MS = 240
 private const val BADGE_UNLOCK_IMPACT_MS = 120f
 
-internal data class BadgeUnlockPalette(
-    val surfaceTop: Color,
-    val surfaceBottom: Color,
-    val auraCenter: Color,
-    val accent: Color,
-    val accentSoft: Color,
-    val gemGlow: Color,
-    val alloyHighlight: Color,
-    val alloyMid: Color,
-    val alloyShadow: Color,
-)
-
-internal fun badgeUnlockPaletteFor(badge: BadgeDefinition): BadgeUnlockPalette {
-    val (alloyHighlight, alloyMid, alloyShadow) = when (badge.alloy) {
-        BadgeAlloy.CHAMPAGNE_GOLD -> Triple(
-            Color(0xFFFFF2C2),
-            Color(0xFFE5C170),
-            Color(0xFF8F6C2B),
-        )
-
-        BadgeAlloy.ROSE_GOLD -> Triple(
-            Color(0xFFFFE5DA),
-            Color(0xFFE7A28B),
-            Color(0xFF944F3E),
-        )
-
-        BadgeAlloy.PLATINUM_SILVER -> Triple(
-            Color(0xFFFFFFFF),
-            Color(0xFFD2DFF4),
-            Color(0xFF6F84A3),
-        )
-
-        BadgeAlloy.OBSIDIAN_TITANIUM -> Triple(
-            Color(0xFFE8EEF7),
-            Color(0xFF96A5BC),
-            Color(0xFF424C5E),
-        )
-    }
-
-    return when (badge.ringTheme) {
-        BadgeRingTheme.AMETHYST -> BadgeUnlockPalette(
-            surfaceTop = Color(0xF5191033),
-            surfaceBottom = Color(0xF70C071B),
-            auraCenter = Color(0xFF6B3EF5),
-            accent = Color(0xFFA77BFF),
-            accentSoft = Color(0xFFE2D4FF),
-            gemGlow = Color(0xFFF0A6FF),
-            alloyHighlight = alloyHighlight,
-            alloyMid = alloyMid,
-            alloyShadow = alloyShadow,
-        )
-
-        BadgeRingTheme.SAPPHIRE -> BadgeUnlockPalette(
-            surfaceTop = Color(0xF50B1D40),
-            surfaceBottom = Color(0xF7060F24),
-            auraCenter = Color(0xFF2874F0),
-            accent = Color(0xFF59A8FF),
-            accentSoft = Color(0xFFC7E4FF),
-            gemGlow = Color(0xFF80F5FF),
-            alloyHighlight = alloyHighlight,
-            alloyMid = alloyMid,
-            alloyShadow = alloyShadow,
-        )
-
-        BadgeRingTheme.CRIMSON -> BadgeUnlockPalette(
-            surfaceTop = Color(0xF52C0D16),
-            surfaceBottom = Color(0xF714060A),
-            auraCenter = Color(0xFFD93B4E),
-            accent = Color(0xFFFF6B57),
-            accentSoft = Color(0xFFFFC9B8),
-            gemGlow = Color(0xFFFFCF66),
-            alloyHighlight = alloyHighlight,
-            alloyMid = alloyMid,
-            alloyShadow = alloyShadow,
-        )
-    }
-}
-
-private enum class UnlockParticleKind {
-    FOUR_POINT_STAR,
-    FACETED_DIAMOND,
-    STARDUST_MOTE,
-}
-
-private data class UnlockBurstParticle(
+private data class UnlockGlintMote(
     val angleRad: Float,
     val distanceDp: Float,
     val sizeDp: Float,
     val delayMs: Float,
     val durationMs: Float,
-    val kind: UnlockParticleKind,
-    val spinDeg: Float,
+    val isFourPointStar: Boolean,
+    val useSoftAccent: Boolean,
     val driftUpDp: Float,
-    val useGemColor: Boolean,
-    val twinkleFreq: Float,
-    val twinklePhase: Float,
 )
 
-private data class AmbientStarSpec(
-    val offsetXFraction: Float,
-    val offsetYFraction: Float,
-    val sizeDp: Float,
-    val phaseOffset: Float,
-    val speed: Float,
-    val useAlloyColor: Boolean,
-)
-
-private fun generateBurstParticles(event: BadgeUnlockEvent): List<UnlockBurstParticle> {
+private fun generateGlintMotes(event: BadgeUnlockEvent): List<UnlockGlintMote> {
     val seed = event.badgeId.hashCode().toLong() * 31L +
         event.tier.index * 997L +
         event.eventId * 7919L
     val random = Random(seed)
-    val count = 20 + event.tier.index * 5
-    val isEmber = event.badge.ringTheme == BadgeRingTheme.CRIMSON
+    val count = 11 + event.tier.index * 2
     return List(count) { index ->
         val baseAngle = (index.toFloat() / count.toFloat()) * (2f * PI.toFloat())
-        val angleJitter = (random.nextFloat() - 0.5f) * (2f * PI.toFloat() / count.toFloat()) * 0.85f
-        val angle = baseAngle + angleJitter
-        val kindRoll = random.nextFloat()
-        val kind = when {
-            kindRoll < 0.34f -> UnlockParticleKind.FOUR_POINT_STAR
-            kindRoll < 0.64f -> UnlockParticleKind.FACETED_DIAMOND
-            else -> UnlockParticleKind.STARDUST_MOTE
-        }
-        val tierScale = 1f + event.tier.index * 0.08f
-        UnlockBurstParticle(
-            angleRad = angle,
-            distanceDp = (46f + random.nextFloat() * 76f) * tierScale,
-            sizeDp = when (kind) {
-                UnlockParticleKind.FOUR_POINT_STAR -> 4.2f + random.nextFloat() * 4.4f
-                UnlockParticleKind.FACETED_DIAMOND -> 3.0f + random.nextFloat() * 3.0f
-                UnlockParticleKind.STARDUST_MOTE -> 1.8f + random.nextFloat() * 2.2f
-            },
-            delayMs = random.nextFloat() * 140f,
-            durationMs = 680f + random.nextFloat() * 540f,
-            kind = kind,
-            spinDeg = (random.nextFloat() - 0.5f) * 200f,
-            driftUpDp = if (isEmber) 14f + random.nextFloat() * 24f else 4f + random.nextFloat() * 12f,
-            useGemColor = random.nextFloat() < 0.48f,
-            twinkleFreq = 2.5f + random.nextFloat() * 3.0f,
-            twinklePhase = random.nextFloat() * (2f * PI.toFloat()),
-        )
-    }
-}
-
-private fun generateAmbientStars(event: BadgeUnlockEvent): List<AmbientStarSpec> {
-    val seed = event.badgeId.hashCode().toLong() * 17L + event.tier.index * 53L + 1337L
-    val random = Random(seed)
-    val count = 6 + event.tier.index
-    return List(count) { index ->
-        val nearMedallion = index % 2 == 0
-        AmbientStarSpec(
-            offsetXFraction = if (nearMedallion) {
-                0.04f + random.nextFloat() * 0.24f
-            } else {
-                0.30f + random.nextFloat() * 0.68f
-            },
-            offsetYFraction = 0.08f + random.nextFloat() * 0.84f,
-            sizeDp = 2.6f + random.nextFloat() * 2.6f,
-            phaseOffset = random.nextFloat() * (2f * PI.toFloat()),
-            speed = 2.2f + random.nextFloat() * 1.8f,
-            useAlloyColor = random.nextBoolean(),
+        val jitter = (random.nextFloat() - 0.5f) * (2f * PI.toFloat() / count.toFloat()) * 0.72f
+        val isStar = index % 3 == 0
+        UnlockGlintMote(
+            angleRad = baseAngle + jitter,
+            distanceDp = 34f + random.nextFloat() * 44f,
+            sizeDp = if (isStar) 3.0f + random.nextFloat() * 2.2f else 1.5f + random.nextFloat() * 1.4f,
+            delayMs = random.nextFloat() * 110f,
+            durationMs = 560f + random.nextFloat() * 380f,
+            isFourPointStar = isStar,
+            useSoftAccent = random.nextBoolean(),
+            driftUpDp = 4f + random.nextFloat() * 10f,
         )
     }
 }
@@ -268,6 +139,7 @@ internal fun BadgeUnlockOverlayHost(
     suppressed: Boolean,
     onInspectBadge: (String) -> Unit,
     modifier: Modifier = Modifier,
+    hazeState: HazeState? = null,
 ) {
     BadgeStateSyncEffect()
 
@@ -284,13 +156,16 @@ internal fun BadgeUnlockOverlayHost(
 
     val activeDetail = currentRoute as? Route.BadgeDetail
     val isOnCurrentBadgeDetail = activeDetail?.badgeId == activeEvent.badgeId
-    val topOffset = if (currentRoute is Route.BadgeDetail) 64.dp else 12.dp
+    val onDarkMuseumStage = currentRoute is Route.BadgeDetail
+    val topOffset = if (onDarkMuseumStage) 64.dp else 12.dp
 
     key(activeEvent.eventId) {
         BadgeUnlockCelebrationBanner(
             event = activeEvent,
             isOnCurrentBadgeDetail = isOnCurrentBadgeDetail,
+            onDarkMuseumStage = onDarkMuseumStage,
             topOffset = topOffset,
+            hazeState = hazeState,
             onTap = {
                 BadgeStateStore.consumeUnlockEvent(context, activeEvent.eventId)
                 if (!isOnCurrentBadgeDetail) {
@@ -309,7 +184,9 @@ internal fun BadgeUnlockOverlayHost(
 internal fun BadgeUnlockCelebrationBanner(
     event: BadgeUnlockEvent,
     isOnCurrentBadgeDetail: Boolean,
+    onDarkMuseumStage: Boolean = isOnCurrentBadgeDetail,
     topOffset: Dp = 12.dp,
+    hazeState: HazeState? = null,
     onTap: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -318,11 +195,12 @@ internal fun BadgeUnlockCelebrationBanner(
     val view = LocalView.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val colorScheme = MaterialTheme.colorScheme
+    val blurEnabled = hazeState != null && !LocalLauncherBlurDisabled.current && hazeState.blurEnabled
 
     val badge = event.badge
-    val palette = remember(badge.id) { badgeUnlockPaletteFor(badge) }
-    val particles = remember(event.eventId, badge.id, event.tier) { generateBurstParticles(event) }
-    val ambientStars = remember(event.eventId, badge.id, event.tier) { generateAmbientStars(event) }
+    val stagePalette = remember(badge.ringTheme) { stagePaletteFor(badge.ringTheme) }
+    val motes = remember(event.eventId, badge.id, event.tier) { generateGlintMotes(event) }
     val assetPath = remember(badge.id, event.tier) { badge.previewAsset(event.tier) }
     val previewBitmap by produceState<ImageBitmap?>(
         initialValue = BadgeAssetBitmapCache.peek(assetPath),
@@ -334,6 +212,43 @@ internal fun BadgeUnlockCelebrationBanner(
                 BadgeAssetBitmapCache.load(context, assetPath)
             }
         }
+    }
+
+    // Adaptive color tokens that match the launcher's Material 3 theme on normal screens
+    // and match BadgeShowcaseScreen's translucent dark museum glass on the 3D showcase stage.
+    val isDarkSurface = onDarkMuseumStage || colorScheme.surface.luminance() < 0.45f
+    val useFrostedChrome = hazeState != null && !onDarkMuseumStage
+    val cardContainerColor = when {
+        onDarkMuseumStage -> lerp(stagePalette.midDark, Color(0xFF141122), 0.50f).copy(alpha = 0.86f)
+        useFrostedChrome && blurEnabled -> lerp(colorScheme.surfaceContainerHigh, colorScheme.surface, 0.35f)
+            .copy(alpha = if (isDarkSurface) 0.78f else 0.84f)
+        else -> lerp(colorScheme.surfaceContainerHigh, colorScheme.surface, 0.35f)
+    }
+    val cardBorderColor = when {
+        onDarkMuseumStage -> Color.White.copy(alpha = 0.14f)
+        isDarkSurface -> lerp(colorScheme.outlineVariant, stagePalette.accentSoft, 0.22f).copy(alpha = 0.42f)
+        else -> lerp(colorScheme.outlineVariant, stagePalette.accent, 0.24f).copy(alpha = 0.45f)
+    }
+    val titleColor = if (onDarkMuseumStage) Color(0xFFF8F6FF) else colorScheme.onSurface
+    val mutedTextColor = if (onDarkMuseumStage) {
+        Color(0xFFD6D3E8).copy(alpha = 0.72f)
+    } else {
+        colorScheme.onSurfaceVariant
+    }
+    val accentTextColor = when {
+        onDarkMuseumStage -> stagePalette.accentSoft
+        isDarkSurface -> stagePalette.accentSoft
+        else -> lerp(stagePalette.accent, colorScheme.onSurface, 0.20f)
+    }
+    val segmentIdleColor = if (onDarkMuseumStage) {
+        Color.White.copy(alpha = 0.12f)
+    } else {
+        colorScheme.onSurface.copy(alpha = 0.10f)
+    }
+    val glassSheenColor = if (isDarkSurface) {
+        Color.White.copy(alpha = 0.14f)
+    } else {
+        Color.White.copy(alpha = 0.46f)
     }
 
     val timelineMs = remember(event.eventId) { Animatable(0f) }
@@ -369,7 +284,7 @@ internal fun BadgeUnlockCelebrationBanner(
             } else {
                 HapticFeedbackConstants.LONG_PRESS
             }
-            view.performHapticFeedback(hapticConstant)
+            LauncherHaptics.perform(view, hapticConstant)
         }
         timelineMs.animateTo(
             targetValue = BADGE_UNLOCK_DISPLAY_DURATION_MS.toFloat(),
@@ -384,52 +299,32 @@ internal fun BadgeUnlockCelebrationBanner(
     val elapsed = timelineMs.value
     val exit = exitProgress.value
 
-    // Smooth enter + exit choreography driven purely by elapsed timeline & exit progress
-    val enterSlideT = easeOutBack(((elapsed) / 340f).coerceIn(0f, 1f), overshoot = 1.15f)
-    val enterAlpha = (elapsed / 160f).coerceIn(0f, 1f)
+    // Smooth, restrained entrance & exit matching launcher motion physics
+    val enterT = easeOutCubic((elapsed / 280f).coerceIn(0f, 1f))
+    val enterAlpha = (elapsed / 180f).coerceIn(0f, 1f)
     val overallAlpha = (enterAlpha * (1f - exit)).coerceIn(0f, 1f)
-
-    val bannerScale = (0.88f + 0.12f * enterSlideT) * (1f - 0.05f * exit)
-    val baseTranslationYPx = with(density) {
-        (-34.dp.toPx() * (1f - enterSlideT)) + (-28.dp.toPx() * exit) + dragOffsetYPx
+    val cardScale = (0.95f + 0.05f * enterT) * (1f - 0.03f * exit)
+    val translationYPx = with(density) {
+        (-22.dp.toPx() * (1f - enterT)) + (-18.dp.toPx() * exit) + dragOffsetYPx
     }
 
-    // Medallion 3D coin flip + impact pop + subtle levitation
-    val coinT = ((elapsed - 20f) / 420f).coerceIn(0f, 1f)
-    val coinFlipEase = easeOutBack(coinT, overshoot = 0.85f)
-    val medallionRotationY = -155f * (1f - coinFlipEase)
-    val medallionPopT = ((elapsed) / 320f).coerceIn(0f, 1f)
-    val medallionScale = (0.38f + 0.62f * easeOutBack(medallionPopT, overshoot = 1.65f)).coerceAtLeast(0.01f)
-    val medallionAlpha = (elapsed / 110f).coerceIn(0f, 1f)
-    val medallionFloatY = if (elapsed > 440f) {
-        with(density) { sin(((elapsed - 440f) / 1000f) * 2.4f) * 1.4.dp.toPx() }
-    } else {
-        0f
-    }
-    val impactFlashAlpha = run {
-        val flashT = ((elapsed - BADGE_UNLOCK_IMPACT_MS) / 280f).coerceIn(0f, 1f)
-        if (elapsed < BADGE_UNLOCK_IMPACT_MS) 0f else (1f - flashT).pow(2f) * 0.78f
-    }
+    // Medallion 3D turn inside its miniature spotlight display case
+    val coinT = ((elapsed - 20f) / 380f).coerceIn(0f, 1f)
+    val medallionRotationY = -112f * (1f - easeOutBack(coinT, overshoot = 0.55f))
+    val medallionScale = (0.70f + 0.30f * easeOutBack((elapsed / 320f).coerceIn(0f, 1f), overshoot = 0.95f))
+        .coerceAtLeast(0.01f)
+    val spotlightAlpha = easeOutCubic((elapsed / 320f).coerceIn(0f, 1f))
 
-    // Text staggered reveal
-    val textRevealT = easeOutCubic(((elapsed - 110f) / 280f).coerceIn(0f, 1f))
-    val textOffsetX = with(density) { 12.dp.toPx() * (1f - textRevealT) }
+    // Single crisp glass specular glint sweeping once across the card
+    val sheenProgress = if (elapsed in 260f..980f) (elapsed - 260f) / 720f else -1f
 
-    // Dual diagonal metallic sheen sweeps
-    val sheenProgress = when {
-        elapsed in 360f..1140f -> (elapsed - 360f) / 780f
-        elapsed in 2250f..3050f -> (elapsed - 2250f) / 800f
-        else -> -1f
-    }
-    val sheenStrength = if (elapsed < 1500f) 1f else 0.58f
+    // Newly earned tier segment fills smoothly after impact
+    val activeSegmentFill = easeOutCubic(((elapsed - 180f) / 340f).coerceIn(0f, 1f))
 
-    // Remaining time progress hairline
-    val remainingFraction = (1f - (elapsed / BADGE_UNLOCK_DISPLAY_DURATION_MS.toFloat())).coerceIn(0f, 1f)
-
-    // Generous overflow padding around the card so burst particles & shockwaves escape the frame cleanly
-    val particlePadTop = 26.dp
-    val particlePadBottom = 64.dp
-    val dismissDragThresholdPx = with(density) { 32.dp.toPx() }
+    val particlePadTop = 20.dp
+    val particlePadBottom = 38.dp
+    val dismissDragThresholdPx = with(density) { 28.dp.toPx() }
+    val cardShape = RoundedCornerShape(22.dp)
 
     Box(
         modifier = modifier
@@ -441,362 +336,248 @@ internal fun BadgeUnlockCelebrationBanner(
             modifier = Modifier
                 .padding(top = (topOffset - particlePadTop).coerceAtLeast(0.dp))
                 .fillMaxWidth()
-                .widthIn(max = 448.dp),
+                .widthIn(max = 432.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
             val topPaddingInsideStage = if (topOffset >= particlePadTop) particlePadTop else topOffset
+            val stageHeightDp = with(density) {
+                val measuredH = if (cardSize.height > 0) cardSize.height.toDp() else 78.dp
+                topPaddingInsideStage + measuredH + particlePadBottom
+            }
 
-            // Layer 1 (Background): Ambient aura glow + celestial sunburst rays + shockwave rings
+            // Subtle halo ripple behind the card centered on the medallion display case
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(
-                        with(density) {
-                            val cardH = if (cardSize.height > 0) cardSize.height.toDp() else 84.dp
-                            topPaddingInsideStage + cardH + particlePadBottom
-                        },
-                    )
+                    .height(stageHeightDp)
                     .graphicsLayer {
                         alpha = overallAlpha
-                        translationY = baseTranslationYPx
+                        translationY = translationYPx
                     },
             ) {
                 val cardW = if (cardSize.width > 0) cardSize.width.toFloat() else (size.width - 32.dp.toPx()).coerceAtLeast(120f)
-                val cardH = if (cardSize.height > 0) cardSize.height.toFloat() else 84.dp.toPx()
+                val cardH = if (cardSize.height > 0) cardSize.height.toFloat() else 78.dp.toPx()
                 val cardLeft = (size.width - cardW) * 0.5f
                 val cardTop = topPaddingInsideStage.toPx()
-                val medallionCenter = Offset(
-                    x = cardLeft + 45.dp.toPx(),
+                val caseCenter = Offset(
+                    x = cardLeft + 40.dp.toPx(),
                     y = cardTop + cardH * 0.5f,
                 )
 
-                // Soft atmospheric halo behind banner
-                val breath = 0.90f + 0.10f * sin(elapsed / 520f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colorStops = arrayOf(
-                            0.0f to palette.auraCenter.copy(alpha = 0.42f * breath),
-                            0.52f to palette.accent.copy(alpha = 0.14f * breath),
-                            1.0f to Color.Transparent,
-                        ),
-                        center = medallionCenter,
-                        radius = 104.dp.toPx(),
-                    ),
-                    radius = 104.dp.toPx(),
-                    center = medallionCenter,
-                )
-
-                // Rotating celestial sunburst rays behind medallion
-                if (elapsed >= BADGE_UNLOCK_IMPACT_MS - 30f) {
-                    val rayIn = ((elapsed - (BADGE_UNLOCK_IMPACT_MS - 30f)) / 200f).coerceIn(0f, 1f)
-                    val rayBurst = 1f - ((elapsed - BADGE_UNLOCK_IMPACT_MS) / 900f).coerceIn(0f, 1f)
-                    val rayAlpha = rayIn * (0.20f + 0.34f * rayBurst.pow(1.6f))
-                    val rayRotation = (elapsed - BADGE_UNLOCK_IMPACT_MS) * 0.012f
-                    val rayOuter = (66.dp.toPx() + 26.dp.toPx() * rayBurst) * (1f + event.tier.index * 0.06f)
-                    drawSunburstRays(
-                        center = medallionCenter,
-                        innerRadius = 18.dp.toPx(),
-                        outerRadius = rayOuter,
-                        rotationDeg = rayRotation,
-                        primaryColor = palette.alloyHighlight.copy(alpha = rayAlpha),
-                        secondaryColor = palette.accent.copy(alpha = rayAlpha * 0.78f),
+                val rippleLocalMs = elapsed - BADGE_UNLOCK_IMPACT_MS
+                if (rippleLocalMs in 0f..560f) {
+                    val t = (rippleLocalMs / 560f).coerceIn(0f, 1f)
+                    val eased = 1f - (1f - t).pow(2.4f)
+                    val radius = 20.dp.toPx() + 42.dp.toPx() * eased
+                    val ringAlpha = (1f - t).pow(1.8f) * (if (isDarkSurface) 0.48f else 0.36f)
+                    drawCircle(
+                        color = stagePalette.accent.copy(alpha = ringAlpha),
+                        radius = radius,
+                        center = caseCenter,
+                        style = Stroke(width = (1.6.dp.toPx() * (1f - 0.55f * t)).coerceAtLeast(0.8f)),
                     )
                 }
-
-                // Dual expanding shockwave rings
-                drawShockwaveRing(
-                    center = medallionCenter,
-                    elapsedMs = elapsed,
-                    startMs = BADGE_UNLOCK_IMPACT_MS,
-                    durationMs = 580f,
-                    startRadius = 18.dp.toPx(),
-                    endRadius = (86.dp.toPx()) * (1f + event.tier.index * 0.07f),
-                    startStroke = 2.4.dp.toPx(),
-                    color = palette.alloyHighlight,
-                )
-                drawShockwaveRing(
-                    center = medallionCenter,
-                    elapsedMs = elapsed,
-                    startMs = BADGE_UNLOCK_IMPACT_MS + 75f,
-                    durationMs = 640f,
-                    startRadius = 14.dp.toPx(),
-                    endRadius = (70.dp.toPx()) * (1f + event.tier.index * 0.07f),
-                    startStroke = 4.2.dp.toPx(),
-                    color = palette.gemGlow.copy(alpha = 0.75f),
-                )
             }
 
-            // Layer 2 (Interactive Prestige Capsule)
-            val capsuleShape = RoundedCornerShape(22.dp)
-            val borderShift = ((elapsed / 2600f) % 1f)
-            val borderBrush = Brush.linearGradient(
-                colorStops = arrayOf(
-                    0.0f to palette.alloyShadow.copy(alpha = 0.72f),
-                    (0.22f + 0.16f * sin(borderShift * 2f * PI.toFloat())).coerceIn(0.08f, 0.42f) to palette.alloyHighlight.copy(alpha = 0.96f),
-                    0.58f to palette.alloyMid.copy(alpha = 0.85f),
-                    0.85f to palette.accent.copy(alpha = 0.72f),
-                    1.0f to palette.alloyShadow.copy(alpha = 0.78f),
-                ),
-            )
-
-            Box(
-                modifier = Modifier
-                    .padding(
-                        top = topPaddingInsideStage,
-                        start = 16.dp,
-                        end = 16.dp,
-                    )
-                    .fillMaxWidth()
-                    .widthIn(max = 396.dp)
-                    .testTag(BADGE_UNLOCK_OVERLAY_TAG)
-                    .onSizeChanged { cardSize = it }
-                    .graphicsLayer {
-                        alpha = overallAlpha
-                        scaleX = bannerScale
-                        scaleY = bannerScale
-                        translationY = baseTranslationYPx
-                    }
-                    .shadow(
-                        elevation = 18.dp,
-                        shape = capsuleShape,
-                        ambientColor = palette.auraCenter,
-                        spotColor = palette.auraCenter,
-                    )
-                    .clip(capsuleShape)
-                    .background(
-                        Brush.horizontalGradient(
-                            colorStops = arrayOf(
-                                0.0f to palette.surfaceTop,
-                                0.42f to palette.surfaceBottom,
-                                1.0f to palette.surfaceBottom,
-                            ),
-                        ),
-                    )
-                    .pointerInput(event.eventId) {
-                        detectVerticalDragGestures(
-                            onDragEnd = {
-                                if (dragOffsetYPx < -dismissDragThresholdPx) {
-                                    finishWithExit(invokeTap = false)
-                                } else {
-                                    dragOffsetYPx = 0f
-                                }
-                            },
-                            onDragCancel = {
+            // Native Material 3 / FrostedGlassChrome card surface
+            val cardModifier = Modifier
+                .padding(
+                    top = topPaddingInsideStage,
+                    start = 16.dp,
+                    end = 16.dp,
+                )
+                .fillMaxWidth()
+                .widthIn(max = 396.dp)
+                .testTag(BADGE_UNLOCK_OVERLAY_TAG)
+                .onSizeChanged { cardSize = it }
+                .graphicsLayer {
+                    alpha = overallAlpha
+                    scaleX = cardScale
+                    scaleY = cardScale
+                    translationY = translationYPx
+                }
+                .pointerInput(event.eventId) {
+                    detectVerticalDragGestures(
+                        onDragEnd = {
+                            if (dragOffsetYPx < -dismissDragThresholdPx) {
+                                finishWithExit(invokeTap = false)
+                            } else {
                                 dragOffsetYPx = 0f
-                            },
-                            onVerticalDrag = { _, dragAmount ->
-                                val nextOffset = (dragOffsetYPx + dragAmount).coerceIn(-120f, 18f)
-                                dragOffsetYPx = nextOffset
-                                if (nextOffset < -dismissDragThresholdPx * 1.45f) {
-                                    finishWithExit(invokeTap = false)
-                                }
-                            },
-                        )
-                    }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { finishWithExit(invokeTap = true) },
-                    ),
-            ) {
-                // Inner metallic & jewel spotlight backdrop + sweeping diagonal sheen + chamfer border
-                Canvas(modifier = Modifier.matchParentSize()) {
-                    val medallionSpotlightCenter = Offset(45.dp.toPx(), size.height * 0.5f)
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colorStops = arrayOf(
-                                0.0f to palette.auraCenter.copy(alpha = 0.44f),
-                                0.55f to palette.accent.copy(alpha = 0.10f),
-                                1.0f to Color.Transparent,
-                            ),
-                            center = medallionSpotlightCenter,
-                            radius = size.height * 1.45f,
-                        ),
-                    )
-
-                    // Top subtle specular edge highlight
-                    drawLine(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                palette.alloyHighlight.copy(alpha = 0.36f),
-                                palette.accentSoft.copy(alpha = 0.20f),
-                                Color.Transparent,
-                            ),
-                        ),
-                        start = Offset(18.dp.toPx(), 1.dp.toPx()),
-                        end = Offset(size.width - 18.dp.toPx(), 1.dp.toPx()),
-                        strokeWidth = 1.dp.toPx(),
-                    )
-
-                    // Sweeping diagonal prismatic specular sheen
-                    if (sheenProgress in 0f..1f) {
-                        val sheenX = -size.width * 0.35f + (size.width * 1.70f) * easeOutCubic(sheenProgress)
-                        val bandHalfW = size.width * 0.16f
-                        val skew = size.height * 0.55f
-                        val sheenPath = Path().apply {
-                            moveTo(sheenX - bandHalfW + skew, 0f)
-                            lineTo(sheenX + bandHalfW + skew, 0f)
-                            lineTo(sheenX + bandHalfW - skew, size.height)
-                            lineTo(sheenX - bandHalfW - skew, size.height)
-                            close()
-                        }
-                        drawPath(
-                            path = sheenPath,
-                            brush = Brush.linearGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    palette.alloyHighlight.copy(alpha = 0.24f * sheenStrength),
-                                    Color.White.copy(alpha = 0.34f * sheenStrength),
-                                    palette.gemGlow.copy(alpha = 0.18f * sheenStrength),
-                                    Color.Transparent,
-                                ),
-                                start = Offset(sheenX - bandHalfW, 0f),
-                                end = Offset(sheenX + bandHalfW, size.height),
-                            ),
-                            blendMode = BlendMode.Plus,
-                        )
-                    }
-
-                    // Metallic bevel border
-                    val strokePx = 1.25.dp.toPx()
-                    val halfStroke = strokePx * 0.5f
-                    drawRoundRect(
-                        brush = borderBrush,
-                        topLeft = Offset(halfStroke, halfStroke),
-                        size = Size(size.width - strokePx, size.height - strokePx),
-                        cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx()),
-                        style = Stroke(width = strokePx),
+                            }
+                        },
+                        onDragCancel = {
+                            dragOffsetYPx = 0f
+                        },
+                        onVerticalDrag = { _, dragAmount ->
+                            val nextOffset = (dragOffsetYPx + dragAmount).coerceIn(-110f, 14f)
+                            dragOffsetYPx = nextOffset
+                            if (nextOffset < -dismissDragThresholdPx * 1.45f) {
+                                finishWithExit(invokeTap = false)
+                            }
+                        },
                     )
                 }
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { finishWithExit(invokeTap = true) },
+                )
 
-                // Foreground content row
-                Row(
+            val cardInnerContent: @Composable () -> Unit = {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        .background(cardContainerColor),
                 ) {
-                    // Medallion emblem chamber
-                    Box(
-                        modifier = Modifier.size(62.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val r = size.minDimension * 0.5f
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colorStops = arrayOf(
-                                        0.0f to palette.auraCenter.copy(alpha = 0.65f),
-                                        0.68f to palette.surfaceTop.copy(alpha = 0.90f),
-                                        1.0f to Color.Transparent,
-                                    ),
-                                    center = center,
-                                    radius = r,
+                    // Subtle accent ambient wash + single glass specular sheen
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    stagePalette.accent.copy(alpha = if (isDarkSurface) 0.14f else 0.08f),
+                                    Color.Transparent,
                                 ),
-                                radius = r,
-                            )
-                            drawCircle(
-                                brush = Brush.sweepGradient(
+                                center = Offset(40.dp.toPx(), size.height * 0.5f),
+                                radius = size.height * 1.35f,
+                            ),
+                        )
+
+                        if (sheenProgress in 0f..1f) {
+                            val sheenX = -size.width * 0.30f + size.width * 1.60f * easeOutCubic(sheenProgress)
+                            val bandHalfW = size.width * 0.13f
+                            val skew = size.height * 0.45f
+                            val sheenPath = Path().apply {
+                                moveTo(sheenX - bandHalfW + skew, 0f)
+                                lineTo(sheenX + bandHalfW + skew, 0f)
+                                lineTo(sheenX + bandHalfW - skew, size.height)
+                                lineTo(sheenX - bandHalfW - skew, size.height)
+                                close()
+                            }
+                            drawPath(
+                                path = sheenPath,
+                                brush = Brush.linearGradient(
                                     colors = listOf(
-                                        palette.alloyShadow.copy(alpha = 0.40f),
-                                        palette.alloyHighlight.copy(alpha = 0.78f),
-                                        palette.accent.copy(alpha = 0.50f),
-                                        palette.alloyHighlight.copy(alpha = 0.68f),
-                                        palette.alloyShadow.copy(alpha = 0.40f),
+                                        Color.Transparent,
+                                        glassSheenColor,
+                                        Color.Transparent,
                                     ),
+                                    start = Offset(sheenX - bandHalfW, 0f),
+                                    end = Offset(sheenX + bandHalfW, size.height),
                                 ),
-                                radius = r - 1.5.dp.toPx(),
-                                style = Stroke(width = 1.dp.toPx()),
                             )
                         }
+                    }
 
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        // Miniature museum display case (matches BadgeWallTile's exact display chamber)
                         Box(
                             modifier = Modifier
                                 .size(56.dp)
-                                .graphicsLayer {
-                                    alpha = medallionAlpha
-                                    scaleX = medallionScale
-                                    scaleY = medallionScale
-                                    rotationY = medallionRotationY
-                                    translationY = medallionFloatY
-                                    cameraDistance = 14f * density.density
+                                .clip(RoundedCornerShape(16.dp))
+                                .drawBehind {
+                                    drawRect(
+                                        brush = Brush.radialGradient(
+                                            colorStops = arrayOf(
+                                                0.0f to stagePalette.centerGlow,
+                                                0.62f to stagePalette.midDark,
+                                                1.0f to stagePalette.deepEdge,
+                                            ),
+                                            center = Offset(size.width * 0.5f, size.height * 0.42f),
+                                            radius = size.maxDimension * 0.74f,
+                                        ),
+                                    )
+                                    if (spotlightAlpha > 0.01f) {
+                                        val coneTopHalf = size.width * 0.16f
+                                        val coneBottomHalf = size.width * 0.48f
+                                        val coneHeight = size.height * 0.84f
+                                        val cone = Path().apply {
+                                            moveTo(size.width * 0.5f - coneTopHalf, 0f)
+                                            lineTo(size.width * 0.5f + coneTopHalf, 0f)
+                                            lineTo(size.width * 0.5f + coneBottomHalf, coneHeight)
+                                            lineTo(size.width * 0.5f - coneBottomHalf, coneHeight)
+                                            close()
+                                        }
+                                        drawPath(
+                                            path = cone,
+                                            brush = Brush.verticalGradient(
+                                                colorStops = arrayOf(
+                                                    0.0f to stagePalette.coneTop.copy(alpha = stagePalette.coneTop.alpha * spotlightAlpha),
+                                                    0.62f to stagePalette.coneTop.copy(alpha = 0.04f * spotlightAlpha),
+                                                    1.0f to Color.Transparent,
+                                                ),
+                                                startY = 0f,
+                                                endY = coneHeight,
+                                            ),
+                                        )
+                                        drawOval(
+                                            brush = Brush.radialGradient(
+                                                colors = listOf(
+                                                    stagePalette.accent.copy(alpha = 0.36f * spotlightAlpha),
+                                                    Color.Transparent,
+                                                ),
+                                                center = Offset(size.width * 0.5f, size.height * 0.90f),
+                                                radius = size.width * 0.38f,
+                                            ),
+                                            topLeft = Offset(size.width * 0.14f, size.height * 0.80f),
+                                            size = Size(size.width * 0.72f, size.height * 0.18f),
+                                        )
+                                    }
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            if (previewBitmap != null) {
-                                Image(
-                                    bitmap = previewBitmap!!,
-                                    contentDescription = stringResource(badge.nameResId),
-                                    contentScale = ContentScale.Fit,
-                                    filterQuality = FilterQuality.High,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = palette.auraCenter.copy(alpha = 0.35f),
-                                    border = BorderStroke(1.dp, palette.alloyMid.copy(alpha = 0.7f)),
-                                    modifier = Modifier.size(46.dp),
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = RendererIcons.SpireBadge,
-                                            contentDescription = stringResource(badge.nameResId),
-                                            tint = palette.alloyHighlight,
-                                            modifier = Modifier.size(24.dp),
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Brief golden-white flash right as medallion snaps face-forward
-                            if (impactFlashAlpha > 0.01f) {
-                                Canvas(modifier = Modifier.fillMaxSize()) {
-                                    drawCircle(
-                                        brush = Brush.radialGradient(
-                                            colors = listOf(
-                                                Color.White.copy(alpha = impactFlashAlpha),
-                                                palette.alloyHighlight.copy(alpha = impactFlashAlpha * 0.65f),
-                                                Color.Transparent,
-                                            ),
-                                            center = center,
-                                            radius = size.minDimension * 0.55f,
-                                        ),
-                                        blendMode = BlendMode.Plus,
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(6.dp)
+                                    .graphicsLayer {
+                                        scaleX = medallionScale
+                                        scaleY = medallionScale
+                                        rotationY = medallionRotationY
+                                        cameraDistance = 14f * density.density
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (previewBitmap != null) {
+                                    Image(
+                                        bitmap = previewBitmap!!,
+                                        contentDescription = stringResource(badge.nameResId),
+                                        contentScale = ContentScale.Fit,
+                                        filterQuality = FilterQuality.High,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = RendererIcons.SpireBadge,
+                                        contentDescription = stringResource(badge.nameResId),
+                                        tint = stagePalette.accentSoft,
+                                        modifier = Modifier.size(26.dp),
                                     )
                                 }
                             }
                         }
-                    }
 
-                    // Title, eyebrow, tier badge, and diamond pips
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .graphicsLayer {
-                                alpha = textRevealT
-                                translationX = textOffsetX
-                            },
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                        // Text & clean segmented tier progress
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
-                                Canvas(modifier = Modifier.size(9.dp)) {
-                                    drawFourPointStar(
-                                        center = center,
-                                        radius = size.minDimension * 0.5f,
-                                        color = palette.alloyHighlight,
-                                    )
-                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(accentTextColor),
+                                )
                                 Text(
                                     text = stringResource(
                                         if (event.isUpgrade) {
@@ -805,212 +586,147 @@ internal fun BadgeUnlockCelebrationBanner(
                                             R.string.badge_unlock_eyebrow
                                         },
                                     ),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.alloyHighlight,
-                                    letterSpacing = 0.7.sp,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Medium,
+                                    color = accentTextColor,
                                     maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                            }
-
-                            val pillLabel = if (badge.milestones.size > 1) {
-                                stringResource(event.tier.shortLabelResId())
-                            } else {
-                                stringResource(R.string.badge_unlock_commemorative)
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = palette.accent.copy(alpha = 0.22f),
-                                border = BorderStroke(
-                                    width = 0.9.dp,
-                                    color = palette.alloyMid.copy(alpha = 0.68f),
-                                ),
-                            ) {
-                                Text(
-                                    text = pillLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.accentSoft,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
-
-                        Text(
-                            text = stringResource(badge.nameResId),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFFFAF8FF),
-                            letterSpacing = 0.3.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            if (badge.milestones.size > 1) {
-                                TierDiamondPips(
-                                    totalTiers = badge.milestones.size,
-                                    activeTierIndex = event.tier.index,
-                                    elapsedMs = elapsed,
-                                    palette = palette,
-                                )
-                            } else {
-                                Spacer(Modifier.width(1.dp))
                             }
 
                             Text(
-                                text = stringResource(
-                                    if (isOnCurrentBadgeDetail) {
-                                        R.string.badge_unlock_showcase_updated
-                                    } else {
-                                        R.string.badge_unlock_tap_inspect
-                                    },
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = palette.accentSoft.copy(alpha = 0.76f),
+                                text = stringResource(badge.nameResId),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = titleColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                        }
-                    }
-                }
 
-                // Bottom luminous hairline countdown progress bar
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .fillMaxWidth()
-                        .height(2.2.dp)
-                        .background(Color.White.copy(alpha = 0.06f)),
-                ) {
-                    if (remainingFraction > 0.001f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(remainingFraction)
-                                .fillMaxHeight()
-                                .background(
-                                    Brush.horizontalGradient(
-                                        colors = listOf(
-                                            palette.alloyMid,
-                                            palette.accent,
-                                            palette.gemGlow,
-                                        ),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                if (badge.milestones.size > 1) {
+                                    UnlockTierSegments(
+                                        total = badge.milestones.size,
+                                        activeTierIndex = event.tier.index,
+                                        activeFillFraction = activeSegmentFill,
+                                        palette = stagePalette,
+                                        idleColor = segmentIdleColor,
+                                        modifier = Modifier.width(84.dp),
+                                    )
+                                }
+                                Text(
+                                    text = stringResource(
+                                        if (isOnCurrentBadgeDetail) {
+                                            R.string.badge_unlock_showcase_updated
+                                        } else {
+                                            R.string.badge_unlock_tap_inspect
+                                        },
                                     ),
-                                ),
-                        )
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = mutedTextColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+
+                        if (!isOnCurrentBadgeDetail) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_chevron_right),
+                                contentDescription = null,
+                                tint = mutedTextColor,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
                 }
             }
 
-            // Layer 3 (Foreground): Bursting 4-point stars, faceted gem diamonds, stardust & ambient sparkles
+            if (useFrostedChrome) {
+                FrostedGlassChrome(
+                    modifier = cardModifier,
+                    hazeState = hazeState,
+                    shape = cardShape,
+                    contentPadding = PaddingValues(0.dp),
+                    shadowElevation = 6.dp,
+                    showBorder = false,
+                ) {
+                    Surface(
+                        shape = cardShape,
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, cardBorderColor),
+                    ) {
+                        cardInnerContent()
+                    }
+                }
+            } else {
+                Surface(
+                    modifier = cardModifier,
+                    shape = cardShape,
+                    color = Color.Transparent,
+                    border = BorderStroke(1.dp, cardBorderColor),
+                    shadowElevation = if (onDarkMuseumStage) 8.dp else 6.dp,
+                ) {
+                    cardInnerContent()
+                }
+            }
+
+            // Delicate non-interactive glint motes floating from the display case
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(
-                        with(density) {
-                            val cardH = if (cardSize.height > 0) cardSize.height.toDp() else 84.dp
-                            topPaddingInsideStage + cardH + particlePadBottom
-                        },
-                    )
+                    .height(stageHeightDp)
                     .graphicsLayer {
                         alpha = overallAlpha
-                        translationY = baseTranslationYPx
+                        translationY = translationYPx
                     },
             ) {
                 val cardW = if (cardSize.width > 0) cardSize.width.toFloat() else (size.width - 32.dp.toPx()).coerceAtLeast(120f)
-                val cardH = if (cardSize.height > 0) cardSize.height.toFloat() else 84.dp.toPx()
+                val cardH = if (cardSize.height > 0) cardSize.height.toFloat() else 78.dp.toPx()
                 val cardLeft = (size.width - cardW) * 0.5f
                 val cardTop = topPaddingInsideStage.toPx()
-                val medallionCenter = Offset(
-                    x = cardLeft + 45.dp.toPx(),
+                val caseCenter = Offset(
+                    x = cardLeft + 40.dp.toPx(),
                     y = cardTop + cardH * 0.5f,
                 )
 
-                // Eruption particles
-                for (p in particles) {
-                    val localMs = elapsed - BADGE_UNLOCK_IMPACT_MS - p.delayMs
-                    if (localMs <= 0f || localMs >= p.durationMs) continue
-                    val t = (localMs / p.durationMs).coerceIn(0f, 1f)
+                for (mote in motes) {
+                    val localMs = elapsed - BADGE_UNLOCK_IMPACT_MS - mote.delayMs
+                    if (localMs <= 0f || localMs >= mote.durationMs) continue
+                    val t = (localMs / mote.durationMs).coerceIn(0f, 1f)
                     val travel = 1f - (1f - t).pow(2.5f)
-                    val distPx = p.distanceDp.dp.toPx() * travel
-                    val px = medallionCenter.x + cos(p.angleRad) * distPx
-                    val py = medallionCenter.y + sin(p.angleRad) * distPx - (p.driftUpDp.dp.toPx() * t * t)
+                    val distPx = mote.distanceDp.dp.toPx() * travel
+                    val px = caseCenter.x + cos(mote.angleRad) * distPx
+                    val py = caseCenter.y + sin(mote.angleRad) * distPx - (mote.driftUpDp.dp.toPx() * t * t)
 
-                    val fadeIn = (t / 0.14f).coerceIn(0f, 1f)
-                    val fadeOut = (1f - ((t - 0.52f) / 0.48f).coerceIn(0f, 1f)).pow(1.4f)
-                    val twinkle = 0.72f + 0.28f * sin(t * p.twinkleFreq * 2f * PI.toFloat() + p.twinklePhase)
-                    val pAlpha = (fadeIn * fadeOut * twinkle).coerceIn(0f, 1f)
-                    if (pAlpha <= 0.01f) continue
+                    val fadeIn = (t / 0.18f).coerceIn(0f, 1f)
+                    val fadeOut = (1f - ((t - 0.48f) / 0.52f).coerceIn(0f, 1f)).pow(1.5f)
+                    val moteAlpha = (fadeIn * fadeOut * (if (isDarkSurface) 0.86f else 0.72f)).coerceIn(0f, 1f)
+                    if (moteAlpha <= 0.01f) continue
 
-                    val baseColor = if (p.useGemColor) palette.gemGlow else palette.alloyHighlight
-                    val sizePx = p.sizeDp.dp.toPx() * (1f - 0.35f * t)
-                    val pos = Offset(px, py)
-
-                    when (p.kind) {
-                        UnlockParticleKind.FOUR_POINT_STAR -> {
-                            drawCircle(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(baseColor.copy(alpha = pAlpha * 0.45f), Color.Transparent),
-                                    center = pos,
-                                    radius = sizePx * 2.1f,
-                                ),
-                                radius = sizePx * 2.1f,
-                                center = pos,
-                            )
-                            rotate(degrees = p.spinDeg * t, pivot = pos) {
-                                drawFourPointStar(
-                                    center = pos,
-                                    radius = sizePx,
-                                    color = Color.White.copy(alpha = pAlpha),
-                                )
-                            }
-                        }
-
-                        UnlockParticleKind.FACETED_DIAMOND -> {
-                            rotate(degrees = p.spinDeg * 0.5f * t, pivot = pos) {
-                                drawFacetedDiamond(
-                                    center = pos,
-                                    halfWidth = sizePx * 0.68f,
-                                    halfHeight = sizePx,
-                                    fillColor = baseColor.copy(alpha = pAlpha * 0.92f),
-                                    coreColor = Color.White.copy(alpha = pAlpha * 0.85f),
-                                )
-                            }
-                        }
-
-                        UnlockParticleKind.STARDUST_MOTE -> {
-                            drawCircle(
-                                color = baseColor.copy(alpha = pAlpha * 0.88f),
-                                radius = sizePx * 0.62f,
-                                center = pos,
-                            )
-                        }
+                    val moteColor = if (mote.useSoftAccent) {
+                        if (isDarkSurface) stagePalette.accentSoft else stagePalette.accent
+                    } else {
+                        stagePalette.accent
                     }
-                }
-
-                // Ambient living sparkles along the card during hold phase
-                if (elapsed > 650f) {
-                    val ambientIn = ((elapsed - 650f) / 450f).coerceIn(0f, 1f)
-                    val timeSec = elapsed / 1000f
-                    for (star in ambientStars) {
-                        val pulse = ((sin(timeSec * star.speed + star.phaseOffset) + 1f) * 0.5f).pow(2.4f)
-                        val starAlpha = ambientIn * pulse * 0.82f
-                        if (starAlpha <= 0.03f) continue
-                        val pos = Offset(
-                            x = cardLeft + cardW * star.offsetXFraction,
-                            y = cardTop + cardH * star.offsetYFraction - (pulse * 4.dp.toPx()),
-                        )
-                        val r = star.sizeDp.dp.toPx() * (0.65f + 0.45f * pulse)
-                        val starColor = if (star.useAlloyColor) palette.alloyHighlight else palette.gemGlow
-                        drawFourPointStar(
+                    val sizePx = mote.sizeDp.dp.toPx() * (1f - 0.30f * t)
+                    val pos = Offset(px, py)
+                    if (mote.isFourPointStar) {
+                        drawFourPointGlint(
                             center = pos,
-                            radius = r,
-                            color = starColor.copy(alpha = starAlpha),
+                            radius = sizePx,
+                            color = moteColor.copy(alpha = moteAlpha),
+                        )
+                    } else {
+                        drawCircle(
+                            color = moteColor.copy(alpha = moteAlpha * 0.85f),
+                            radius = sizePx * 0.65f,
+                            center = pos,
                         )
                     }
                 }
@@ -1020,68 +736,42 @@ internal fun BadgeUnlockCelebrationBanner(
 }
 
 @Composable
-private fun TierDiamondPips(
-    totalTiers: Int,
+private fun UnlockTierSegments(
+    total: Int,
     activeTierIndex: Int,
-    elapsedMs: Float,
-    palette: BadgeUnlockPalette,
+    activeFillFraction: Float,
+    palette: StagePalette,
+    idleColor: Color,
+    modifier: Modifier = Modifier,
 ) {
     Row(
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        for (index in 0 until totalTiers) {
-            val reached = index <= activeTierIndex
-            val isCurrent = index == activeTierIndex
-            val popDelay = 160f + index * 55f
-            val popT = ((elapsedMs - popDelay) / 260f).coerceIn(0f, 1f)
-            val pulseScale = if (isCurrent) {
-                val settle = easeOutBack(popT, overshoot = 1.6f)
-                val breath = if (elapsedMs > 500f) {
-                    1f + 0.09f * sin((elapsedMs - 500f) / 340f)
-                } else {
-                    1f
-                }
-                settle * breath
-            } else {
-                0.75f + 0.25f * popT
-            }
-
-            Canvas(
+        repeat(total) { index ->
+            Box(
                 modifier = Modifier
-                    .size(if (isCurrent) 11.dp else 9.dp)
-                    .graphicsLayer {
-                        scaleX = pulseScale.coerceAtLeast(0.01f)
-                        scaleY = pulseScale.coerceAtLeast(0.01f)
-                    },
+                    .weight(1f)
+                    .height(3.5.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(idleColor),
             ) {
-                val halfW = size.width * 0.36f
-                val halfH = size.height * 0.46f
-                if (reached) {
-                    if (isCurrent) {
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(palette.gemGlow.copy(alpha = 0.55f), Color.Transparent),
-                                center = center,
-                                radius = size.maxDimension * 0.62f,
+                val fill = when {
+                    index < activeTierIndex -> 1f
+                    index == activeTierIndex -> activeFillFraction
+                    else -> 0f
+                }
+                if (fill > 0.001f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fill)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(palette.accent, palette.accentSoft),
+                                ),
                             ),
-                            radius = size.maxDimension * 0.62f,
-                            center = center,
-                        )
-                    }
-                    drawFacetedDiamond(
-                        center = center,
-                        halfWidth = halfW,
-                        halfHeight = halfH,
-                        fillColor = if (isCurrent) palette.gemGlow else palette.accentSoft.copy(alpha = 0.82f),
-                        coreColor = Color.White.copy(alpha = if (isCurrent) 0.90f else 0.45f),
-                    )
-                } else {
-                    val path = diamondPath(center, halfW, halfH)
-                    drawPath(
-                        path = path,
-                        color = Color.White.copy(alpha = 0.24f),
-                        style = Stroke(width = 1.dp.toPx()),
                     )
                 }
             }
@@ -1089,87 +779,12 @@ private fun TierDiamondPips(
     }
 }
 
-private fun DrawScope.drawShockwaveRing(
-    center: Offset,
-    elapsedMs: Float,
-    startMs: Float,
-    durationMs: Float,
-    startRadius: Float,
-    endRadius: Float,
-    startStroke: Float,
-    color: Color,
-) {
-    val localMs = elapsedMs - startMs
-    if (localMs <= 0f || localMs >= durationMs) return
-    val t = (localMs / durationMs).coerceIn(0f, 1f)
-    val eased = 1f - (1f - t).pow(2.4f)
-    val radius = startRadius + (endRadius - startRadius) * eased
-    val alpha = (1f - t).pow(1.7f) * 0.88f
-    val stroke = (startStroke * (1f - 0.72f * t)).coerceAtLeast(0.8f)
-    drawCircle(
-        color = color.copy(alpha = alpha),
-        radius = radius,
-        center = center,
-        style = Stroke(width = stroke),
-    )
-}
-
-private fun DrawScope.drawSunburstRays(
-    center: Offset,
-    innerRadius: Float,
-    outerRadius: Float,
-    rotationDeg: Float,
-    primaryColor: Color,
-    secondaryColor: Color,
-) {
-    val rayCount = 8
-    rotate(degrees = rotationDeg, pivot = center) {
-        for (i in 0 until rayCount) {
-            val angle = (i.toFloat() / rayCount.toFloat()) * (2f * PI.toFloat())
-            val isPrimary = i % 2 == 0
-            val length = if (isPrimary) outerRadius else outerRadius * 0.74f
-            val halfSpread = if (isPrimary) 0.13f else 0.09f
-            val tip = Offset(
-                x = center.x + cos(angle) * length,
-                y = center.y + sin(angle) * length,
-            )
-            val leftBase = Offset(
-                x = center.x + cos(angle - halfSpread) * innerRadius,
-                y = center.y + sin(angle - halfSpread) * innerRadius,
-            )
-            val rightBase = Offset(
-                x = center.x + cos(angle + halfSpread) * innerRadius,
-                y = center.y + sin(angle + halfSpread) * innerRadius,
-            )
-            val rayPath = Path().apply {
-                moveTo(leftBase.x, leftBase.y)
-                lineTo(tip.x, tip.y)
-                lineTo(rightBase.x, rightBase.y)
-                close()
-            }
-            val color = if (isPrimary) primaryColor else secondaryColor
-            drawPath(
-                path = rayPath,
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0.0f to color,
-                        0.55f to color.copy(alpha = color.alpha * 0.45f),
-                        1.0f to Color.Transparent,
-                    ),
-                    center = center,
-                    radius = length,
-                ),
-            )
-        }
-    }
-}
-
-private fun DrawScope.drawFourPointStar(
+private fun DrawScope.drawFourPointGlint(
     center: Offset,
     radius: Float,
     color: Color,
 ) {
-    val inner = radius * 0.24f
+    val inner = radius * 0.25f
     val path = Path().apply {
         moveTo(center.x, center.y - radius)
         quadraticTo(center.x + inner * 0.35f, center.y - inner * 0.35f, center.x + radius, center.y)
@@ -1181,31 +796,12 @@ private fun DrawScope.drawFourPointStar(
     drawPath(path = path, color = color)
 }
 
-private fun diamondPath(center: Offset, halfWidth: Float, halfHeight: Float): Path = Path().apply {
-    moveTo(center.x, center.y - halfHeight)
-    lineTo(center.x + halfWidth, center.y)
-    lineTo(center.x, center.y + halfHeight)
-    lineTo(center.x - halfWidth, center.y)
-    close()
-}
-
-private fun DrawScope.drawFacetedDiamond(
-    center: Offset,
-    halfWidth: Float,
-    halfHeight: Float,
-    fillColor: Color,
-    coreColor: Color,
-) {
-    drawPath(path = diamondPath(center, halfWidth, halfHeight), color = fillColor)
-    drawPath(path = diamondPath(center, halfWidth * 0.45f, halfHeight * 0.45f), color = coreColor)
-}
-
 private fun easeOutCubic(t: Float): Float {
     val clamped = t.coerceIn(0f, 1f)
     return 1f - (1f - clamped).pow(3f)
 }
 
-private fun easeOutBack(t: Float, overshoot: Float = 1.4f): Float {
+private fun easeOutBack(t: Float, overshoot: Float = 1.2f): Float {
     val clamped = t.coerceIn(0f, 1f)
     val shifted = clamped - 1f
     return 1f + (overshoot + 1f) * shifted.pow(3f) + overshoot * shifted.pow(2f)

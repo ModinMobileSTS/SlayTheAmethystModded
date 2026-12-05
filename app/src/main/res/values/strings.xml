@@ -592,7 +592,7 @@ Do you still want to continue?</string>
     <string name="main_game_card_visibility_refresh_rate_detector">Refresh rate detector</string>
     <string name="main_badges_title">Badges</string>
     <string name="main_badges_count_summary">%1$d collected · %2$s</string>
-    <string name="main_badges_subtitle">Open the badge wall to inspect 3D medallions</string>
+    <string name="main_badges_subtitle">View your exploration of the launcher</string>
     <string name="badge_wall_title">Badge Wall</string>
     <string name="badge_wall_collected_count">%1$d / %2$d badges collected</string>
     <string name="badge_wall_subtitle">Tap a badge to inspect it in 3D</string>

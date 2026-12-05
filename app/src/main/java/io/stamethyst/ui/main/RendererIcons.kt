@@ -110,12 +110,12 @@ internal object RendererIcons {
         "M12 18v-2h-.5",
     )
 
-    // Direction-C Spire Sword breaking across a circular medallion ring.
+    // Scalloped honor rosette framing a four-point compass star: reads cleanly as a
+    // collectible exploration medal while staying distinct from the ribbon Medal above it.
     val SpireBadge = strokeIcon(
         "SpireBadge",
-        1.9f to "M20 12.5A8 8 0 1 1 4 12.5A8 8 0 1 1 20 12.5Z",
-        1.9f to "M12 2.5 14 7.5 13.6 14.2 12 15.6 10.4 14.2 10 7.5 Z",
-        1.8f to "M8.8 15.2H15.2M12 15.6V19.6",
+        2f to "M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z",
+        1.75f to "M12 7.2L13.45 10.55L16.8 12L13.45 13.45L12 16.8L10.55 13.45L7.2 12L10.55 10.55Z",
     )
 
     // Scan-line corner brackets around a wireframe cube: a render viewport framing

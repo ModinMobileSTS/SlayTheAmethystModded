@@ -586,12 +586,12 @@
     <string name="main_game_card_visibility_steam_cloud">雲端存檔狀態</string>
     <string name="main_game_card_visibility_easytier">虛擬區域網路</string>
     <string name="main_game_card_visibility_achievements">成就</string>
-    <string name="main_game_card_visibility_badges">徽章</string>
+    <string name="main_game_card_visibility_badges">勳章</string>
     <string name="main_game_card_visibility_renderer">圖形渲染</string>
     <string name="main_game_card_visibility_refresh_rate_detector">螢幕更新率檢測</string>
-    <string name="main_badges_title">徽章</string>
+    <string name="main_badges_title">勳章</string>
     <string name="main_badges_count_summary">已收錄 %1$d 枚 · %2$s</string>
-    <string name="main_badges_subtitle">點擊開啟勳章牆，鑑賞 3D 紀念勳章</string>
+    <string name="main_badges_subtitle">查看對啟動器的探索程度</string>
     <string name="badge_wall_title">勳章牆</string>
     <string name="badge_wall_collected_count">已點亮 %1$d / %2$d 枚勳章</string>
     <string name="badge_wall_subtitle">點擊任意勳章進入 3D 詳情頁</string>
