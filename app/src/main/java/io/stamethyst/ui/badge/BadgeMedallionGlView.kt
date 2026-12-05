@@ -484,6 +484,7 @@ private class BadgeGlRenderThread(
 
     override fun run() {
         if (!initEgl()) {
+            releaseEgl()
             Log.e(TAG, "Failed to initialize EGL14 for badge renderer")
             return
         }
@@ -939,7 +940,10 @@ private class BadgeGlRenderThread(
         eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
         if (eglDisplay == EGL14.EGL_NO_DISPLAY) return false
         val version = IntArray(2)
-        if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) return false
+        if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) {
+            eglDisplay = EGL14.EGL_NO_DISPLAY
+            return false
+        }
 
         val config = chooseBestEglConfig() ?: return false
         val ctxAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)

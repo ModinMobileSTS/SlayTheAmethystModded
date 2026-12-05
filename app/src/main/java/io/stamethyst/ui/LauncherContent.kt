@@ -290,6 +290,15 @@ fun LauncherContent(
     val workshopSubscriptionsViewModel: WorkshopViewModel = viewModel(key = "workshop-subscriptions")
     val currentRoute = navigator.backStack.lastOrNull() as? Route
     val rootRoute = navigator.backStack.firstOrNull() as? Route
+    LaunchedEffect(currentRoute) {
+        if (pendingAuthenticatedGameJarDownload &&
+            currentRoute != Route.SteamCloudLogin &&
+            currentRoute != Route.SteamCloudLoginMethod &&
+            currentRoute != Route.SteamCloudGuard
+        ) {
+            pendingAuthenticatedGameJarDownload = false
+        }
+    }
     LifecycleResumeEffect(currentRoute) {
         GamePresenceReporter.setAiEditorVisible(currentRoute is Route.AiModEditor)
         onPauseOrDispose {
@@ -397,6 +406,7 @@ fun LauncherContent(
             navigator.push(Route.SteamCloudLogin)
             return
         }
+        pendingAuthenticatedGameJarDownload = false
         GameJarDownloadCoordinator.startDownload(activity, mode)
     }
 

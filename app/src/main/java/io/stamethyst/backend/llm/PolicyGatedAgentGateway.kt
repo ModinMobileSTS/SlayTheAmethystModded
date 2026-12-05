@@ -1346,6 +1346,7 @@ class AgentModClassDecompileTool(
             AgentModInspectionManager.materializeOnDemandClass(inspection, entry, binaryName, source)
         } else {
             inspection?.let { AgentModSourceSnapshot.sourceFileForEntry(it.sourceRoot, entry) }
+                ?.takeIf { it.isFile }
         }
 
         return buildJsonObject {

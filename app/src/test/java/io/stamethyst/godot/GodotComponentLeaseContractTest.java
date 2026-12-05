@@ -30,7 +30,11 @@ public class GodotComponentLeaseContractTest {
         int acquire = service.indexOf("SlingBreakStorage.tryAcquireComponents(context)");
         assertTrue(acquire > service.indexOf("lockFile.channel.lock().use"));
         assertTrue(service.contains("?: throw IOException(context.getString(R.string.godot_components_busy))"));
-        assertTrue(service.contains("lease.use { installWithComponentsLocked("));
+        assertTrue(
+            java.util.regex.Pattern.compile("componentLease\\.use\\s*\\{\\s*installWithComponentsLocked\\(")
+                .matcher(service)
+                .find()
+        );
         assertTrue(acquire < service.indexOf("SlingBreakInstallation.activateWhenReady("));
     }
 }

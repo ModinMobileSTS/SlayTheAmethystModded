@@ -389,6 +389,33 @@ class LlmSettingsViewModelTest {
         assertEquals(secondSettings, repository.get())
     }
 
+    @Test fun staleModelReplacementForPreviousProfileDoesNotOverwriteNewActiveProfile() {
+        repository.set(initial)
+        val secondSettings = LlmSettings(
+            apiKey = "second-key",
+            baseUrl = "https://second.invalid/v1",
+            modelName = "second-model",
+            models = listOf("second-model"),
+        )
+        val secondId = repository.createProfile("Second", secondSettings, activate = false).profiles.last().id
+
+        val firstEditor = editor()
+        val firstProfileId = firstEditor.model.activeProfileId
+        // Repository switches to profile B while firstEditor's UI state still shows profile A.
+        repository.selectProfile(secondId)
+        assertEquals(firstProfileId, firstEditor.model.activeProfileId)
+
+        val applied = firstEditor.model.replaceModels(
+            modelIds = listOf("provider-a-model-1", "provider-a-model-2"),
+            expectedProfileId = firstProfileId,
+        )
+        assertFalse(applied)
+        firstEditor.flush()
+        assertEquals(secondId, firstEditor.model.activeProfileId)
+        assertEquals(secondSettings, firstEditor.model.settings)
+        assertEquals(secondSettings, repository.get())
+    }
+
     @Test fun deletingActiveProfileDropsItsPendingEditsAndActivatesRemainingProfile() {
         repository.set(initial)
         val secondSettings = LlmSettings(

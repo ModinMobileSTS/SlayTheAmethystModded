@@ -515,7 +515,8 @@ object AgentPatchPreflight {
 
         val names = parameterNames(method)
         val argumentTypes = Type.getArgumentTypes(method.desc)
-        val targetLocals = targetLocalVariableTypes(targetMethod)
+        val targetParams = targetParameterVariableTypes(targetMethod)
+        val hasTargetParams = Type.getArgumentTypes(targetMethod.desc).isNotEmpty()
         argumentTypes.forEachIndexed { index, argumentType ->
             val name = names.getOrNull(index)
             val rawTypeName = argumentType.className.replace('$', '.')
@@ -557,7 +558,7 @@ object AgentPatchPreflight {
                     val field = findFieldInHierarchy(targetClassNode, fieldName, lookup)
                     if (field == null) {
                         issues += "$location: field injection $name does not exist on target $targetClass (or its superclasses)"
-                    } else if (!returnsCompatible(typeName, field)) {
+                    } else if (!parameterTypeCompatible(typeName, field, lookup)) {
                         issues += "$location: field injection $name expects $field but hook uses $typeName"
                     }
                 }
@@ -565,18 +566,21 @@ object AgentPatchPreflight {
                     // Legacy @SpirePatch matches parameters positionally rather than by LocalVariableTable name.
                 }
                 else -> {
-                    val expectedLocal = targetLocals[name]
+                    val expectedParam = targetParams[name]
                     when {
-                        expectedLocal != null -> {
-                            if (!returnsCompatible(typeName, expectedLocal)) {
-                                issues += "$location: named parameter '$name' expects $expectedLocal but hook uses $typeName"
+                        expectedParam != null -> {
+                            if (!parameterTypeCompatible(typeName, expectedParam, lookup)) {
+                                issues += "$location: named parameter '$name' expects $expectedParam but hook uses $typeName"
                             }
                         }
-                        targetLocals.isEmpty() -> {
-                            warnings += "$location: target has no LocalVariableTable; named hook parameter '$name' cannot be matched safely; prefer Object[] __args"
+                        !hasTargetParams -> {
+                            issues += "$location: target method has no parameters; named hook parameter '$name' cannot bind"
+                        }
+                        targetParams.isEmpty() -> {
+                            warnings += "$location: target has no LocalVariableTable for parameters; named hook parameter '$name' cannot be matched safely; prefer Object[] __args"
                         }
                         else -> {
-                            warnings += "$location: named hook parameter '$name' not found in target LocalVariableTable; verify name or prefer Object[] __args"
+                            issues += "$location: named hook parameter '$name' does not match any parameter of target method (available: ${targetParams.keys.joinToString()})"
                         }
                     }
                 }
@@ -603,12 +607,23 @@ object AgentPatchPreflight {
         return null
     }
 
-    private fun targetLocalVariableTypes(targetMethod: MethodNode): Map<String, String> {
+    private fun targetParameterVariableTypes(targetMethod: MethodNode): Map<String, String> {
+        val argumentTypes = Type.getArgumentTypes(targetMethod.desc)
+        val localVariables = targetMethod.localVariables.orEmpty()
+        if (argumentTypes.isEmpty() || localVariables.isEmpty()) return emptyMap()
+        val namesBySlot = localVariables
+            .asSequence()
+            .filter { it.name != "this" }
+            .groupBy { it.index }
+            .mapValues { (_, variables) -> variables.firstOrNull()?.name }
         val map = LinkedHashMap<String, String>()
-        targetMethod.localVariables.orEmpty().forEach { local ->
-            if (local.name != "this") {
-                map.putIfAbsent(local.name, Type.getType(local.desc).className.replace('$', '.'))
+        var slot = if (targetMethod.access and org.objectweb.asm.Opcodes.ACC_STATIC == 0) 1 else 0
+        argumentTypes.forEach { argType ->
+            val paramName = namesBySlot[slot]
+            if (paramName != null) {
+                map.putIfAbsent(paramName, argType.className.replace('$', '.'))
             }
+            slot += if (argType.sort == Type.LONG || argType.sort == Type.DOUBLE) 2 else 1
         }
         return map
     }
@@ -635,7 +650,21 @@ object AgentPatchPreflight {
         val marker = "SpireReturn<"
         val start = raw.indexOf(marker)
         if (start < 0) return null
-        val value = raw.substring(start + marker.length).substringBefore('>')
+        val after = raw.substring(start + marker.length)
+        var depth = 0
+        val value = buildString {
+            for (ch in after) {
+                if (ch == '>' && depth == 0) break
+                if (ch == '<') {
+                    depth++
+                } else if (ch == '>') {
+                    depth--
+                } else if (depth == 0) {
+                    append(ch)
+                }
+            }
+        }
+        if (value.isEmpty() || value == "*") return null
         return runCatching {
             when {
                 value.startsWith("L") -> Type.getType("${value.substringBefore(';')};").className.replace('$', '.')
@@ -643,6 +672,40 @@ object AgentPatchPreflight {
                 else -> value
             }
         }.getOrNull()
+    }
+
+    private fun parameterTypeCompatible(actual: String, expected: String, lookup: TargetLookup): Boolean {
+        if (returnsCompatible(actual, expected)) return true
+        val normalizedActual = actual.replace('$', '.')
+        val normalizedExpected = expected.replace('$', '.')
+        val primitives = setOf("void", "boolean", "byte", "char", "short", "int", "long", "float", "double")
+        if (normalizedExpected in primitives || normalizedActual in primitives) return false
+        if (normalizedActual == "java.lang.Object") return true
+        if (normalizedExpected.endsWith("[]") || normalizedActual.endsWith("[]")) return false
+        // Walk superclasses and interfaces of `expected` to accept valid supertype bindings.
+        val queue = ArrayDeque<String>()
+        val visited = HashSet<String>()
+        queue.add(normalizedExpected)
+        visited.add(normalizedExpected)
+        while (queue.isNotEmpty() && visited.size <= 64) {
+            val currentName = queue.removeFirst()
+            val node = lookup.read(currentName) ?: continue
+            val superName = node.superName?.replace('/', '.')?.replace('$', '.')
+            if (superName != null) {
+                if (superName == normalizedActual) return true
+                if (superName != "java.lang.Object" && visited.add(superName)) {
+                    queue.add(superName)
+                }
+            }
+            for (iface in node.interfaces.orEmpty()) {
+                val ifaceName = iface.replace('/', '.').replace('$', '.')
+                if (ifaceName == normalizedActual) return true
+                if (visited.add(ifaceName)) {
+                    queue.add(ifaceName)
+                }
+            }
+        }
+        return false
     }
 
     private fun returnsCompatible(actual: String, expected: String): Boolean {

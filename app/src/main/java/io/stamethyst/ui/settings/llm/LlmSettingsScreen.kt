@@ -95,6 +95,9 @@ class LlmSettingsViewModel(
     writeDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val awaitDebounce: suspend () -> Unit = { delay(350) },
+    private val fetchModels: suspend (String, String) -> List<NewApiModel> = { baseUrl, apiKey ->
+        NewApiModelService().fetchModels(baseUrl, apiKey)
+    },
     private val cacheCatalog: (String, List<NewApiModel>) -> Unit = { _, _ -> },
 ) : ViewModel() {
     var profileState by mutableStateOf(repository.getProfileState())
@@ -154,15 +157,16 @@ class LlmSettingsViewModel(
         }
     }
 
-    fun edit(patch: LlmSettingsPatch) {
+    fun edit(patch: LlmSettingsPatch, expectedProfileId: String? = null): Boolean {
         if (patch.apiKey != null && patch.apiKey.isBlank()) {
             repository.discardPendingApiKey(pendingEdits)
             refreshSettings()
         }
-        val edit = repository.newEdit(patch) ?: return
+        val edit = repository.newEdit(patch, expectedProfileId) ?: return false
         pendingEdits += edit
         profileState = profileState.withActiveSettings(edit.patch.applyTo(settings))
         writes.trySend(Unit)
+        return true
     }
 
     fun retrySave() {
@@ -255,13 +259,17 @@ class LlmSettingsViewModel(
         ))
     }
 
-    fun replaceModels(modelIds: List<String>) {
+    fun replaceModels(modelIds: List<String>, expectedProfileId: String? = null): Boolean {
         refreshSettings()
+        if (expectedProfileId != null && activeProfileId != expectedProfileId) return false
         val models = modelIds.map(String::trim).filter(String::isNotEmpty).distinct()
-        edit(LlmSettingsPatch(
-            models = models,
-            modelName = settings.modelName.takeIf { it in models } ?: models.firstOrNull().orEmpty(),
-        ))
+        return edit(
+            LlmSettingsPatch(
+                models = models,
+                modelName = settings.modelName.takeIf { it in models } ?: models.firstOrNull().orEmpty(),
+            ),
+            expectedProfileId = expectedProfileId,
+        )
     }
 
     fun removeModel(model: String) {
@@ -285,19 +293,21 @@ class LlmSettingsViewModel(
         modelFetchError = null
         remoteModelsEmpty = false
         viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) {
-                NewApiModelService().fetchModels(baseUrl, apiKey).also { models ->
+            runCatching { withContext(ioDispatcher) {
+                fetchModels(baseUrl, apiKey).also { models ->
                     cacheCatalog(baseUrl, models)
                 }
             } }
                 .onSuccess { models ->
-                    if (activeProfileId == targetProfileId) {
-                        replaceModels(models.map { it.id })
+                    if (activeProfileId == targetProfileId &&
+                        replaceModels(models.map { it.id }, expectedProfileId = targetProfileId)
+                    ) {
                         remoteModelsEmpty = models.isEmpty()
                     }
                 }
                 .onFailure { error ->
                     if (error is kotlinx.coroutines.CancellationException) throw error
+                    refreshSettings()
                     if (activeProfileId == targetProfileId) {
                         modelFetchError = llmSettingsErrorDetail(error, apiKey)
                     }

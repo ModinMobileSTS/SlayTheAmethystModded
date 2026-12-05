@@ -122,7 +122,11 @@ data class LlmSettingsPatch(
     }
 }
 
-internal data class LlmSettingsEdit(val patch: LlmSettingsPatch, val revision: Long)
+internal data class LlmSettingsEdit(
+    val patch: LlmSettingsPatch,
+    val revision: Long,
+    val profileId: String? = null,
+)
 
 class LlmSettingsRepository(context: Context) {
     private val appContext = context.applicationContext
@@ -250,7 +254,14 @@ class LlmSettingsRepository(context: Context) {
         updated
     }
 
-    internal fun newEdit(patch: LlmSettingsPatch): LlmSettingsEdit? = synchronized(editLock) {
+    internal fun newEdit(
+        patch: LlmSettingsPatch,
+        expectedProfileId: String? = null,
+    ): LlmSettingsEdit? = synchronized(editLock) {
+        val currentActiveProfileId = getProfileState().activeProfile.id
+        if (expectedProfileId != null && currentActiveProfileId != expectedProfileId) {
+            return@synchronized null
+        }
         val normalized = patch.normalized()
         val order = editOrder()
         val revision = ++order.revision
@@ -260,7 +271,7 @@ class LlmSettingsRepository(context: Context) {
             changed = true
             true
         }
-        if (changed) LlmSettingsEdit(normalized, revision) else null
+        if (changed) LlmSettingsEdit(normalized, revision, profileId = currentActiveProfileId) else null
     }
 
     internal fun discardPendingApiKey(edits: List<LlmSettingsEdit>) = synchronized(editLock) {
@@ -277,17 +288,21 @@ class LlmSettingsRepository(context: Context) {
 
     internal fun previewState(state: LlmProfileState, edits: List<LlmSettingsEdit>): LlmProfileState =
         synchronized(editLock) {
-            state.withActiveSettings(mergeEdits(state.activeProfile.settings, edits))
+            state.withActiveSettings(mergeEdits(state.activeProfile.settings, edits, state.activeProfile.id))
         }
 
     // Callers hold editLock; only fields still owned by these edits participate in retries.
     private fun mergeEdits(
         settings: LlmSettings,
         edits: List<LlmSettingsEdit>,
+        activeProfileId: String? = null,
         appliedFields: MutableSet<Int>? = null,
     ): LlmSettings {
         val latest = editOrder().latest
         return edits.fold(settings) { current, edit ->
+            if (activeProfileId != null && edit.profileId != null && edit.profileId != activeProfileId) {
+                return@fold current
+            }
             edit.patch.applyTo(current) { field ->
                 (latest[field] == edit.revision).also { applied ->
                     if (applied) appliedFields?.add(field)
@@ -305,7 +320,7 @@ class LlmSettingsRepository(context: Context) {
         val current = currentState.activeProfile.settings
         val order = editOrder()
         val appliedFields = mutableSetOf<Int>()
-        val merged = mergeEdits(current, edits, appliedFields)
+        val merged = mergeEdits(current, edits, currentState.activeProfile.id, appliedFields)
         // A failed SharedPreferences commit can already have changed its in-memory values.
         // Equality is only sufficient when these fields have no unconfirmed disk write.
         val nextState = currentState.withActiveSettings(merged)
