@@ -1,31 +1,32 @@
 package io.stamethyst.ui.badge
 
-import android.content.Context
-import android.graphics.BitmapFactory
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -38,62 +39,42 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.stamethyst.R
+import io.stamethyst.config.LauncherThemeColor
+import io.stamethyst.config.LauncherThemeMode
 import io.stamethyst.ui.Icons
 import io.stamethyst.ui.LauncherTopAppBar
+import io.stamethyst.ui.haptics.LauncherHaptics
 import io.stamethyst.ui.icon.ArrowBack
-import io.stamethyst.ui.icon.Lock
 import io.stamethyst.ui.main.RendererIcons
-import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.roundToInt
+import io.stamethyst.ui.theme.LauncherTheme
 
-private object BadgePreviewBitmapCache {
-    private val cache = ConcurrentHashMap<String, ImageBitmap>()
+/** Desaturates locked previews so earned medallions read as the lit ones on the display shelf. */
+private val LockedPreviewFilter = ColorFilter.colorMatrix(
+    ColorMatrix().apply { setToSaturation(0.06f) },
+)
 
-    fun load(context: Context, assetPath: String): ImageBitmap? {
-        cache[assetPath]?.let { return it }
-        return runCatching {
-            val opts = BitmapFactory.Options().apply { inScaled = false }
-            context.applicationContext.assets.open(assetPath).use { stream ->
-                BitmapFactory.decodeStream(stream, null, opts)?.asImageBitmap()
-            }
-        }.getOrNull()?.also { bmp ->
-            cache.putIfAbsent(assetPath, bmp)
-        }
-    }
-}
-
-private val HeroPalette = stagePaletteFor(BadgeRingTheme.AMETHYST)
-private val HeroTitleColor = Color(0xFFF8F6FF)
-private val HeroMutedColor = Color(0xFFD6D3E8)
-private val TrackColor = Color.White.copy(alpha = 0.10f)
-
-/** Desaturates locked previews so earned medallions read as the lit ones on the wall. */
-private val LockedPreviewFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.2f) })
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun BadgeWallScreen(
     onBack: () -> Unit,
@@ -101,10 +82,28 @@ internal fun BadgeWallScreen(
     modifier: Modifier = Modifier,
 ) {
     val userState = badgeUserState()
+    BadgeWallContent(
+        userState = userState,
+        onBack = onBack,
+        onOpenBadge = onOpenBadge,
+        modifier = modifier,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun BadgeWallContent(
+    userState: BadgeUserState,
+    onBack: () -> Unit,
+    onOpenBadge: (BadgeDefinition) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val badges = userState.visibleBadges
+    val cabinetPalette = rememberCabinetPalette()
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             LauncherTopAppBar(
                 title = { Text(stringResource(R.string.badge_wall_title)) },
@@ -119,466 +118,438 @@ internal fun BadgeWallScreen(
             )
         },
     ) { innerPadding ->
-        LazyVerticalGrid(
-            columns = GridCells.Adaptive(minSize = 156.dp),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item(span = { GridItemSpan(maxLineSpan) }, key = "badge_wall_summary") {
-                BadgeWallHero(
-                    badges = badges,
-                    userState = userState,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-            }
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val horizontalInset = 16.dp
+            val cabinetInnerWidth = (maxWidth - horizontalInset * 2 - CabinetDimensions.SlotHorizontalInset * 2)
+                .coerceAtLeast(1.dp)
+            val columns = (cabinetInnerWidth / 156.dp).toInt().coerceIn(2, 4)
+            val shelfRows = remember(badges, columns) { badges.chunked(columns) }
 
-            items(badges, key = { it.id }) { badge ->
-                BadgeWallTile(
-                    badge = badge,
-                    userState = userState,
-                    onClick = { onOpenBadge(badge) },
-                )
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = horizontalInset,
+                    top = innerPadding.calculateTopPadding() + 8.dp,
+                    end = horizontalInset,
+                    bottom = innerPadding.calculateBottomPadding() + 24.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                item(key = "badge_wall_summary") {
+                    BadgeWallSummaryCard(
+                        badges = badges,
+                        userState = userState,
+                    )
+                }
+
+                if (shelfRows.isNotEmpty()) {
+                    item(key = "badge_display_cabinet") {
+                        BadgeDisplayCabinet(
+                            shelfRows = shelfRows,
+                            columns = columns,
+                            userState = userState,
+                            palette = cabinetPalette,
+                            onOpenBadge = onOpenBadge,
+                        )
+                    }
+                }
             }
         }
     }
 }
 
-/** Museum-style banner: collection count, completion ring and one lit segment per earned badge. */
 @Composable
-private fun BadgeWallHero(
+private fun BadgeWallSummaryCard(
     badges: List<BadgeDefinition>,
     userState: BadgeUserState,
     modifier: Modifier = Modifier,
 ) {
+    val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.background.luminance() < 0.5f
     val total = badges.size
     val collected = badges.count { userState.tier(it) != null }
-    val fraction = if (total == 0) 0f else collected.toFloat() / total.toFloat()
+
+    val cardContainer = if (isDark) {
+        colorScheme.surfaceContainerLow
+    } else {
+        colorScheme.surfaceContainerLowest
+    }
+    val cardBorder = colorScheme.outlineVariant.copy(alpha = if (isDark) 0.42f else 0.48f)
+    val accentWash = colorScheme.primaryContainer.copy(alpha = if (isDark) 0.22f else 0.40f)
+    val topSheen = Color.White.copy(alpha = if (isDark) 0.08f else 0.85f)
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        color = HeroPalette.deepEdge,
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
-        shadowElevation = 2.dp,
+        shape = RoundedCornerShape(CabinetDimensions.OuterCornerRadius),
+        color = cardContainer,
+        border = BorderStroke(1.dp, cardBorder),
+        shadowElevation = if (isDark) 0.dp else 1.dp,
     ) {
-        Box(
-            modifier = Modifier.drawBehind {
-                drawRect(
-                    brush = Brush.linearGradient(
-                        colorStops = arrayOf(
-                            0.0f to HeroPalette.centerGlow,
-                            0.6f to HeroPalette.midDark,
-                            1.0f to HeroPalette.deepEdge,
-                        ),
-                        start = Offset.Zero,
-                        end = Offset(size.width, size.height),
-                    ),
-                )
-                drawRect(
-                    brush = Brush.radialGradient(
-                        colors = listOf(HeroPalette.topGlow, Color.Transparent),
-                        center = Offset(size.width * 0.86f, 0f),
-                        radius = size.width * 0.62f,
-                    ),
-                )
-            },
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.badge_wall_collected_label),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Medium,
-                            color = HeroPalette.accentSoft.copy(alpha = 0.9f),
-                            letterSpacing = 0.6.sp,
-                        )
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text(
-                                text = collected.toString(),
-                                style = MaterialTheme.typography.displaySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = HeroTitleColor,
-                                modifier = Modifier.alignByBaseline(),
-                            )
-                            Text(
-                                text = " / $total",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Medium,
-                                color = HeroTitleColor.copy(alpha = 0.5f),
-                                modifier = Modifier.alignByBaseline(),
-                            )
-                        }
-                        Text(
-                            text = stringResource(R.string.badge_wall_subtitle),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = HeroMutedColor.copy(alpha = 0.66f),
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    CollectionRing(fraction = fraction)
-                }
-
-                if (badges.isNotEmpty()) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        badges.forEach { badge ->
-                            val lit = userState.tier(badge) != null
-                            val palette = stagePaletteFor(badge.ringTheme)
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(6.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(
-                                        if (lit) {
-                                            Brush.horizontalGradient(listOf(palette.accent, palette.accentSoft))
-                                        } else {
-                                            Brush.horizontalGradient(listOf(TrackColor, TrackColor))
-                                        },
-                                    ),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CollectionRing(fraction: Float) {
-    val animated by animateFloatAsState(
-        targetValue = fraction.coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 700),
-        label = "badge_wall_collection_ring",
-    )
-    Box(
-        modifier = Modifier.size(84.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val strokeWidth = 7.dp.toPx()
-            val inset = strokeWidth / 2f
-            val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(HeroPalette.accent.copy(alpha = 0.22f), Color.Transparent),
-                ),
-                radius = size.minDimension / 2f,
-            )
-            drawArc(
-                color = TrackColor,
-                startAngle = 0f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = arcSize,
-                style = Stroke(width = strokeWidth),
-            )
-            if (animated > 0f) {
-                drawArc(
-                    brush = Brush.sweepGradient(
-                        colors = listOf(HeroPalette.accent, HeroPalette.accentSoft, HeroPalette.accent),
-                    ),
-                    startAngle = -90f,
-                    sweepAngle = 360f * animated,
-                    useCenter = false,
-                    topLeft = Offset(inset, inset),
-                    size = arcSize,
-                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
-                )
-            }
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                imageVector = RendererIcons.SpireBadge,
-                contentDescription = null,
-                tint = Color(0xFFE5CA86),
-                modifier = Modifier.size(20.dp),
-            )
-            Text(
-                text = "${(fraction * 100f).roundToInt()}%",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = HeroTitleColor,
-            )
-        }
-    }
-}
-
-@Composable
-private fun BadgeWallTile(
-    badge: BadgeDefinition,
-    userState: BadgeUserState,
-    onClick: () -> Unit,
-) {
-    val context = LocalContext.current
-    val count = userState.count(badge)
-    val tier = userState.tier(badge)
-    val tierOverride = userState.activeTierOverride(badge)
-    val acquiredDate = userState.date(badge)
-    val palette = stagePaletteFor(badge.ringTheme)
-    val unlocked = tier != null
-    val isMultiTier = badge.milestones.size > 1
-    val asset = badge.previewAsset(tier)
-    val previewBitmap = remember(asset) {
-        BadgePreviewBitmapCache.load(context, asset)
-    }
-    val caption = when {
-        tierOverride != null -> stringResource(R.string.badge_manual_level, badgeLevelLabel(tierOverride))
-        isMultiTier || count == 0L -> badge.progressLabel(count)
-        acquiredDate.isNotBlank() -> stringResource(R.string.badge_detail_acquired_on, acquiredDate)
-        else -> null
-    }
-
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        onClick = onClick,
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        border = BorderStroke(
-            1.dp,
-            if (unlocked) {
-                palette.accent.copy(alpha = 0.28f)
-            } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.24f)
-            },
-        ),
-    ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(accentWash, Color.Transparent),
+                            center = Offset(size.width * 0.92f, size.height * 0.12f),
+                            radius = size.width * 0.68f,
+                        ),
+                    )
+                    drawLine(
+                        color = topSheen,
+                        start = Offset(20.dp.toPx(), 1.dp.toPx()),
+                        end = Offset(size.width - 20.dp.toPx(), 1.dp.toPx()),
+                        strokeWidth = 1.dp.toPx(),
+                    )
+                }
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Miniature display case: themed spotlight cone over a softly lit pedestal.
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = colorScheme.primaryContainer,
+                contentColor = colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(44.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = RendererIcons.SpireBadge,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.badge_wall_collected_label),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colorScheme.onSurfaceVariant,
+                )
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Text(
+                        text = collected.toString(),
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.onSurface,
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                    Text(
+                        text = " / $total",
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
+                        fontWeight = FontWeight.Medium,
+                        color = colorScheme.onSurfaceVariant.copy(alpha = 0.76f),
+                        modifier = Modifier.alignByBaseline(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BadgeDisplayCabinet(
+    shelfRows: List<List<BadgeDefinition>>,
+    columns: Int,
+    userState: BadgeUserState,
+    palette: CabinetPalette,
+    onOpenBadge: (BadgeDefinition) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(CabinetDimensions.OuterCornerRadius),
+        color = palette.backWallBottom,
+        border = BorderStroke(1.dp, palette.outerBorder),
+        shadowElevation = if (palette.isDark) 5.dp else 2.dp,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            CabinetCrown(palette = palette)
+
+            shelfRows.forEach { rowBadges ->
+                BadgeShelfRow(
+                    rowBadges = rowBadges,
+                    columns = columns,
+                    userState = userState,
+                    palette = palette,
+                    onOpenBadge = onOpenBadge,
+                )
+            }
+
+            CabinetBasePlinth(palette = palette)
+        }
+    }
+}
+
+@Composable
+private fun BadgeShelfRow(
+    rowBadges: List<BadgeDefinition>,
+    columns: Int,
+    userState: BadgeUserState,
+    palette: CabinetPalette,
+    onOpenBadge: (BadgeDefinition) -> Unit,
+) {
+    val slotUnlocked = remember(rowBadges, userState, columns) {
+        List(columns) { index ->
+            val badge = rowBadges.getOrNull(index)
+            badge != null && userState.tier(badge) != null
+        }
+    }
+    val slotHasBadge = remember(rowBadges, columns) {
+        List(columns) { index -> index < rowBadges.size }
+    }
+
+    Box(modifier = Modifier.fillMaxWidth()) {
+        // Continuous architectural shelf bay, lighting, shadows, pedestals & front shelf edge.
+        Canvas(modifier = Modifier.matchParentSize()) {
+            drawShelfBayBackdrop(
+                palette = palette,
+                columns = columns,
+                slotUnlocked = slotUnlocked,
+                slotHasBadge = slotHasBadge,
+                stageHeight = CabinetDimensions.StageHeight,
+            )
+        }
+
+        // Medallions resting in their stands + engraved title directly on the shelf front edge.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = CabinetDimensions.SlotHorizontalInset),
+            horizontalArrangement = Arrangement.spacedBy(CabinetDimensions.SlotSpacing),
+        ) {
+            for (slotIndex in 0 until columns) {
+                val badge = rowBadges.getOrNull(slotIndex)
+                if (badge != null) {
+                    BadgeShelfSlot(
+                        badge = badge,
+                        userState = userState,
+                        palette = palette,
+                        onClick = { onOpenBadge(badge) },
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BadgeShelfSlot(
+    badge: BadgeDefinition,
+    userState: BadgeUserState,
+    palette: CabinetPalette,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val colorScheme = MaterialTheme.colorScheme
+
+    val tier = userState.tier(badge)
+    val unlocked = tier != null
+    val asset = badge.previewAsset(tier)
+    val previewBitmap = remember(asset) {
+        BadgeAssetBitmapCache.load(context, asset)
+    }
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.965f else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "badge_shelf_press_scale_${badge.id}",
+    )
+    val pressLiftPx by animateFloatAsState(
+        targetValue = if (pressed) with(density) { -3.dp.toPx() } else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "badge_shelf_press_lift_${badge.id}",
+    )
+
+    Column(
+        modifier = modifier.clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            role = Role.Button,
+            onClick = {
+                LauncherHaptics.perform(view, HapticFeedbackConstants.CONTEXT_CLICK)
+                onClick()
+            },
+        ),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // Upper bay: 3D medallion physically nestled inside its display cradle on the shelf deck.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(CabinetDimensions.StageHeight),
+        ) {
             Box(
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = 8.dp,
+                        end = 8.dp,
+                        bottom = CabinetDimensions.MedallionBottomPadding,
+                    )
+                    .sizeIn(
+                        maxWidth = CabinetDimensions.MedallionMaxSize,
+                        maxHeight = CabinetDimensions.MedallionMaxSize,
+                    )
                     .fillMaxWidth()
                     .aspectRatio(1f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .drawBehind {
-                        drawRect(
-                            brush = Brush.radialGradient(
-                                colorStops = arrayOf(
-                                    0.0f to palette.centerGlow,
-                                    0.6f to palette.midDark,
-                                    1.0f to palette.deepEdge,
-                                ),
-                                center = Offset(size.width * 0.5f, size.height * 0.42f),
-                                radius = size.maxDimension * 0.72f,
-                            ),
-                        )
-                        if (unlocked) {
-                            val coneTopHalf = size.width * 0.14f
-                            val coneBottomHalf = size.width * 0.48f
-                            val coneHeight = size.height * 0.82f
-                            val cone = Path().apply {
-                                moveTo(size.width * 0.5f - coneTopHalf, 0f)
-                                lineTo(size.width * 0.5f + coneTopHalf, 0f)
-                                lineTo(size.width * 0.5f + coneBottomHalf, coneHeight)
-                                lineTo(size.width * 0.5f - coneBottomHalf, coneHeight)
-                                close()
-                            }
-                            drawPath(
-                                path = cone,
-                                brush = Brush.verticalGradient(
-                                    colorStops = arrayOf(
-                                        0.0f to palette.coneTop,
-                                        0.6f to palette.coneTop.copy(alpha = 0.04f),
-                                        1.0f to Color.Transparent,
-                                    ),
-                                    startY = 0f,
-                                    endY = coneHeight,
-                                ),
-                            )
-                            drawOval(
-                                brush = Brush.radialGradient(
-                                    colors = listOf(palette.accent.copy(alpha = 0.38f), Color.Transparent),
-                                    center = Offset(size.width * 0.5f, size.height * 0.9f),
-                                    radius = size.width * 0.36f,
-                                ),
-                                topLeft = Offset(size.width * 0.14f, size.height * 0.82f),
-                                size = Size(size.width * 0.72f, size.height * 0.16f),
-                            )
-                        }
+                    .graphicsLayer {
+                        scaleX = pressScale
+                        scaleY = pressScale
+                        translationY = pressLiftPx
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 if (previewBitmap != null) {
                     Image(
                         bitmap = previewBitmap,
-                        contentDescription = stringResource(badge.nameResId),
+                        contentDescription = null,
                         contentScale = ContentScale.Fit,
                         filterQuality = FilterQuality.High,
-                        alpha = if (unlocked) 1f else 0.58f,
+                        alpha = if (unlocked) 1f else if (palette.isDark) 0.34f else 0.42f,
                         colorFilter = if (unlocked) null else LockedPreviewFilter,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(16.dp),
+                        modifier = Modifier.fillMaxSize(),
                     )
                 } else {
                     Icon(
                         imageVector = RendererIcons.SpireBadge,
-                        contentDescription = stringResource(badge.nameResId),
-                        tint = Color(0xFFE5CA86),
-                        modifier = Modifier.size(48.dp),
-                    )
-                }
-
-                if (!unlocked) {
-                    LockedChip(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp),
-                    )
-                } else if (isMultiTier && tier != null) {
-                    TierChip(
-                        roman = tier.romanNumeral,
-                        palette = palette,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp),
+                        contentDescription = null,
+                        tint = if (unlocked) {
+                            colorScheme.primary
+                        } else {
+                            colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                        },
+                        modifier = Modifier.size(44.dp),
                     )
                 }
             }
 
-            Column(
+            // Sculpted crescent front retaining saddle drawn over the medallion's bottom rim.
+            MedallionFrontCradleLip(
+                unlocked = unlocked,
+                palette = palette,
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = 8.dp,
+                        end = 8.dp,
+                        bottom = CabinetDimensions.FrontLipBottomPadding,
+                    )
+                    .sizeIn(maxWidth = CabinetDimensions.MedallionMaxSize)
                     .fillMaxWidth()
-                    .padding(start = 6.dp, top = 10.dp, end = 6.dp, bottom = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = stringResource(badge.nameResId),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (unlocked) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                )
-                if (isMultiTier) {
-                    TierSegments(
-                        total = badge.milestones.size,
-                        reached = tier?.let { it.index + 1 } ?: 0,
-                        palette = palette,
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                    )
-                }
-                if (caption != null) {
-                    Text(
-                        text = caption,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
+                    .height(12.dp),
+            )
         }
-    }
-}
 
-@Composable
-private fun TierSegments(
-    total: Int,
-    reached: Int,
-    palette: StagePalette,
-    modifier: Modifier = Modifier,
-) {
-    val idle = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        repeat(total) { index ->
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(if (index < reached) palette.accent else idle),
+        // Front shelf edge: clean engraved badge title directly on the shelf plank (no card).
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = CabinetDimensions.ShelfLipMinHeight)
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = stringResource(badge.nameResId),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (unlocked) FontWeight.SemiBold else FontWeight.Medium,
+                letterSpacing = 0.4.sp,
+                color = when {
+                    pressed -> colorScheme.primary
+                    unlocked -> colorScheme.onSurface
+                    else -> colorScheme.onSurfaceVariant.copy(alpha = 0.68f)
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
         }
     }
 }
 
+@Preview(name = "Badge Shelf - Dark Colorless", showBackground = true, widthDp = 392, heightDp = 820)
 @Composable
-private fun TierChip(
-    roman: String,
-    palette: StagePalette,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(999.dp),
-        color = palette.accent.copy(alpha = 0.30f),
-        border = BorderStroke(1.dp, palette.accentSoft.copy(alpha = 0.5f)),
+private fun BadgeWallDarkColorlessPreview() {
+    LauncherTheme(
+        themeMode = LauncherThemeMode.DARK,
+        themeColor = LauncherThemeColor.COLORLESS,
     ) {
-        Text(
-            text = roman,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = Color.White,
-            letterSpacing = 0.4.sp,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 2.dp),
+        BadgeWallContent(
+            userState = BadgeUserState(
+                editorTokens = 0,
+                launchCount = 1,
+                launchDate = "2026-09-01",
+                workshopIds = setOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20"),
+                downloadDate = "2026-09-04",
+            ),
+            onBack = {},
+            onOpenBadge = {},
         )
     }
 }
 
+@Preview(name = "Badge Shelf - Light Colorless", showBackground = true, widthDp = 392, heightDp = 820)
 @Composable
-private fun LockedChip(modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(999.dp),
-        color = Color.Black.copy(alpha = 0.38f),
-        contentColor = Color(0xFFC8C4DA),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)),
+private fun BadgeWallLightColorlessPreview() {
+    LauncherTheme(
+        themeMode = LauncherThemeMode.LIGHT,
+        themeColor = LauncherThemeColor.COLORLESS,
     ) {
-        Row(
-            modifier = Modifier.padding(start = 7.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Lock,
-                contentDescription = null,
-                modifier = Modifier.size(11.dp),
-            )
-            Text(
-                text = stringResource(R.string.badge_level_locked),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.Medium,
-            )
-        }
+        BadgeWallContent(
+            userState = BadgeUserState(
+                editorTokens = 1_500_000,
+                editorDate = "2026-10-12",
+                launchCount = 12,
+                launchDate = "2026-09-01",
+                workshopIds = setOf("1", "2", "3", "4", "5", "6"),
+                downloadDate = "2026-09-04",
+            ),
+            onBack = {},
+            onOpenBadge = {},
+        )
+    }
+}
+
+@Preview(name = "Badge Shelf - Dark Zhanshige", showBackground = true, widthDp = 392, heightDp = 820)
+@Composable
+private fun BadgeWallDarkZhanshigePreview() {
+    LauncherTheme(
+        themeMode = LauncherThemeMode.DARK,
+        themeColor = LauncherThemeColor.ZHANSHIGE,
+    ) {
+        BadgeWallContent(
+            userState = BadgeUserState(
+                editorTokens = 1_500_000,
+                editorDate = "2026-10-12",
+                launchCount = 0,
+                workshopIds = emptySet(),
+                crashDate = "2026-11-20",
+            ),
+            onBack = {},
+            onOpenBadge = {},
+        )
     }
 }
