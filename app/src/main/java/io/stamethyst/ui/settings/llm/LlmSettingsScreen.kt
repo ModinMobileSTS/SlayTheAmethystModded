@@ -39,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -779,6 +780,7 @@ internal fun LlmSettingsContent(
     }
 
     if (showManageProfiles) {
+        val resources = LocalResources.current
         LlmManageProfilesDialog(
             profiles = profiles,
             activeProfileId = activeProfileId,
@@ -787,10 +789,10 @@ internal fun LlmSettingsContent(
             onCreateClick = { showCreateProfile = true },
             onRenameClick = { profile -> renamingProfileId = profile.id },
             onDuplicateClick = { profile ->
-                val baseName = profile.name.ifBlank { context.getString(R.string.llm_profile_default_name) }
+                val baseName = profile.name.ifBlank { resources.getString(R.string.llm_profile_default_name) }
                 viewModel.duplicateProfile(
                     sourceProfileId = profile.id,
-                    name = context.getString(R.string.llm_profile_copy_suffix, baseName),
+                    name = resources.getString(R.string.llm_profile_copy_suffix, baseName),
                 )
             },
             onDeleteClick = { profile -> deletingProfileId = profile.id },
