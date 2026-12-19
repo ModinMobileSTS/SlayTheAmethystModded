@@ -170,8 +170,10 @@ def _format_size(num_bytes: int) -> str:
 
 def _resolve_android_sdk() -> tuple[Path | None, str]:
     local = _parse_local_properties()
+    # Android Studio escapes drive colons and backslashes in local.properties.
+    sdk_dir = local.get("sdk.dir", "").replace(r"\:", ":").replace(r"\\", "\\")
     candidates: list[tuple[str, str | None]] = [
-        ("local.properties", local.get("sdk.dir")),
+        ("local.properties", sdk_dir),
         ("ANDROID_HOME", os.environ.get("ANDROID_HOME")),
         ("ANDROID_SDK_ROOT", os.environ.get("ANDROID_SDK_ROOT")),
     ]
@@ -204,12 +206,31 @@ def _find_adb(sdk: Path | None) -> tuple[Path | None, str]:
     return None, ""
 
 
-def check_java() -> Check:
+def _java_home_tool(name: str) -> Path | None:
     java_home = os.environ.get("JAVA_HOME", "").strip()
-    binary = Path(java_home) / "bin" / "java" if java_home else None
-    if binary is None or not binary.is_file():
+    if sys.platform == "win32":
+        java_home = java_home.strip('"')
+        name += ".exe"
+    return Path(java_home) / "bin" / name if java_home else None
+
+
+def check_java() -> Check:
+    binary = _java_home_tool("java")
+    source = "JAVA_HOME" if binary is not None else "PATH"
+    if binary is None:
         found = shutil.which("java")
         binary = Path(found) if found else None
+    elif not binary.is_file():
+        # The Gradle wrapper only searches PATH when JAVA_HOME is unset.
+        return Check(
+            "Java (Gradle launcher)",
+            FAIL,
+            "invalid JAVA_HOME",
+            [Finding(
+                f"Java executable not found: {binary}",
+                f"Point JAVA_HOME at a JDK {MIN_JAVA_MAJOR}+ or unset it to use PATH.",
+            )],
+        )
 
     if binary is None:
         return Check(
@@ -238,7 +259,6 @@ def check_java() -> Check:
             version,
             findings + [Finding(f"Gradle and AGP require JDK {MIN_JAVA_MAJOR} or newer.", f"Point JAVA_HOME at a JDK {MIN_JAVA_MAJOR}+.")],
         )
-    source = "JAVA_HOME" if java_home else "PATH"
     return Check("Java (Gradle launcher)", OK, f"{version} via {source}", findings)
 
 
@@ -422,12 +442,10 @@ def _probe_keystore(keystore: Path, store_password: str, key_alias: str) -> Find
     keytool is unavailable (the probe is skipped, not failed)."""
     keytool = shutil.which("keytool")
     if keytool is None:
-        java_home = os.environ.get("JAVA_HOME", "").strip()
-        if java_home:
-            candidate = Path(java_home) / "bin" / "keytool"
-            keytool = str(candidate) if candidate.is_file() else None
-    if keytool is None:
-        return None
+        candidate = _java_home_tool("keytool")
+        if candidate is None or not candidate.is_file():
+            return None
+        keytool = str(candidate)
 
     command = [keytool, "-list", "-keystore", str(keystore), "-storepass", store_password]
     if key_alias:
