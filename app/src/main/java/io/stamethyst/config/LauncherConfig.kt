@@ -369,6 +369,8 @@ object LauncherConfig {
         "steam_cloud",
         "easytier",
         "achievements",
+        "badges",
+        "renderer",
     )
     const val DEFAULT_HAPTIC_FEEDBACK_ENABLED = true
     const val DEFAULT_AUTO_SWITCH_LEFT_AFTER_RIGHT_CLICK = true

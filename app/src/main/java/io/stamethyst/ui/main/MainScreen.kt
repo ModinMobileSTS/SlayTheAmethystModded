@@ -227,7 +227,7 @@ import dev.chrisbanes.haze.rememberHazeState
 import java.util.Locale
 import kotlinx.coroutines.delay
 
-private enum class GamePageCard(
+internal enum class GamePageCard(
     val storageId: String,
     @StringRes val labelResId: Int,
 ) {
